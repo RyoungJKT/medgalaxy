@@ -2,6 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- A returning visitor (film seen in this browser, no film=1) goes
+         straight to home, so the loading shell is hidden before first paint.
+         The key matches FILM_SEEN_KEY in src/utils/filmSeen.js. -->
+    <script>try{if(localStorage.getItem('medgalaxy.opening.seen')==='1'&&!/[?&]film=1(&|$)/.test(location.search))document.documentElement.classList.add('mg-returning')}catch(e){}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <title>MedGalaxy — Interactive 3D Disease Research Visualization by Russell James Young</title>
     <meta name="description" content="MedGalaxy is an interactive 3D visualization of global disease research. A cinematic opening reveals which diseases are overlooked relative to their toll, and a Time Machine lets you scrub 35 years of the same data year by year. 153 diseases mapped by publication volume, mortality, and funding gaps. A data science project by Russell J. Young, British School Jakarta." />
@@ -108,6 +112,7 @@
         font-size: 11px; color: #64748b; letter-spacing: 0.04em;
         animation: mgPreshellPulse 2s ease-in-out infinite;
       }
+      .mg-returning .mg-preshell { display: none; }
       @keyframes mgPreshellPulse {
         0%, 100% { opacity: 1; }
         50% { opacity: 0.4; }

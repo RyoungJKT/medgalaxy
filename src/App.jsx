@@ -28,6 +28,7 @@ import IntroSequence from './components/IntroSequence';
 import AssemblyFlight from './components/AssemblyFlight';
 import OvertureSequence from './components/OvertureSequence';
 import AdaptiveDpr from './components/AdaptiveDpr';
+import SceneReady from './components/SceneReady';
 import GravityLens from './components/GravityLens';
 import GalaxyRoulette from './components/GalaxyRoulette';
 import RouletteDust from './components/RouletteDust';
@@ -206,6 +207,9 @@ export default function App() {
 
         <Suspense fallback={null}>
           <AdaptiveDpr />
+          {/* Counts steady frames inside the same Suspense as the scene, so the
+              fly-in never starts behind a frame that is still compiling. */}
+          <SceneReady />
           <StageGround />
           <TimeMachine camDist={camDist} />
           {/* Beat 0's flight driver mounts before DiseaseNodes on purpose: its

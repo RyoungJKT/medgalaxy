@@ -8,6 +8,8 @@ import { CATS } from './utils/constants';
 import { sceneRefs } from './sceneRefs';
 import { TM_EXIT } from './utils/motion';
 import { groundFor } from './utils/stage';
+import { FLAGS } from './utils/urlFlags';
+import { PLAY_FILM, writeFilmSeen } from './utils/filmSeen';
 
 const TM_EXIT_TOTAL = TM_EXIT.total;
 
@@ -17,6 +19,43 @@ const { diseases, layoutEdges, displayEdges, neighbors, connCounts, idMap } = pr
 
 const { catPos, netPos, rawMax } = computeLayouts(diseases, layoutEdges);
 const curPos = catPos.map(p => [...p]); // mutable copy
+
+// ─── The opening ─────────────────────────────────────────────────────────────
+// A skip request inside the first SKIP_GRACE_MS of the film is ignored, so the
+// title click itself (and a double click on it) cannot skip what it starts.
+export const SKIP_GRACE_MS = 600;
+
+// The fly-in landed: what skipIntro() writes.
+const INTRO_DONE = { introStarted: true, introPhase: 5, introProgress: 1 };
+
+// The film handed over: the grade back at rest (no suppression, no burn, the
+// standing ember scar on the overlooked decile), the drift back to CameraRig's
+// resting rule, and the store fields finishOverture() leaves. Shared by
+// finishOverture() and by a returning visitor's first state, so the two
+// cannot drift apart.
+function settleFilm() {
+  sceneRefs.fx.morphOverride = null;
+  sceneRefs.fx.ignite = 0;
+  sceneRefs.fx.desat = 0;
+  sceneRefs.fx.ground = groundFor(false, 0);
+  sceneRefs.fx.ember = 1;
+  sceneRefs.fx.glowSuppress = 0;
+  sceneRefs.fx.igniteContrast = 1;
+  sceneRefs.handover.speed = null;
+  return {
+    overtureActive: false,
+    overtureBeat: 3,
+    overtureCaption: null,
+    uiRevealed: true,
+    hintsShown: true,
+    overtureDone: true,
+    _overtureSkip: false,
+  };
+}
+
+// A returning visitor (the film seen in this browser, no ?film=1) starts at
+// home: the fly-in landed and the film already handed over.
+const RETURNING_STATE = PLAY_FILM ? null : { ...INTRO_DONE, ...settleFilm() };
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 const useStore = create(
@@ -91,7 +130,7 @@ const useStore = create(
     meshRef: null,
 
     // ── Intro ──
-    introStarted: false, // true after user clicks landing overlay
+    introStarted: false, // true once the fly-in has begun
     introPhase: 0,     // 0=dark, 1=hero, 2=constellation, 3=galaxy, 4=effects, 5=done
     introProgress: 0,  // continuous 0→1 for smooth interpolation
 
@@ -104,6 +143,13 @@ const useStore = create(
     hintsShown: false,
     hintsDismissed: new Set(),
     _overtureSkip: false,    // request flag; the FSM answers with the compressed morph
+    // The scene has drawn a steady run of frames (src/utils/sceneReady.js);
+    // on a first visit this is what starts the fly-in behind the title.
+    sceneReady: false,
+    // The visitor clicked the title; the film proper begins from here.
+    filmStarted: false,
+    filmStartedAt: 0,        // performance.now() of that click
+    ...RETURNING_STATE,
 
     // ── Camera ──
     flyTarget: null,
@@ -215,7 +261,26 @@ const useStore = create(
     setIntroStarted: () => set({ introStarted: true }),
     setIntroPhase: (v) => set({ introPhase: v }),
     setIntroProgress: (v) => set({ introProgress: v }),
-    skipIntro: () => set({ introStarted: true, introPhase: 5, introProgress: 1 }),
+    skipIntro: () => set({ ...INTRO_DONE }),
+
+    // Once only. On a first visit (and unless ?hold=1) it also begins the
+    // fly-in, which then plays behind the title until the click.
+    markSceneReady: () => {
+      const s = get();
+      if (s.sceneReady) return;
+      const patch = { sceneReady: true };
+      if (PLAY_FILM && !FLAGS.hold && !s.introStarted) patch.introStarted = true;
+      set(patch);
+    },
+
+    // The title click. Lands a fly-in still in progress, then starts the film
+    // clock the skip grace is measured from.
+    startFilm: () => {
+      const s = get();
+      if (s.filmStarted || s.overtureDone) return;
+      if (s.introPhase < 5) s.skipIntro();
+      set({ filmStarted: true, filmStartedAt: performance.now() });
+    },
 
     setOvertureBeat: (v) => set({ overtureBeat: v }),
     setOvertureCaption: (v) => set({ overtureCaption: v }),
@@ -255,30 +320,15 @@ const useStore = create(
     skipOverture: () => {
       const s = get();
       if (!s.overtureActive || s._overtureSkip) return;
+      if (!s.filmStarted || performance.now() - s.filmStartedAt < SKIP_GRACE_MS) return;
       set({ _overtureSkip: true });
     },
 
+    // Callable directly at any time (tools do). Records the film as seen, so
+    // the next load in this browser goes straight to home.
     finishOverture: () => {
-      // Hand the grade back to its resting state: no suppression, no burn, and
-      // the standing ember scar left on the overlooked decile.
-      sceneRefs.fx.morphOverride = null;
-      sceneRefs.fx.ignite = 0;
-      sceneRefs.fx.desat = 0;
-      sceneRefs.fx.ground = groundFor(false, 0);
-      sceneRefs.fx.ember = 1;
-      sceneRefs.fx.glowSuppress = 0;
-      sceneRefs.fx.igniteContrast = 1;
-      // Hand the drift back to CameraRig's resting rule, still turning.
-      sceneRefs.handover.speed = null;
-      set({
-        overtureActive: false,
-        overtureBeat: 3,
-        overtureCaption: null,
-        uiRevealed: true,
-        hintsShown: true,
-        overtureDone: true,
-        _overtureSkip: false,
-      });
+      writeFilmSeen();
+      set(settleFilm());
     },
 
     setRoulettePhase: (v) => set({ roulettePhase: v }),

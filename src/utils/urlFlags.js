@@ -2,7 +2,9 @@
 //   ?fps=1     show the frame-rate readout (read by a later stage)
 //   ?level=N   pin the load level to N (exactly 0, 1 or 2); the governor is
 //              then not sampled, so a run measures one fixed level
-//   ?film=1    parsed here, used by a later stage
+//   ?film=1    play the opening film even when this browser has seen it
+//   ?hold=1    harness only: the fly-in does not start by itself once the
+//              scene is ready; it waits for a click or a tool
 //   ?light=1   light the spheres from the galaxy's centre (exactly 1); without
 //              it they keep the fixed key light, which is the default
 //   ?links=1   draw every link at a faint standing alpha at rest (exactly 1)
@@ -27,6 +29,7 @@ export function readFlags(search) {
     light: p.get('light') === '1' ? 1 : null,
     links: p.get('links') === '1' ? 1 : null,
     dofres: readDofres(p.get('dofres')),
+    hold: p.get('hold') === '1',
   };
 }
 
