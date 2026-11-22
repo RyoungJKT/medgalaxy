@@ -34,6 +34,9 @@
 //   (j) reduced motion: two frames 1 s apart (same camera pose) identical
 //       where only particles are
 //   (k) Breast Cancer selected (blur on): check (d) still above 100
+//   (l) Mortality view, settled: Breast Cancer's motes alone brighten fewer
+//       pixels than at home in the Papers view and more than 0; Heart
+//       Disease's embers alone add more summed brightness than its motes alone
 //
 // All sessions but (c)'s pin ?level=0, so the load governor cannot hide the
 // points in a slow headless run. The rule (moteCount, emberCount, nR) is
@@ -140,22 +143,44 @@ const INSTALL = `(() => {
   };
   const lum = (a, o) => 0.299 * a[o] + 0.587 * a[o + 1] + 0.114 * a[o + 2];
   // (d): pixels inside k ring radii, outside the sphere, brightened by the points.
-  T.brighter = (i, ringR, k, uni) => {
+  T.brighter = (i, ringR, k, uni, exclRing) => {
     const D = T.disc(i, ringR);
+    // exclRing: leave out the papers-sized disc rather than the drawn sphere,
+    // so a sphere that shrank in the Mortality view does not widen the region.
+    const ex = exclRing ? Math.max(D.ringPx, D.rPx) : D.rPx;
     const R = D.ringPx * k;
     const rect = T.clip(D.cx - R, D.cy - R, 2 * R, 2 * R);
     if (!rect.w || !rect.h) return { n: 0, D };
     const p = T.pair(rect, Object.assign({ uOnly: i }, uni || {}));
-    let n = 0, area = 0;
+    let n = 0, area = 0, sum = 0;
     for (let j = 0; j < rect.h; j++) for (let q = 0; q < rect.w; q++) {
       const px = rect.x + q + 0.5, py = rect.y + j + 0.5;
       const d = Math.hypot(px - D.cx, py - D.cy);
-      if (d > R || d <= D.rPx + 1) continue;
+      if (d > R || d <= ex + 1) continue;
       area++;
       const o = (j * rect.w + q) * 4;
-      if (lum(p.shown, o) - lum(p.hidden, o) >= 3) n++;
+      const a = lum(p.shown, o) - lum(p.hidden, o);
+      if (a >= 3) n++;
+      if (a > 0) sum += a;
     }
-    return { n, area, ringPx: +D.ringPx.toFixed(1), rPx: +D.rPx.toFixed(1) };
+    return { n, sum: Math.round(sum), area, ringPx: +D.ringPx.toFixed(1), rPx: +D.rPx.toFixed(1) };
+  };
+  // (l): summed brightness a disease's particles add within k radii, under
+  // uniform overrides (one kind alone).
+  T.added = (i, ringR, k, uni) => {
+    const D = T.disc(i, ringR);
+    const R = Math.max(D.ringPx, D.rPx) * k;
+    const rect = T.clip(D.cx - R, D.cy - R, 2 * R, 2 * R);
+    if (!rect.w || !rect.h) return { sum: 0, px: 0 };
+    const p = T.pair(rect, Object.assign({ uOnly: i }, uni || {}));
+    let sum = 0, px = 0;
+    for (let j = 0; j < rect.h; j++) for (let q = 0; q < rect.w; q++) {
+      if (Math.hypot(rect.x + q + 0.5 - D.cx, rect.y + j + 0.5 - D.cy) > R) continue;
+      const o = (j * rect.w + q) * 4;
+      const a = lum(p.shown, o) - lum(p.hidden, o);
+      if (a > 0) { sum += a; if (a >= 3) px++; }
+    }
+    return { sum: Math.round(sum), px };
   };
   const isEmber = (s, h, o) => {
     const dr = s[o] - h[o], dg = s[o + 1] - h[o + 1], db = s[o + 2] - h[o + 2];
@@ -314,7 +339,7 @@ async function ids(page) {
 let dpr2Size = null;
 
 // ── Main session: a, b, d, g, k, h, e ────────────────────────────────────────
-if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
+if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k', 'l'].some(want)) {
   console.log('main session (1440x900, dpr 2, level 0)');
   const s = await open();
   const { page } = s;
@@ -347,6 +372,7 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
       const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1), [I.bc, ringOf(I.bc)]);
       check('(d) Papers view: points brighten > 100 px within 2.1 ring radii of Breast Cancer', pts && r.n > 100, JSON.stringify(r));
     }
+    let homeMotesBC = null;
 
     if (want('i')) {
       dpr2Size = await held(page, () => window.__t6.pointSize());
@@ -407,7 +433,12 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
       await wait(2000);
     }
 
-    if (want('e') || want('h')) {
+    // (l)'s Papers-view reference, taken right before the switch so both
+    // counts share one camera distance (the Time Machine's exit reseats it).
+    if (want('l')) {
+      homeMotesBC = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1, { uEmbers: 0 }, true), [I.bc, ringOf(I.bc)]);
+    }
+    if (want('e') || want('h') || want('l')) {
       await page.evaluate(() => window._store.getState().setSizeMode('mortality'));
       await wait(3500);
     }
@@ -419,6 +450,24 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
       check('(e) Mortality view: Sepsis has ember pixels above its sphere', pts && sep.n >= 20, JSON.stringify(sep));
       check('(e) Mortality view: Heart Failure has none', pts && hf.n === 0, JSON.stringify(hf));
       check('(e) Mortality view: Depression has none', pts && dep.n === 0, JSON.stringify(dep));
+    }
+
+    if (want('l')) {
+      const sig = await page.evaluate(() => {
+        const nf = window.__scene.nodeFrame; const d = nf.data, c = nf.count;
+        let lo = 1;
+        for (let i = 0; i < c; i++) if (d[(c + i) * 4] < lo) lo = d[(c + i) * 4];
+        return +lo.toFixed(4);
+      });
+      const bc = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1, { uEmbers: 0 }, true), [I.bc, ringOf(I.bc)]);
+      check('(l) Mortality view: Breast Cancer\'s motes quieter than at home (0 < n < home)', pts && bc.n > 0 && homeMotesBC && bc.n < homeMotesBC.n,
+        `motes-alone px ${bc.n}, summed ${bc.sum} (Papers view at home: px ${homeMotesBC ? homeMotesBC.n : '-'}, summed ${homeMotesBC ? homeMotesBC.sum : '-'}); smallest per-disease deaths progress ${sig}`);
+      const hd = await page.evaluate(() => window._store.getState().idMap['heart-disease']);
+      const R = ringOf(hd);
+      const emb = await held(page, ([i, r]) => window.__t6.added(i, r, 2.1, { uMotes: 0 }), [hd, R]);
+      const mot = await held(page, ([i, r]) => window.__t6.added(i, r, 2.1, { uEmbers: 0 }), [hd, R]);
+      check('(l) Mortality view: Heart Disease\'s embers add more brightness than its motes', pts && emb.sum > mot.sum,
+        `embers ${JSON.stringify(emb)} motes ${JSON.stringify(mot)}`);
     }
 
     if (want('h')) {

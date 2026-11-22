@@ -34,6 +34,7 @@ const float MOTE_ALPHA = 0.3;
 const float BAND_IN = 1.05;         // times the ring radius: 1.05 + 0.95 * s * s
 const float BAND_SPAN = 0.95;       // so most motes sit close and a thinning tail reaches 2 radii
 const float TAIL_FADE = 0.4;        // the outermost motes at 60 percent of the inner alpha
+const float MORTALITY_DUST = 0.35;  // motes in the Mortality view, times their Papers-view alpha: the embers lead there
 const float TURN_MIN = 60.0;        // seconds for a full turn
 const float TURN_MAX = 140.0;
 const float LIFE_MIN = 2.5;         // ember life, seconds
@@ -78,7 +79,12 @@ void main() {
     // The instance colour already carries the highlight dimming; the alpha
     // takes it too, so a dimmed sphere's dust recedes with it rather than
     // standing as a dark speckle.
-    alpha = show * MOTE_ALPHA * (1.0 - TAIL_FADE * aSeed.z) * dim * uMotes;
+    // `deaths` is each disease's own eased papers-to-deaths progress, written
+    // for every disease whatever its group (DiseaseNodes evaluates the morph
+    // for all of them), so the dust steps back smoothly with the view's size
+    // change, for every disease alike.
+    alpha = show * MOTE_ALPHA * (1.0 - TAIL_FADE * aSeed.z) * dim * uMotes
+          * mix(1.0, MORTALITY_DUST, deaths);
     px = MOTE_PX;
   } else {
     // An ember: born on the drawn surface (upper part of the sphere), rising
