@@ -1,0 +1,64 @@
+// The line of a papers ring: uLineW device px wide, antialiased from the
+// screen-space rate of change of the distance to the centre; dashed rings
+// carry vDashN dashes at a 50 percent duty, blended between the two whole
+// counts either side so a zoom never makes a dash pop. Opacity is the ring's
+// visibility times presence times dim times the line's own alpha, then the
+// spheres' haze: toward the stage colour and toward transparency. Fragments
+// outside the line, and faint ones, are discarded, so depth is written only
+// where it draws.
+uniform vec3 uColor;
+uniform vec3 uGround;
+uniform float uLineW;
+uniform float uAlphaSolid;
+uniform float uAlphaDashed;
+uniform float uHaloW;       // dark edge each side of the line, device px
+uniform float uHaloA;
+
+varying vec2 vLocal;
+varying float vRingR;
+varying float vDashed;
+varying float vDashN;
+varying float vAlpha;
+varying float vHaze;
+
+float dashes(float n, float t, float pw) {
+  float e = abs(fract(t * n + 0.5) - 0.5);
+  return clamp((0.25 - e) / (pw * n) + 0.5, 0.0, 1.0);
+}
+
+void main() {
+  float d = length(vLocal);
+  float fw = max(fwidth(d), 1e-6);
+  float distPx = abs(d - vRingR) / fw;
+  float cov = clamp(0.5 * uLineW - distPx + 0.5, 0.0, 1.0);
+  // A faint edge in the stage colour either side, so the line still reads on
+  // a bright sphere face; on the dark stage it is invisible.
+  float halo = clamp(0.5 * uLineW + uHaloW - distPx + 0.5, 0.0, 1.0);
+  float lineA = uAlphaSolid;
+  if (vDashed > 0.5) {
+    // t: turns around the ring; pw: turns per pixel along it.
+    float t = atan(vLocal.y, vLocal.x) * 0.15915494;
+    float pw = fw / (6.2831853 * max(d, 1e-6));
+    float n0 = floor(vDashN);
+    float k = smoothstep(0.25, 0.75, vDashN - n0);
+    float dash = mix(dashes(n0, t, pw), dashes(n0 + 1.0, t, pw), k);
+    cov *= dash;
+    halo *= dash;
+    lineA = uAlphaDashed;
+  }
+  float fade = vAlpha * mix(1.0, 0.55, vHaze);
+  float aLine = cov * lineA * fade;
+  float aHalo = halo * uHaloA * fade * (1.0 - aLine);
+  float alpha = aLine + aHalo;
+  // Depth is written wherever a fragment survives, and anything drawn later
+  // (the particles) is hidden behind it, so a line too faint to see is not
+  // drawn at all: a disease dimmed to 5 percent (its category switched off)
+  // keeps no ring rather than an invisible one that cuts its particles.
+  if (lineA * fade < 0.035 || alpha < 0.01) discard;
+  vec3 lineC = mix(uColor, uGround, vHaze);
+  vec4 diffuseColor = vec4((lineC * aLine + uGround * aHalo) / alpha, alpha);
+  vec3 outgoingLight = diffuseColor.rgb;
+  #include <opaque_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
