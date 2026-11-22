@@ -146,3 +146,97 @@ run these checks alone.
 
 Entry JavaScript file: 921 kB before, 457 kB now. The disease insight text
 (479 kB) loads the first time a disease is selected.
+
+## After stage 2, the look (commit 62ab406)
+
+Same machine, same tool, pixel ratio 1.5 held in every phase (load level 0).
+New in the picture: a light from the centre, depth haze that follows the
+camera, a ring for every disease in the Mortality view, 20,039 motes (1 per
+1,000 papers) and 5,839 embers (1 per 10,000 deaths a year). The tool reports
+25,878 particles drawn, which is all of them.
+
+Two rows are new. "One disease selected" was measured with Breast Cancer in
+stage 1, so that row is repeated with Breast Cancer here; the plan for this
+stage asked for Sepsis, which is a smaller sphere on screen in the Papers
+view. "Mortality view at rest" holds the Mortality view for 12 seconds with
+nothing selected.
+
+### Frame limiter on (the display caps the reading at 144)
+
+| Phase | Normal, stage 1 | Normal, stage 2 | Stand-in, stage 1 | Stand-in, stage 2 | Draw calls, stage 1 | Draw calls, stage 2 |
+|---|---|---|---|---|---|---|
+| Assembly | 143.8 | 144.0 | 140.7 | 134.4 | 9 | 10 |
+| Beat 1, attention | 144.0 | 143.8 | 123.8 | 113.2 | 10 | 11 |
+| Beat 2, the thesis | 144.0 | 144.0 | 119.3 | 114.3 | 36 | 38 |
+| Beat 3, release | 144.0 | 144.0 | 128.9 | 119.1 | 9 | 11 |
+| Time Machine tour | 144.0 | 144.0 | 106.2 | 107.2 | 9 | 10 |
+| Home at rest | 144.0 | 144.0 | 88.2 | 80.8 | 9 | 10 |
+| One disease selected, Breast Cancer | 123.0 | not measured | 44.7 | 47.9 | 60 | 61 |
+| One disease selected, Sepsis | not measured | 144.0 | not measured | 63.6 | not measured | 61 |
+| Mortality view at rest | not measured | 144.0 | not measured | 89.2 | not measured | 11 |
+
+The look costs 4 to 11 frames per second in the film and 7 at rest on the
+stand-in. Every phase except the selected state stays above 80. No load level
+step happened in any run.
+
+### Frame limiter off
+
+| Phase | Normal, stage 1 | Normal, stage 2 | Stand-in, stage 1 | Stand-in, stage 2 |
+|---|---|---|---|---|
+| Assembly | 351.3 | 332.8 | not readable | not readable (22.9, the same shader stall) |
+| Beat 1, attention | 427.9 | 336.4 | 140.8 | 119.0 |
+| Beat 2, the thesis | 459.1 | 377.3 | 151.1 | 138.9 |
+| Beat 3, release | 499.6 | 413.9 | 173.8 | 154.9 |
+| Time Machine tour | 209.4 | 235.3 | 98.4 | 103.3 |
+| Home at rest | 168.7 | 181.5 | 95.8 | 90.0 |
+| One disease selected, Sepsis | not measured | 179.8 | not measured | 68.8 |
+| Mortality view at rest | not measured | 201.4 | not measured | 102.3 |
+
+As in stage 1, the limiter-on table is the more reliable evidence.
+
+### The two options, on the stand-in with the limiter on
+
+| Run | Home at rest | Mortality view at rest | Selected, Sepsis | Selected, Breast Cancer |
+|---|---|---|---|---|
+| As built | 80.8 | 89.2 | 63.6 | 47.9 |
+| Research links faintly visible at rest (`?links=1`) | 76.3 | 83.0 | 68.0 | not measured |
+| Background blur at half resolution (`?dofres=0.5`) | 80.2 | 88.7 | 68.1 | 50.5 |
+
+- Links at rest cost about 4.5 frames per second at rest and 6 in the
+  Mortality view. In that build the link ribbons are rebuilt on every frame
+  while they show.
+- The selected state with Sepsis read 63.6, 68.0 and 68.1 across three runs,
+  two of them at full blur resolution, so run-to-run spread is about 4.5 and
+  the half-resolution blur shows no gain there. With Breast Cancer it gains
+  2.6 (47.9 to 50.5).
+
+### Where it is still short
+
+- One large disease selected (Breast Cancer) runs at 47.9 frames per second
+  on the stand-in at pixel ratio 1.5. It was 44.7 after stage 1 and 40.3 at
+  the start. The half-resolution blur does not fix it.
+- No real M1 and no Safari run exists yet.
+
+### Browser checks at commit 62ab406
+
+| Script | Result |
+|---|---|
+| `npx vitest run --exclude '.superpowers/**'` | 560 of 560 |
+| `npm run build` | main script 485.57 kB (456.54 kB after stage 1) |
+| `verify-fuzz.mjs` | 40 of 40, twice |
+| `verify-r6fix.mjs` | 22 pass, 0 fail |
+| `verify-ring.mjs` | 30 pass, 0 fail |
+| `verify-wave2.mjs` | 4 pass, 1 fail (the same failure as on the untouched code) |
+| `verify-wave3.mjs` | passes |
+| `verify-wave4.mjs` | 2 pass, 1 fail (the same failure as on the untouched code) |
+| `verify-dpr.mjs` | passes: 3,214 frames, canvas and effect buffers 2160 by 1350 on every one |
+| `verify-edges.mjs` | 13 pass, 0 fail |
+| `verify-look-light.mjs` (new) | all pass; far third of the field at 0.74 to 0.75 of the near third's brightness, mean of eight camera positions |
+| `verify-look-rings.mjs` (new) | all pass, checks a to o |
+| `verify-look-particles.mjs` (new) | all pass, checks a to l |
+| `scan-bloom.mjs --states` | passes: 0.000 in every state without a pointer; 0.042 and 0.051 on the two pointer hovers (0.035 and 0.031 in the run before) |
+
+The random white flash seen in stage 1 came from one term of the sphere
+shader overflowing at sphere edges. It is guarded now: the Time Machine and
+the year drag read 0.000 on every frame, where an earlier run read 0.67 and
+7.7.
