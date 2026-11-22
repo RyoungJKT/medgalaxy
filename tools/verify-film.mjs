@@ -774,8 +774,10 @@ async function checkClickMid() {
   const rep = captionReport(rec, clickW, st.doneAt);
   // Jump: camera speed per frame (the frame's step over its duration, from
   // the rAF timestamps, so one long frame cannot fake a jump). A frame jumps
-  // when its speed is more than 2.5 times the frame before's AND the frame
+  // when its speed is more than 2.0 times the frame before's AND the frame
   // after's AND the camera's steady speed over the following 0.5 s (median).
+  // Limit 2.0: the jump the film had (fixed since) read 2.86 on a desktop and
+  // 3.03 on a phone; the fixed film reads 1.06 and 1.35.
   // Frames from 0.3 s before the click to 0.6 s after; steps under 0.5 world
   // units are not candidates.
   const sp = [];
@@ -794,8 +796,8 @@ async function checkClickMid() {
     const ratio = Math.min(c.v / sp[i - 1].v, c.v / sp[i + 1].v, c.v / steady);
     if (!worst || ratio > worst.ratio) worst = { ratio, c, prev: sp[i - 1], next: sp[i + 1], steady };
   }
-  const noJump = !!worst && worst.ratio <= 2.5;
-  const jt = worst ? `worst frame +${f((worst.c.w - clickW) / 1000, 3)} s: ${f(worst.c.step, 1)} units in ${f(worst.c.dt * 1000, 1)} ms = ${f(worst.c.v, 0)} u/s against ${f(worst.prev.v, 0)} before (${f(worst.prev.step, 1)} in ${f(worst.prev.dt * 1000, 1)} ms), ${f(worst.next.v, 0)} after (${f(worst.next.step, 1)} in ${f(worst.next.dt * 1000, 1)} ms) and ${f(worst.steady, 0)} steady; ratio ${f(worst.ratio, 2)} (jump above 2.5)` : 'no frames';
+  const noJump = !!worst && worst.ratio <= 2.0;
+  const jt = worst ? `worst frame +${f((worst.c.w - clickW) / 1000, 3)} s: ${f(worst.c.step, 1)} units in ${f(worst.c.dt * 1000, 1)} ms = ${f(worst.c.v, 0)} u/s against ${f(worst.prev.v, 0)} before (${f(worst.prev.step, 1)} in ${f(worst.prev.dt * 1000, 1)} ms), ${f(worst.next.v, 0)} after (${f(worst.next.step, 1)} in ${f(worst.next.dt * 1000, 1)} ms) and ${f(worst.steady, 0)} steady; ratio ${f(worst.ratio, 2)} (jump above 2.0)` : 'no frames';
   const okSeq = rep.seq.join(',') === EXPECT_SEQ.join(',') && !rep.bad.length && !rep.over;
   check('click-mid-flight', clickAge >= 1.9 && clickAge <= 2.3 && inflight === 0 && okSeq && noJump,
     `clicked ${f(clickAge, 2)} s into the fly-in; in flight 0.6 s later: ${inflight} (phase ${at && at.ip}); captions ${rep.seq.join(' > ')}${okSeq ? '' : ` (expected ${EXPECT_SEQ.join(' > ')}${rep.bad.length ? `; ${rep.bad.join(' || ')}` : ''})`}; ${jt}`);
@@ -848,8 +850,9 @@ async function checkHeld() {
     // its mean colour from 10.9 to 15.0 against the change of the empty
     // ground just outside it (1.3 to 1.8 disc radii, leaving out pixels inside
     // any other disc or a caption box). Per channel the disc's change must be
-    // at least -2 and at most max(0, ground change) + 2: a disc that ignited
-    // rises far more than its ground; one lit by Sepsis's glow rises with it.
+    // at least min(0, ground change) - 2 and at most max(0, ground change) + 2:
+    // a disc that ignited rises far more than its ground; one lit (or dimmed)
+    // along with the ground around it moves with it.
     const A = H[10.9], B = H[15.0];
     const hero = B.geo.hero;
     const list = B.geo.all;
@@ -882,7 +885,7 @@ async function checkHeld() {
       if (!ca || !cb || !ga || !gb || ga.n < 20) continue;
       const dd = [0, 1, 2].map((k) => cb.mean[k] - ca.mean[k]);
       const dg = [0, 1, 2].map((k) => gb.mean[k] - ga.mean[k]);
-      const ok = dd.every((v, k) => v >= -2 && v <= Math.max(0, dg[k]) + 2);
+      const ok = dd.every((v, k) => v >= Math.min(0, dg[k]) - 2 && v <= Math.max(0, dg[k]) + 2);
       if (!ok) bad++;
       const name = DISEASES[p.i] ? DISEASES[p.i].id : String(p.i);
       rows.push(`${name} disc ${dd.map((v) => f(v, 1)).join('/')} ground ${dg.map((v) => f(v, 1)).join('/')}${ok ? '' : ' OVER'}`);
