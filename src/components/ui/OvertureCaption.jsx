@@ -4,9 +4,15 @@ import { isMob } from '../../utils/helpers';
 import Odometer from './Odometer';
 import { DUR } from '../../utils/motion';
 
-const EXIT_MS = 200;
 const IN_MS = 300;               // entrances
-const SHADE_STOP = 'rgba(3, 4, 9, 0.82)';
+const EXIT_MS = DUR.ui;          // exit fade
+// The shade: three stops, no visible edge. 0.86 at the bottom edge; 0.66 at
+// 56 percent of its height, which is where the top of the tallest caption block
+// (two lines plus the counter) sits at 1440 by 900 (about 54 percent) and at
+// 390 by 844 (about 48 percent); clear at the top.
+const SHADE = 'linear-gradient(to top, rgba(3, 4, 9, 0.86) 0%, rgba(3, 4, 9, 0.66) 56%, rgba(3, 4, 9, 0) 100%)';
+// A glow of the stage colour around the glyphs, not a box.
+const GLOW = '0 0 3px rgba(3, 4, 9, 0.9), 0 0 14px rgba(3, 4, 9, 0.85)';
 const LEAD_SIZE = 'clamp(22px, 3vw, 40px)';
 const EARLIER_SIZE = 'clamp(16px, 2vw, 24px)';
 const DATA_SIZE = 'clamp(12px, 1.2vw, 15px)';
@@ -44,22 +50,21 @@ export default function OvertureCaption() {
   // no rise). While active the caption is read straight from the store, so a
   // changed caption is on screen in the same render.
   const lastRef = useRef(null);
-  const [held, setHeld] = useState(null);
+  const [, bump] = useState(0);
   const timerRef = useRef(null);
   if (active) lastRef.current = overtureCaption;
 
   useEffect(() => {
     clearTimeout(timerRef.current);
-    if (active) {
-      setHeld(null);
-    } else if (lastRef.current) {
-      setHeld(lastRef.current);
-      timerRef.current = setTimeout(() => { lastRef.current = null; setHeld(null); }, EXIT_MS);
+    if (!active && lastRef.current) {
+      timerRef.current = setTimeout(() => { lastRef.current = null; bump((n) => n + 1); }, EXIT_MS);
     }
     return () => clearTimeout(timerRef.current);
-  }, [active, overtureCaption]);
+  }, [active]);
 
-  const rendered = active ? overtureCaption : held;
+  // While inactive the last caption stays drawn, at opacity 0, until the exit
+  // timer clears it, so the fade has something to fade.
+  const rendered = active ? overtureCaption : lastRef.current;
   if (!rendered) return null;
   const visible = active;
   const mob = isMob();
@@ -76,9 +81,9 @@ export default function OvertureCaption() {
         aria-hidden="true"
         className="mg-overture-shade"
         style={{
-          position: 'absolute', left: 0, right: 0, bottom: 0, height: '42%',
+          position: 'absolute', left: 0, right: 0, bottom: 0, height: '52%',
           zIndex: 45, pointerEvents: 'none',
-          background: `linear-gradient(to top, ${SHADE_STOP} 0%, rgba(3, 4, 9, 0) 100%)`,
+          background: SHADE,
           opacity: visible ? 1 : 0,
           transition: fade,
         }}
@@ -120,7 +125,7 @@ export default function OvertureCaption() {
                 fontSize: lead ? LEAD_SIZE : EARLIER_SIZE,
                 fontWeight: lead ? 500 : 400,
                 color: lead ? '#f1f5f9' : '#cbd5e1',
-                lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
+                textShadow: GLOW, lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
                 marginBottom: lead ? 0 : 6,
                 transition: `font-size ${DUR.ui}ms ease, color ${DUR.ui}ms ease`,
                 animation: visible ? `overtureLineIn ${IN_MS}ms ease ${i * 90}ms both` : 'none',
@@ -138,7 +143,7 @@ export default function OvertureCaption() {
           <div
             className="mg-overture-line"
             style={{
-              fontSize: DATA_SIZE, color: '#cbd5e1', marginTop: 10,
+              fontSize: DATA_SIZE, color: '#cbd5e1', marginTop: 10, textShadow: GLOW,
               animation: visible ? `overtureLineIn ${IN_MS}ms ease ${lines.length * 90}ms both` : 'none',
             }}
           >
@@ -152,7 +157,7 @@ export default function OvertureCaption() {
           }
           @keyframes overtureLineFade { from { opacity: 0; } to { opacity: 1; } }
           @keyframes overtureShadeIn  { from { opacity: 0; } to { opacity: 1; } }
-          .mg-overture-shade { animation: overtureShadeIn ${IN_MS}ms ease both; }
+          .mg-overture-shade { animation: overtureShadeIn ${IN_MS}ms ease backwards; }
           @media (prefers-reduced-motion: reduce) {
             .mg-overture-line { animation-name: overtureLineFade !important; }
           }

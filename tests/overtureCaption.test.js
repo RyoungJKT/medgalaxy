@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect, vi } from 'vitest';
 import Reconciler from 'react-reconciler';
+import { DUR } from '../src/utils/motion';
 
 // The film's captions: no box, a shade behind them, two sentence lines and one
 // data line at most, a surviving line keeps its DOM node.
@@ -77,9 +78,11 @@ describe('OvertureCaption', () => {
     const shade = tagOf(on, 'data-mg-overture-shade');
     expect(shade).not.toBeNull();
     expect(shade).toContain('z-index:45');
-    expect(shade).toContain('height:42%');
+    expect(shade).toContain('height:52%');
     expect(shade).toContain('pointer-events:none');
-    expect(shade).toContain('rgba(3, 4, 9, 0.82)');
+    expect(shade).toContain('rgba(3, 4, 9, 0.86) 0%');
+    expect(shade).toContain('rgba(3, 4, 9, 0.66) 56%');
+    expect(shade).toContain('rgba(3, 4, 9, 0) 100%');
     expect(html(null)).toBe('');
     expect(html(null, false)).not.toContain('data-mg-overture-shade');
   });
@@ -145,5 +148,43 @@ describe('OvertureCaption node identity', () => {
     expect(after).toBe(before);
     // and it stepped down to the earlier-line size on the same node
     expect(after.props.style.fontSize).toBe('clamp(16px, 2vw, 24px)');
+  });
+});
+
+describe('OvertureCaption exit', () => {
+  it('fades out on the same nodes, then unmounts after the exit time', () => {
+    vi.useFakeTimers();
+    try {
+      mockState = { overtureActive: true, overtureCaption: { lines: [HERO], odometer } };
+      const m = mount(React.createElement(OvertureCaption));
+      const root = () => ({ children: m.container.children, type: 'root' });
+      const cap = () => find(root(), (n) => n.props && n.props['data-mg-overture-caption'] !== undefined)[0];
+      const shade = () => find(root(), (n) => n.props && n.props['data-mg-overture-shade'] !== undefined)[0];
+      const capBefore = cap();
+      const shadeBefore = shade();
+      expect(capBefore.props.style.opacity).toBe(1);
+      expect(shadeBefore.props.style.opacity).toBe(1);
+
+      mockState = { overtureActive: false, overtureCaption: null };
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      // On the way out: the same nodes, at opacity 0 with a transition.
+      expect(cap()).toBe(capBefore);
+      expect(shade()).toBe(shadeBefore);
+      expect(cap().props.style.opacity).toBe(0);
+      expect(shade().props.style.opacity).toBe(0);
+      expect(cap().props.style.transition).toContain('opacity');
+
+      vi.advanceTimersByTime(DUR.ui + 50);
+      expect(cap()).toBeUndefined();
+      expect(shade()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the shade carries no fill-mode that would pin its opacity', () => {
+    const out = html({ lines: [HERO] });
+    const rule = out.match(/\.mg-overture-shade \{[^}]*\}/)[0];
+    expect(rule).not.toMatch(/\bboth\b|\bforwards\b/);
   });
 });

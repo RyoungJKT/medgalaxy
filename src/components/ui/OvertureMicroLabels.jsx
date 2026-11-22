@@ -132,6 +132,9 @@ export default function OvertureMicroLabels() {
       const rc = canvas.getBoundingClientRect();
       const kids = container.children;
       const placed = [];
+      // The caption block is measured once per frame, before any label's style
+      // is written, so the loop below never forces a second layout.
+      const capTop = captionTop(rc, mob);
 
       for (let k = 0; k < nodes.length; k++) {
         const el = kids[k];
@@ -188,7 +191,6 @@ export default function OvertureMicroLabels() {
         // Never on the words: where the label would touch the caption block
         // (the sentence or the counter), it moves above its sphere, and if the
         // sphere itself sits behind the words, up to the block's top edge.
-        const capTop = captionTop(rc, mob);
         if (capTop !== null) {
           const cr = capRect;
           const clash = (t, l) => cr
@@ -200,6 +202,12 @@ export default function OvertureMicroLabels() {
             left = Math.max(12, Math.min(rc.width - 12 - w, sx - w / 2));
             if (clash(top, left)) top = capTop - CAPTION_GAP - ROW;
           }
+        }
+        // A label that was moved is checked again against the labels already
+        // placed; if it still collides, it is hidden for this frame.
+        if (placed.some((p) => hits(p, left, top, w))) {
+          el.style.display = 'none';
+          continue;
         }
 
         if (on) placed.push({ x: left, y: top, w });
