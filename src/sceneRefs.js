@@ -7,7 +7,14 @@ export const sceneRefs = {
   edgeMesh: null,
   camera: null,
   controls: null,      // OrbitControls instance, published by CameraRig
-  cameraJump: null,    // (x,y,z) => void — kills camera tweens and seats the camera
+  cameraJump: null,    // (x,y,z) => void — kills camera tweens and seats the camera, orbit centre at the origin
+  // (px,py,pz, tx,ty,tz) => void, set by CameraRig: kills camera tweens and
+  // sets the camera position and the orbit centre in one call. The opening
+  // film writes its pose with it every frame.
+  cameraPose: null,
+  // The reduced-motion film's dip to the stage colour: `a` is its opacity,
+  // 0..1, written by the film and drawn by src/components/ui/FilmDip.jsx.
+  filmDip: { a: 0 },
   canvasElement: null,
   introScales: null, // Float32Array from DiseaseNodes intro animation
   // Overture grade channels, driven by the cinematic sequence and copied into
@@ -23,9 +30,10 @@ export const sceneRefs = {
   //     node's burn down — that is what keeps beat 2 a single flare instead of
   //     two comparable ones (review gate F4). Only meaningful while
   //     `ignite > 0`, i.e. inside the film.
+  //   pulse: 0..1, this frame's death pulse on the hero (0 outside the hold).
   //   ground: the stage color this frame (src/utils/stage.js), read by
   //     StageGround (clear color) and DiseaseNodes (fog color).
-  fx: { morphOverride: null, ignite: 0, desat: 0, ember: 0, glowSuppress: 0, igniteContrast: 1, ground: STAGE.base },
+  fx: { morphOverride: null, ignite: 0, desat: 0, ember: 0, glowSuppress: 0, igniteContrast: 1, pulse: 0, ground: STAGE.base },
   // Velocity-matched handover: the overture's final glide writes its terminal
   // angular velocity here and CameraRig feeds it to the orbit controls, so the
   // film's motion continues into the instrument with no dead frame. `cancelled`

@@ -4,28 +4,36 @@ import useStore from '../store';
 import { sceneRefs } from '../sceneRefs';
 import { fmtWord } from '../utils/captions';
 import { groundFor } from '../utils/stage';
+import { nR, nRM } from '../utils/helpers';
+import {
+  FILM, FILM_SKIP, REDUCED_DISSOLVE, beatAt, everyLine, pulseTimes, pulseAt,
+} from '../utils/filmTimeline';
+import { heroSeat, travelPath } from '../utils/filmCamera';
 
-// ─── The Gap: the cinematic opening ──────────────────────────────────────────
-// Null-rendering FSM. Everything continuous (grade, radius morph, glow) is a
-// pure function of the beat clock and is written into sceneRefs.fx each frame;
-// everything discrete (captions, beat number, UI reveal) is a cue fired once as
-// the clock crosses it. That split is what makes the film seekable: the verify
-// harness can jump to any second and get the exact frame the direction board
-// asks for, and the skip path can rebuild the timeline mid-flight without any
+// ─── The Gap: the opening film ───────────────────────────────────────────────
+// Null-rendering FSM. Everything continuous (grade, radius morph, burn, pulse
+// and the camera's pose) is a pure function of the film clock and is written
+// every frame; everything discrete (captions, beat number, UI reveal, sounds)
+// is a cue fired once as the clock crosses it. That split is what makes the
+// film seekable: the harness can hold any second and get the exact frame
+// playback draws there, and a skip can rebuild the timeline mid-flight with no
 // hidden animation state to unwind.
 //
-// Beat board: docs/direction/2026-08-11-cinematic-direction.md section 2.
+// The clock starts on the title click (store.filmStarted, once the fly-in has
+// landed). Times are FILM in src/utils/filmTimeline.js; the seat beside the
+// hero and the curves to and from it are src/utils/filmCamera.js.
 
-// ── Curve vocabulary (DIRECTION section 4: sanctioned easings) ──
+// ── Curve vocabulary ──
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const ramp = (t, a, b) => clamp01((t - a) / (b - a));
 const smooth = (x) => x * x * (3 - 2 * x);
 export const sramp = (t, a, b) => smooth(ramp(t, a, b));
 
-// Camera easings are plain functions so the identical curve drives both the
-// gsap tween inside CameraRig and the analytic seek used by the harness.
 const easeSineInOut = (p) => -(Math.cos(Math.PI * p) - 1) / 2;
 const easeExpoOut = (p) => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p));
+// Beat 1's expo out, scaled so it lands exactly on its seat at p = 1 (the raw
+// curve stops 0.1 percent short, a visible step when the camera is held there).
+const easeExpoOutN = (p) => (p >= 1 ? 1 : easeExpoOut(p) / (1 - Math.pow(2, -10)));
 // Release glide: decelerating like a critically damped spring but arriving with
 // a deliberate residual rate (RESIDUAL x the average rate). That residual is
 // the velocity handed to the orbit controls, so the film does not stop before
@@ -33,77 +41,69 @@ const easeExpoOut = (p) => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p));
 const RESIDUAL = 0.22;
 export const easeGlide = (p) => 1 - Math.pow(1 - p, 3) * (1 - RESIDUAL) - (1 - p) * RESIDUAL;
 
-// ── Beat clock (seconds from the end of assembly) ──
-const T_B1 = 0.0;          // beat 1, attention        5.0 s
-const T_B2 = 5.0;          // beat 2, the morph        7.0 s
-const T_B3 = 12.0;         // beat 3, release          4.5 s
-const T_END = 16.5;
-const T_SUPPRESS = T_B2 + 1.2;   // palette drained to graphite
-const T_HERO = T_B2 + 2.6;       // the hero caption + the ignition swell
-const T_IGNITE_END = T_B2 + 4.6; // radii + burn fully landed
+// The pull-back's ease: easeGlide entered from rest. The camera is perfectly
+// still through the hold, and easeGlide alone leaves it at 2.56 times its
+// average rate on the first frame; the warp p * p * (2 - p) has slope 0 at
+// the start and slope 1 at the end, so the glide's arrival (and the residual
+// rate the handover feeds on) is unchanged.
+const easePull = (p) => easeGlide(p * p * (2 - p));
 
-// Release internals, relative to the start of beat 3 (shared by the normal and
-// the compressed paths so a skipped film releases exactly like a watched one).
-const R_GRADE = 1.5;       // category color + burn cool over 1.5 s
-const R_EMBER_0 = 0.5, R_EMBER_1 = 2.0;
-const R_MORPH_HOLD = 2.0;  // deaths sizing held, then it teaches the toggle
-const R_MORPH_END = 3.2;
-const R_GLIDE = 2.6;       // camera glide duration
-export const HANDOVER_LEAD = 0.3; // last 300 ms of the glide arm the orbit controls
+export const HANDOVER_LEAD = 0.3; // last 300 ms of the pull-back arm the orbit controls
 export const HANDOVER_DECAY = 1.0;
 export const REST_ROTATE_SPEED = 0.3; // OrbitControls autoRotateSpeed at rest
 
-// Compressed (skip) path, relative to the moment of the skip.
-const C_SUPPRESS = 0.35;
-const C_MORPH_END = 1.2;   // 1.2 s papers→deaths cross-fade with the ignite flash
-const C_HOLD_END = 2.7;    // hero caption held 1.5 s, then release
+// The release, relative to its own start (B3 on the normal clock, the end of
+// the thesis hold on the compressed one), so a skipped film releases exactly
+// like a watched one.
+const REL = {
+  GRADE: FILM.GRADE,
+  EMBER0: 0.5,
+  EMBER1: 2.0,
+  UNMORPH0: FILM.UNMORPH0 - FILM.B3,
+  UNMORPH1: FILM.UNMORPH1 - FILM.B3,
+  PULL0: FILM.PULL0 - FILM.B3,
+  PULL1: FILM.PULL1 - FILM.B3,
+  EXPLORE_IN: FILM.EXPLORE_IN - FILM.B3,
+  EXPLORE_OUT: FILM.EXPLORE_OUT - FILM.B3,
+  HINTS: FILM.HINTS - FILM.B3,
+  END: FILM_SKIP.RELEASE,
+};
 
-const REDUCED_DISSOLVE = 0.3; // reduced motion: held frames, 300 ms dissolves
+// Reduced motion: every camera move becomes a dip to the stage colour that
+// rises over DIP s, is opaque on the frame the camera is placed, and falls
+// over DIP s.
+const DIP = 0.15;
 
 // Beat 2's hero dominance (review gate F4, "two comparable flares"). Every
 // node's ignite weight is raised to this power before the black-body ramp.
-// The weights themselves are data (src/utils/igniteWeights.js) and stay data —
-// this shapes how the film *presents* them, not who burns. Sepsis is the only
-// node that reaches exactly 1.0, so pow() leaves the hero untouched and pulls
-// the field down behind it: the nearest competitor, COPD at 0.895, drops to
-// 0.717. Measured at the hero-caption frame (t=8.2, 1440x900, 120px box
-// around each node): COPD's mean luminance was 88 percent of sepsis's and its
-// core blew out white — the frame the review shot. At 3.0 it reads 52 percent
-// with 1,193 bright pixels against sepsis's 5,104, and sepsis itself is
-// unmoved (125.9 -> 125.0). The mid-field smolder survives: the sampled
-// mid-field box moves 44.3 -> 41.9. Nothing outside the film reads this
-// channel — `ignite` is 0 the moment the release finishes.
+// The weights themselves are data (src/utils/igniteWeights.js); this shapes
+// how the film presents them. Sepsis is the only node that reaches exactly
+// 1.0, so pow() leaves the hero untouched and pulls the field down behind it.
+// Measured at stage 2 (COPD 88 percent of sepsis's luminance at 1.0, 52 at
+// 3.0). Which shader reads it is the look's business; the film keeps writing it.
 const HERO_CONTRAST = 3.0;
 const contrastAt = (p) => 1 + (HERO_CONTRAST - 1) * p;
 
-// Sound (DIRECTION section 5, moments 1-3). Every call site guard-calls the
-// global so a session with sound never initialized costs nothing.
+// Sound. Every call site guard-calls the global so a session with sound never
+// initialized costs nothing.
 const playSound = (name) => { if (typeof window !== 'undefined') window.__mgAudio?.play?.(name); };
 
-// ── Camera seats, as multiples of R0 (camDist) ──
+// ── Wide camera seats, as multiples of R0 (camDist), about the origin ──
 export const SEAT = {
-  // ADDENDUM 1 section 3: beat 0's opening seat moves out to 2.9 R0 to hold the
-  // spawn shell in frame. CameraRig owns the drift itself (assemblySeat()); this
-  // entry is the board's record of where the piece starts.
+  // Beat 0's opening seat (the fly-in). CameraRig owns the drift itself
+  // (assemblySeat()); this entry is the record of where the piece starts.
   assembly: { m: 2.9, az: 0, el: 12 },
   attention0: { m: 1.5, az: 0, el: 12 },
   attention1: { m: 1.15, az: 4, el: 10 },
+  // The wide seat a skip before the travel goes to.
   morph: { m: 1.45, az: 6, el: 12 },
-  // Portrait's beat-2 seat (review gate F7). The camera's 60 degree field is
-  // vertical, so a 375x812 frame has barely 30 degrees across — the seat that
-  // frames the field on a 1440x900 desktop runs the hero off the right edge on
-  // a phone. Measured at the ignite landing (t=9.6): sepsis projected to x=323
-  // of 375 with a 14.7px radius and a bloom halo several times that, clipped by
-  // the bezel; the field's own bounds ran -14..387. Pulling the seat back by
-  // the same 1.35 the framing was short by lands sepsis near x=288 with the
-  // whole field inside the frame. Portrait only — a landscape tablet has the
-  // width the desktop seat assumes.
+  // Portrait's wide seat (review gate F7): the 60 degree field is vertical, so
+  // a 375x812 frame has barely 30 degrees across; 1.35 further out holds the
+  // whole field. Portrait is the window's shape, not the device.
   morphPortrait: { m: 1.45 * 1.35, az: 6, el: 12 },
   rest: { m: 1.0, az: -15, el: 8 },
 };
 
-// Beat 2's seat depends on the frame's shape, not on the input device: a
-// portrait window is the thing that cannot hold the desktop framing.
 function isPortrait() {
   return typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
 }
@@ -116,8 +116,8 @@ export function seatPos(camDist, s) {
   return [r * c * Math.sin(az), r * Math.sin(el), r * c * Math.cos(az)];
 }
 
-// Straight Cartesian interpolation under the segment's ease: byte-for-byte what
-// gsap.to(camera.position, {...}) produces, so seek and playback agree.
+// Straight Cartesian interpolation between two seats under an ease. Kept for
+// the Time Machine's exit, which hands over by the same rule as the film.
 function segPos(seg, t, camDist) {
   const from = seg.fromPos || seatPos(camDist, seg.from);
   const to = seatPos(camDist, seg.to);
@@ -129,247 +129,502 @@ function segPos(seg, t, camDist) {
   ];
 }
 
-function camAt(segments, t, camDist) {
-  let cur = null;
-  for (const sg of segments) if (t >= sg.t0) cur = sg;
-  if (!cur) return null;
-  return segPos(cur, t, camDist);
+// Angular rate about the orbit axis, in OrbitControls speed units, from two
+// positions dt apart. autoRotate decreases the azimuth atan2(x, z), so a camera
+// whose azimuth is falling hands over a positive speed; clamped to [0, 3].
+function turnSpeed(a, b, dt) {
+  let dTheta = Math.atan2(b[0], b[2]) - Math.atan2(a[0], a[2]);
+  if (dTheta > Math.PI) dTheta -= 2 * Math.PI;
+  if (dTheta < -Math.PI) dTheta += 2 * Math.PI;
+  const omega = dTheta / dt;
+  const speed = (-omega * 60) / (2 * Math.PI);
+  return clamp01(speed / 3) * 3;
 }
 
-// Angular rate about the orbit axis at time t, in OrbitControls speed units.
-// autoRotate decreases theta, so a camera whose azimuth is falling hands over a
-// positive speed; anything else hands over the resting drift instead.
 export function handoverSpeed(seg, t, camDist) {
   const dt = 0.05;
-  const a = segPos(seg, t - dt, camDist);
-  const b = segPos(seg, t, camDist);
-  const dTheta = Math.atan2(b[0], b[2]) - Math.atan2(a[0], a[2]);
-  const omega = dTheta / dt;               // rad/s, negative = autoRotate's way
-  const speed = (-omega * 60) / (2 * Math.PI);
-  return clamp01(speed / 3) * 3;           // clamp to [0, 3]
+  return turnSpeed(segPos(seg, t - dt, camDist), segPos(seg, t, camDist), dt);
 }
 
 // ── Captions. Every numeral is derived from the live data. ──
 const DIES = 'But this is who actually dies.';
 
-function buildCaptions(diseases, idMap) {
-  const heroIdx = idMap.sepsis;
-  const hero = heroIdx !== undefined ? diseases[heroIdx] : null;
+// The caption states of the film. `every` is null when the data gives no
+// every-N-seconds line (a hero with no deaths on record).
+export function filmCaptions(nDiseases, hero) {
+  const attention = {
+    lines: ["Where the world's attention goes."],
+    data: `${nDiseases} diseases, sized by research papers on record.`,
+  };
+  const dies = { lines: [DIES] };
+  const explore = { lines: ['Explore the gap.'] };
+  if (!hero) return { attention, dies, hero: dies, every: null, explore };
+  const heroText = `${hero.label} kills ${fmtWord(hero.mortality)} people a year.`;
+  const odometer = { from: hero.papers, fromUnit: 'papers', to: hero.mortality, toUnit: 'deaths every year' };
+  // The thesis: "dies" stays and the hero line joins beneath it, with the
+  // counter. heroLine marks the line that takes the hero typography.
+  const heroCap = { lines: [DIES, heroText], heroLine: 1, odometer };
+  // Then the first line gives way to the rate: still two lines, counter kept.
+  const ev = everyLine(hero.mortality);
+  const every = ev ? { lines: [heroText, ev], heroLine: 0, odometer } : null;
+  return { attention, dies, hero: heroCap, every, explore };
+}
+
+const copyCap = (c) => (c ? { ...c, lines: [...c.lines] } : null);
+
+function captionCue(t, CAP, cap) {
+  const caption = cap ? CAP[cap] : null;
+  return { t, id: 'caption', cap, caption, run: (s) => s.setOvertureCaption(copyCap(caption)) };
+}
+
+function heroCue(t, CAP) {
   return {
-    attention: () => ({
-      lines: ["Where the world's attention goes."],
-      data: `${diseases.length} diseases, sized by research papers on record.`,
-    }),
-    dies: () => ({ lines: [DIES] }),
-    // The thesis frame carries both sentence lines at once: line one stays put
-    // and the hero joins beneath it, plus the odometer. That is exactly the
-    // budget (DIRECTION section 1: never more than two sentence lines plus one
-    // data line). heroLine tells the caption which line takes hero typography;
-    // line one steps down to the lead style as the hero lands.
-    hero: () =>
-      hero
-        ? {
-            lines: [DIES, `${hero.label} kills ${fmtWord(hero.mortality)} people a year.`],
-            heroLine: 1,
-            odometer: {
-              from: hero.papers,
-              fromUnit: 'papers',
-              to: hero.mortality,
-              toUnit: 'deaths every year',
-            },
-          }
-        : { lines: [DIES] },
-    explore: () => ({ lines: ['Explore the gap.'] }),
+    t, id: 'caption', cap: 'hero', caption: CAP.hero, sound: 'ignition',
+    run: (s) => { s.setOvertureCaption(copyCap(CAP.hero)); playSound('ignition'); },
   };
 }
 
+function releaseCues(CAP, r0) {
+  return [
+    {
+      t: r0, id: 'beat3', sound: 'release',
+      run: (s) => { s.setOvertureBeat(3); s.setUiRevealed(true); playSound('release'); },
+    },
+    captionCue(r0 + REL.EXPLORE_IN, CAP, 'explore'),
+    captionCue(r0 + REL.EXPLORE_OUT, CAP, null),
+    // The bottom band (hint chips + story chips) waits for the release caption
+    // to leave (review gate F2): the caption's null cue fires 300 ms before
+    // this and the caption's exit fade is 200 ms.
+    { t: r0 + REL.HINTS, id: 'hints', run: () => useStore.setState({ hintsShown: true }) },
+    { t: r0 + REL.END, id: 'finish', run: (s) => finishFilm(s) },
+  ];
+}
+
+function finishFilm(s) {
+  s.finishOverture();
+  sceneRefs.fx.pulse = 0;
+  if (sceneRefs.filmDip) sceneRefs.filmDip.a = 0;
+}
+
+// The normal (and reduced) film's cues, in time order.
+export function filmCues(CAP) {
+  const cues = [
+    { t: FILM.B1, id: 'beat1', run: (s) => s.setOvertureBeat(1) },
+    captionCue(FILM.ATTENTION_IN, CAP, 'attention'),
+    captionCue(FILM.ATTENTION_OUT, CAP, null),
+    { t: FILM.B2, id: 'beat2', run: (s) => s.setOvertureBeat(2) },
+    captionCue(FILM.DIES_IN, CAP, 'dies'),
+    heroCue(FILM.HERO, CAP),
+  ];
+  if (CAP.every) cues.push(captionCue(FILM.EVERY, CAP, 'every'));
+  cues.push(...releaseCues(CAP, FILM.B3));
+  return cues;
+}
+
+// The compressed (skipped) film's cues, relative to the skip.
+function compressedCues(CAP) {
+  return [
+    { t: 0, id: 'beat2', run: (s) => s.setOvertureBeat(2) },
+    heroCue(FILM_SKIP.SUPPRESS, CAP),
+    ...releaseCues(CAP, FILM_SKIP.HOLD_END),
+  ];
+}
+
+// Indices of the cues the clock has reached and not yet fired, in order. A
+// clock that jumps over several cues in one frame fires each of them once.
+export function dueCues(cues, fired, t) {
+  const out = [];
+  for (let i = 0; i < cues.length; i++) if (!fired.has(i) && t >= cues[i].t) out.push(i);
+  return out;
+}
+
+// What a skip at film time t does. kind is the running timeline.
+export function skipChoice(t, kind) {
+  if (kind === 'compressed') return t >= FILM_SKIP.HOLD_END ? 'finish' : 'ignore';
+  if (t >= FILM.B3) return 'finish';
+  if (t >= FILM.HERO + FILM_SKIP.THESIS_MIN) return 'release';
+  return t >= FILM.TRAVEL0 ? 'compressed-seat' : 'compressed-wide';
+}
+
+// Opacity of the reduced-motion dip at time t, for dips centred on `centres`.
+export function dipAt(t, centres) {
+  let a = 0;
+  for (const c of centres) {
+    let v = 0;
+    if (t === c) v = 1;
+    else if (t >= c - DIP && t < c) v = 1 - (c - t) / DIP;
+    else if (t > c && t < c + DIP) v = 1 - (t - c) / DIP;
+    if (v > a) a = v;
+  }
+  return clamp01(a);
+}
+
 // ── Continuous channels ──
-function releaseFx(r, o) {
-  const back = sramp(r, 0, R_GRADE);
+function releaseFx(r, o, pulse) {
+  const back = sramp(r, 0, REL.GRADE);
   o.desat = 1 - back;
   o.glow = 1 - back;
   o.ignite = 1 - back;
   // Held, not released: the burn fades out on `ignite` alone, so the field
   // never brightens back toward the hero on its way to black.
   o.contrast = HERO_CONTRAST;
-  o.ember = sramp(r, R_EMBER_0, R_EMBER_1);
-  o.morph =
-    r < R_MORPH_HOLD ? 1 : r >= R_MORPH_END ? null : 1 - sramp(r, R_MORPH_HOLD, R_MORPH_END);
+  o.ember = sramp(r, REL.EMBER0, REL.EMBER1);
+  o.pulse = pulse * (1 - back);
+  o.morph = r < REL.UNMORPH0 ? 1 : r >= REL.UNMORPH1 ? null : 1 - sramp(r, REL.UNMORPH0, REL.UNMORPH1);
 }
 
-function fxNormal(t, o) {
-  if (t < T_B2) {
-    // Beat 1: the instrument comes up to full color and holds.
+// `shift` moves the pulse clock in the release: a skip that jumps the clock to
+// B3 keeps the pulse where it was, fading out with the grade.
+export function filmFx(t, o, pulses, shift = 0) {
+  if (t < FILM.B2) {
+    // Beat 1: the instrument comes up to full colour and holds.
     o.desat = 1 - sramp(t, 0, 1.0);
-    o.ignite = 0;
-    o.ember = 0;
-    o.glow = 0;
-    o.morph = 0;
-    o.contrast = 1;
-  } else if (t < T_B3) {
-    // Beat 2: suppression first, then the burn. Ignite is eased in (pow > 1) so
-    // the eye reads deflation before it reads fire.
-    o.desat = sramp(t, T_B2, T_SUPPRESS);
+    o.ignite = 0; o.ember = 0; o.glow = 0; o.morph = 0; o.contrast = 1; o.pulse = 0;
+  } else if (t < FILM.B3) {
+    // Beat 2: drain, then the sizes change while the camera travels, then the
+    // hero ignites under its caption and pulses once per death.
+    o.desat = sramp(t, FILM.B2, FILM.DRAIN_END);
     o.glow = o.desat;
-    o.morph = sramp(t, T_SUPPRESS, T_IGNITE_END);
-    o.ignite = Math.pow(sramp(t, T_SUPPRESS, T_IGNITE_END), 1.35);
+    o.morph = sramp(t, FILM.MORPH0, FILM.MORPH1);
+    o.ignite = t < FILM.HERO ? 0 : Math.pow(sramp(t, FILM.HERO, FILM.IGNITE_END), 1.35);
     o.ember = 0;
-    // The hero's dominance is complete by the frame that names the hero. It
-    // rides the first half of the burn (suppression -> hero caption) rather
-    // than the whole ignite ramp: the finding's own frame is the caption
-    // moment, and a separation that only finished a second later still left
-    // two comparable flares under the sentence that names one of them.
-    o.contrast = contrastAt(sramp(t, T_SUPPRESS, T_HERO));
+    o.contrast = contrastAt(sramp(t, FILM.DRAIN_END, FILM.HERO));
+    o.pulse = t >= FILM.EVERY ? pulseAt(t, pulses) : 0;
   } else {
-    releaseFx(t - T_B3, o);
+    releaseFx(t - FILM.B3, o, pulseAt(t + shift, pulses));
   }
 }
 
-function fxReduced(t, o) {
+export function reducedFx(t, o, pulses, shift = 0) {
   const D = REDUCED_DISSOLVE;
-  if (t < T_B2) {
+  if (t < FILM.B2) {
     o.desat = 1 - ramp(t, 0, D);
-    o.ignite = 0; o.ember = 0; o.glow = 0; o.morph = 0; o.contrast = 1;
-  } else if (t < T_B3) {
-    o.desat = ramp(t, T_B2, T_B2 + D);
+    o.ignite = 0; o.ember = 0; o.glow = 0; o.morph = 0; o.contrast = 1; o.pulse = 0;
+  } else if (t < FILM.B3) {
+    o.desat = ramp(t, FILM.B2, FILM.B2 + D);
     o.glow = o.desat;
-    o.morph = ramp(t, T_SUPPRESS, T_SUPPRESS + D);
-    o.ignite = ramp(t, T_SUPPRESS, T_SUPPRESS + D);
+    o.morph = ramp(t, FILM.MORPH0, FILM.MORPH0 + D);
+    o.ignite = ramp(t, FILM.HERO, FILM.HERO + D);
     o.ember = 0;
-    o.contrast = contrastAt(ramp(t, T_SUPPRESS, T_SUPPRESS + D));
+    o.contrast = contrastAt(ramp(t, FILM.MORPH0, FILM.MORPH0 + D));
+    o.pulse = t >= FILM.EVERY ? pulseAt(t, pulses) : 0;
   } else {
-    const r = t - T_B3;
+    const r = t - FILM.B3;
     const back = ramp(r, 0, D);
     o.desat = 1 - back;
     o.glow = 1 - back;
     o.ignite = 1 - back;
     o.ember = ramp(r, 0, D);
     o.contrast = HERO_CONTRAST;
-    o.morph =
-      r < R_MORPH_HOLD ? 1 : r >= R_MORPH_HOLD + D ? null : 1 - ramp(r, R_MORPH_HOLD, R_MORPH_HOLD + D);
+    o.pulse = pulseAt(t + shift, pulses) * (1 - back);
+    o.morph = r < REL.UNMORPH0 ? 1 : r >= REL.UNMORPH0 + D ? null : 1 - ramp(r, REL.UNMORPH0, REL.UNMORPH0 + D);
   }
 }
 
-function fxCompressed(t, o, s0) {
-  if (t < C_HOLD_END) {
-    o.desat = s0.desat + (1 - s0.desat) * sramp(t, 0, C_SUPPRESS);
-    o.glow = s0.glow + (1 - s0.glow) * sramp(t, 0, C_SUPPRESS);
-    o.morph = s0.morph + (1 - s0.morph) * sramp(t, 0, C_MORPH_END);
-    o.ignite = s0.ignite + (1 - s0.ignite) * Math.pow(sramp(t, C_SUPPRESS, C_MORPH_END), 1.2);
+function compressedFx(c, o, s0, reduced) {
+  const S = FILM_SKIP;
+  if (c < S.HOLD_END) {
+    const k = reduced ? (a, b) => ramp(c, a, a + REDUCED_DISSOLVE) : (a, b) => sramp(c, a, b);
+    o.desat = s0.desat + (1 - s0.desat) * k(0, S.SUPPRESS);
+    o.glow = s0.glow + (1 - s0.glow) * k(0, S.SUPPRESS);
+    o.morph = s0.morph + (1 - s0.morph) * k(0, S.MORPH_END);
+    o.ignite = s0.ignite + (1 - s0.ignite) * Math.pow(k(S.SUPPRESS, S.MORPH_END), 1.2);
     o.ember = 0;
-    // Same rule on the compressed path: landed by the hero caption, which the
-    // skip fires at C_SUPPRESS.
+    o.pulse = 0;
     const c0 = s0.contrast != null ? s0.contrast : 1;
-    o.contrast = c0 + (HERO_CONTRAST - c0) * sramp(t, 0, C_SUPPRESS);
+    o.contrast = c0 + (HERO_CONTRAST - c0) * k(0, S.SUPPRESS);
+  } else if (reduced) {
+    const r = c - S.HOLD_END;
+    const back = ramp(r, 0, REDUCED_DISSOLVE);
+    o.desat = 1 - back; o.glow = 1 - back; o.ignite = 1 - back;
+    o.ember = back; o.contrast = HERO_CONTRAST; o.pulse = 0;
+    o.morph = r < REL.UNMORPH0 ? 1 : r >= REL.UNMORPH0 + REDUCED_DISSOLVE ? null
+      : 1 - ramp(r, REL.UNMORPH0, REL.UNMORPH0 + REDUCED_DISSOLVE);
   } else {
-    releaseFx(t - C_HOLD_END, o);
+    releaseFx(c - S.HOLD_END, o, 0);
   }
 }
 
-// ── Timeline builders ────────────────────────────────────────────────────────
-function fullCues(CAP, releaseAt, endAt) {
-  return [
-    { t: T_B1, run: (s) => s.setOvertureBeat(1) },
-    { t: T_B1 + 0.35, run: (s) => s.setOvertureCaption(CAP.attention()) },
-    { t: T_B2 - 0.3, run: (s) => s.setOvertureCaption(null) },
-    { t: T_B2, run: (s) => s.setOvertureBeat(2) },
-    { t: T_B2 + 1.4, run: (s) => s.setOvertureCaption(CAP.dies()) },
-    // The odometer-flip moment: the hero caption and the ignition swell land together.
-    { t: T_HERO, run: (s) => { s.setOvertureCaption(CAP.hero()); playSound('ignition'); } },
-    ...releaseCues(CAP, releaseAt, endAt),
-  ];
+// ── Camera poses ─────────────────────────────────────────────────────────────
+// A pose is { pos: [x, y, z], target: [x, y, z] }; the target is the orbit
+// centre. The film writes one every frame through sceneRefs.cameraPose.
+const ORIGIN = [0, 0, 0];
+const mkPose = () => ({ pos: [0, 0, 0], target: [0, 0, 0] });
+function setPose(o, pos, target) {
+  for (let k = 0; k < 3; k++) { o.pos[k] = pos[k]; o.target[k] = target[k]; }
+  return o;
 }
 
-function releaseCues(CAP, r0, endAt) {
-  return [
-    { t: r0, run: (s) => { s.setOvertureBeat(3); s.setUiRevealed(true); playSound('release'); } },
-    { t: r0 + 0.6, run: (s) => s.setOvertureCaption(CAP.explore()) },
-    { t: endAt - 0.7, run: (s) => s.setOvertureCaption(null) },
-    // The bottom band (hint chips + story chips) waits for the release caption
-    // to leave rather than being nudged clear of it (review gate F2): the card
-    // sits at bottom:110 desktop / 90 mobile and the chips at bottom:50 / 32,
-    // so on both viewports they were sharing the same band — "Explore the gap."
-    // printed straight over the story row (rg1-09, rg1-42). The caption's null
-    // cue fires 300 ms before this one and OvertureCaption's exit fade is
-    // 200 ms, so the band is never revealed while any of that card is still on
-    // screen. `hintsShown` gates both rows; finishOverture sets it too, which
-    // is what covers a film that ends early.
-    { t: endAt - 0.4, run: () => useStore.setState({ hintsShown: true }) },
-    { t: endAt, run: (s) => s.finishOverture() },
-  ];
+// Every sphere but the hero, at the radius it may reach in the film (the
+// larger of its papers and deaths sizes), plus the hero at its deaths size.
+function filmField(store) {
+  const { diseases, idMap, curPos } = store;
+  const hi = idMap ? idMap.sepsis : undefined;
+  const others = [];
+  for (let i = 0; i < diseases.length; i++) {
+    if (i === hi) continue;
+    const d = diseases[i];
+    others.push({ pos: [...curPos[i]], r: Math.max(nR(d.papers), nRM(d.mortality || 0)) });
+  }
+  if (hi === undefined) return { hero: null, others, all: others };
+  const d = diseases[hi];
+  const hero = { pos: [...curPos[hi]], r: nRM(d.mortality || 0) };
+  const all = others.concat([{ pos: hero.pos, r: Math.max(nR(d.papers), hero.r) }]);
+  return { hero, others, all };
 }
 
-function buildNormal(CAP) {
-  const morph = isPortrait() ? SEAT.morphPortrait : SEAT.morph;
-  return {
-    kind: 'normal',
-    fx: fxNormal,
-    end: T_END,
-    beatAt: (t) => (t < T_B2 ? 1 : t < T_B3 ? 2 : 3),
-    segments: [
-      { t0: T_B1, t1: T_B1 + 5.0, from: SEAT.attention0, to: SEAT.attention1, ease: easeExpoOut },
-      { t0: T_B2, t1: T_B2 + 2.5, from: SEAT.attention1, to: morph, ease: easeSineInOut },
-      { t0: T_B3, t1: T_B3 + R_GLIDE, from: morph, to: SEAT.rest, ease: easeGlide },
-    ],
-    cues: fullCues(CAP, T_B3, T_END),
+// The direction the resting turn moves the camera at the rest seat: a positive
+// autoRotate lowers the azimuth atan2(x, z).
+function restArrive() {
+  const az = (SEAT.rest.az * Math.PI) / 180;
+  return [-Math.cos(az), 0, Math.sin(az)];
+}
+
+// Builds the hero seat once, from the camera's position at the start of the
+// trip and the field as it stands then.
+function buildSeat(ctx, from) {
+  const field = filmField(useStore.getState());
+  const portrait = isPortrait();
+  if (!field.hero) {
+    const pos = seatPos(ctx.camDist, portrait ? SEAT.morphPortrait : SEAT.morph);
+    const path = travelPath({ from, fromTarget: ORIGIN, to: pos, toTarget: ORIGIN, spheres: field.others });
+    return { pos, target: [...ORIGIN], dist: Math.hypot(...pos), path, field };
+  }
+  const s = heroSeat({ hero: field.hero, from, fromTarget: ORIGIN, spheres: field.others, portrait });
+  return { ...s, field };
+}
+
+function buildPull(ctx, from, fromTarget, field) {
+  const f = field || filmField(useStore.getState());
+  return travelPath({
+    from, fromTarget,
+    to: seatPos(ctx.camDist, SEAT.rest), toTarget: ORIGIN,
+    spheres: f.all, arrive: restArrive(),
+  });
+}
+
+// Angle (radians) the resting turn has carried the camera `dt` seconds after
+// the pull-back lands, for a handover that starts at `base`.
+function turnAngle(base, dt) {
+  const N = 120;
+  let a = 0;
+  const h = dt / N;
+  for (let k = 0; k < N; k++) {
+    const x = (k + 0.5) * h;
+    const sp = x >= HANDOVER_DECAY ? REST_ROTATE_SPEED
+      : REST_ROTATE_SPEED + (base - REST_ROTATE_SPEED) * (1 - sramp(x, 0, HANDOVER_DECAY));
+    a += (sp * 2 * Math.PI / 60) * h;
+  }
+  return a;
+}
+
+// Cubic Hermite from p0 with velocity m0 (per unit s) to p1 at rest.
+function hermite3(p0, m0, p1, s, out) {
+  const s2 = s * s, s3 = s2 * s;
+  const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2;
+  for (let k = 0; k < 3; k++) out[k] = h00 * p0[k] + h10 * m0[k] + h01 * p1[k];
+  return out;
+}
+
+// ── Timelines ────────────────────────────────────────────────────────────────
+// The normal film's camera, as a function of film time.
+function normalPose(tl, ctx, t, out) {
+  const A1 = tl.a1;
+  if (t < FILM.B2) {
+    const e = easeExpoOutN(clamp01((t - FILM.B1) / (FILM.B2 - FILM.B1)));
+    const s = tl.startPose;
+    for (let k = 0; k < 3; k++) { out.pos[k] = s[k] + (A1[k] - s[k]) * e; out.target[k] = 0; }
+    return out;
+  }
+  if (t < FILM.TRAVEL0) return setPose(out, A1, ORIGIN);
+  const seat = ensureSeat(tl, ctx);
+  if (t < FILM.TRAVEL1) {
+    return seat.path.at(easeSineInOut((t - FILM.TRAVEL0) / (FILM.TRAVEL1 - FILM.TRAVEL0)), out);
+  }
+  if (t < tl.pullT0) return setPose(out, seat.pos, seat.target);
+  if (t < tl.pullT1) return ensurePull(tl, ctx).at(easePull((t - tl.pullT0) / (tl.pullT1 - tl.pullT0)), out);
+  return setPose(out, seatPos(ctx.camDist, SEAT.rest), ORIGIN);
+}
+
+function ensureSeat(tl, ctx) {
+  if (!tl.seat) tl.seat = buildSeat(ctx, tl.seatFrom);
+  return tl.seat;
+}
+
+function ensurePull(tl, ctx) {
+  if (!tl.pull) {
+    const p = tl.pullFrom(ctx);
+    tl.pull = buildPull(ctx, p.pos, p.target, tl.seat && tl.seat.field);
+  }
+  return tl.pull;
+}
+
+function buildNormal(CAP, hero, ctx, startPose, reduced) {
+  const pulses = hero ? pulseTimes(hero.mortality) : [];
+  const a1 = seatPos(ctx.camDist, SEAT.attention1);
+  const a0 = seatPos(ctx.camDist, SEAT.attention0);
+  const tl = {
+    kind: reduced ? 'reduced' : 'normal',
+    reduced,
+    end: FILM.END,
+    cues: filmCues(CAP),
+    pulses,
+    pulseShift: 0,
+    fx: reduced ? (t, o) => reducedFx(t, o, pulses, tl.pulseShift) : (t, o) => filmFx(t, o, pulses, tl.pulseShift),
+    beatAt,
+    startPose: [...startPose],
+    a1,
+    // The travel starts from beat 1's landing seat (reduced: the held frame).
+    seatFrom: reduced ? a0 : a1,
+    seat: null,
+    pull: null,
+    pullT0: FILM.PULL0,
+    pullT1: FILM.PULL1,
+    pullFrom: (c) => { const s = ensureSeat(tl, c); return { pos: s.pos, target: s.target }; },
   };
+  tl.pose = (t, out) => normalPose(tl, ctx, t, out);
+  if (reduced) {
+    tl.dips = [
+      { at: FILM.HERO, pose: () => { const s = ensureSeat(tl, ctx); return { pos: s.pos, target: s.target }; } },
+      { at: FILM.B3, pose: () => ({ pos: seatPos(ctx.camDist, SEAT.rest), target: ORIGIN }) },
+    ];
+  }
+  return tl;
 }
 
-function buildReduced(CAP) {
-  return {
-    kind: 'reduced',
-    fx: fxReduced,
-    end: T_END,
-    beatAt: (t) => (t < T_B2 ? 1 : t < T_B3 ? 2 : 3),
-    // Reduced motion holds one frame for the whole film: every camera move is
-    // replaced by stillness, and the state changes are the 300 ms dissolves in
-    // fxReduced. The seat is beat 1's, wide enough to hold the whole field.
-    segments: [],
-    seat: SEAT.attention0,
-    cues: fullCues(CAP, T_B3, T_END),
-  };
-}
-
-// Skip: never a hard cut. 1.2 s cross-fade with the ignite flash, hero caption
-// held 1.5 s, then the release beat at its normal speed.
-function buildCompressed(CAP, snapshot, fromPos, reduced) {
-  const end = C_HOLD_END + (T_END - T_B3);
-  const morph = isPortrait() ? SEAT.morphPortrait : SEAT.morph;
-  return {
+// Skip: never a hard cut. `mode` is 'wide' (before the travel) or 'seat' (on
+// or past it). The camera finishes its move in MORPH_END with the velocity it
+// had, holds the thesis, then pulls back from wherever it is.
+function buildCompressed(CAP, ctx, from, tSkip, mode, snapshot, reduced) {
+  const S = FILM_SKIP;
+  const end = S.HOLD_END + REL.END;
+  const pullT0 = S.HOLD_END + REL.PULL0;
+  const pullT1 = S.HOLD_END + REL.PULL1;
+  const tl = {
     kind: 'compressed',
-    fx: (t, o) => fxCompressed(t, o, snapshot),
+    reduced,
     end,
-    beatAt: (t) => (t < C_HOLD_END ? 2 : 3),
-    // Reduced motion keeps its held frame through the skip too: the compressed
-    // morph plays as a state change, with no camera move under it.
-    segments: reduced ? [] : [
-      { t0: 0, t1: C_MORPH_END, fromPos, to: morph, ease: easeSineInOut },
-      { t0: C_HOLD_END, t1: C_HOLD_END + R_GLIDE, from: morph, to: SEAT.rest, ease: easeGlide },
-    ],
-    cues: [
-      { t: 0, run: (s) => s.setOvertureBeat(2) },
-      { t: C_SUPPRESS, run: (s) => { s.setOvertureCaption(CAP.hero()); playSound('ignition'); } },
-      ...releaseCues(CAP, C_HOLD_END, end),
-    ],
+    cues: compressedCues(CAP),
+    pulses: [],
+    fx: (c, o) => compressedFx(c, o, snapshot, reduced),
+    beatAt: (c) => (c < S.HOLD_END ? 2 : 3),
+    seat: null,
+    pull: null,
+    pullT0,
+    pullT1,
   };
+  const P = mkPose();
+  if (mode === 'wide') {
+    const p1 = seatPos(ctx.camDist, isPortrait() ? SEAT.morphPortrait : SEAT.morph);
+    const p0 = [...from.pose(tSkip, P).pos];
+    const dt = 1 / 120;
+    const q = from.pose(tSkip - dt, mkPose()).pos;
+    const m0 = [0, 1, 2].map((k) => ((p0[k] - q[k]) / dt) * S.MORPH_END);
+    const endPose = { pos: p1, target: [...ORIGIN] };
+    tl.endPose = endPose;
+    tl.move = (c, out) => {
+      if (c >= S.MORPH_END) return setPose(out, p1, ORIGIN);
+      hermite3(p0, m0, p1, clamp01(c / S.MORPH_END), out.pos);
+      out.target[0] = 0; out.target[1] = 0; out.target[2] = 0;
+      return out;
+    };
+  } else {
+    const seat = ensureSeat(from, ctx);
+    tl.seat = seat;
+    const p = clamp01((tSkip - FILM.TRAVEL0) / (FILM.TRAVEL1 - FILM.TRAVEL0));
+    const u0 = easeSineInOut(p);
+    const dudt = p >= 1 ? 0 : ((Math.PI / 2) * Math.sin(Math.PI * p)) / (FILM.TRAVEL1 - FILM.TRAVEL0);
+    const D = 1 - u0;
+    const v = Math.min(dudt * S.MORPH_END, 3 * D);
+    tl.endPose = { pos: seat.pos, target: seat.target };
+    tl.move = (c, out) => {
+      if (c >= S.MORPH_END || D <= 0) return setPose(out, seat.pos, seat.target);
+      const s = clamp01(c / S.MORPH_END);
+      const u = u0 + v * s + (3 * D - 2 * v) * s * s + (v - 2 * D) * s * s * s;
+      return seat.path.at(u, out);
+    };
+  }
+  tl.pullFrom = () => tl.endPose;
+  tl.pose = (c, out) => {
+    if (c < pullT0) return tl.move(c, out);
+    if (c < pullT1) return ensurePull(tl, ctx).at(easePull((c - pullT0) / (pullT1 - pullT0)), out);
+    return setPose(out, seatPos(ctx.camDist, SEAT.rest), ORIGIN);
+  };
+  if (reduced) {
+    // A dip in place of each camera move. The camera is already where the
+    // reduced film holds it; the first dip only runs when the thesis seat is
+    // somewhere else.
+    tl.dips = [];
+    if (!from.placedSeat) {
+      tl.dips.push({ at: DIP, pose: () => tl.endPose });
+    }
+    tl.dips.push({ at: S.HOLD_END, pose: () => ({ pos: seatPos(ctx.camDist, SEAT.rest), target: ORIGIN }) });
+  }
+  return tl;
+}
+
+// Turn rate about the origin at the end of the pull-back curve.
+function pullEndSpeed(tl, ctx) {
+  const path = ensurePull(tl, ctx);
+  const dur = tl.pullT1 - tl.pullT0;
+  const dt = 0.02;
+  const a = path.at(easePull(1 - dt / dur)).pos;
+  const b = path.at(1).pos;
+  return turnSpeed(a, b, dt);
+}
+
+// The rest seat carried on by the resting turn `dt` s after the pull-back
+// lands (autoRotate lowers the azimuth).
+function turnedRest(tl, ctx, dt, base, out) {
+  tl.pose(tl.pullT1, out);
+  if (dt <= 0) return out;
+  const ang = turnAngle(base, dt);
+  const x = out.pos[0], z = out.pos[2];
+  const c = Math.cos(ang), s = Math.sin(ang);
+  out.pos[0] = x * c - z * s;
+  out.pos[2] = x * s + z * c;
+  return out;
+}
+
+function writePose(p) {
+  if (sceneRefs.cameraPose) sceneRefs.cameraPose(p.pos[0], p.pos[1], p.pos[2], p.target[0], p.target[1], p.target[2]);
+}
+
+function writeFx(o) {
+  sceneRefs.fx.desat = o.desat;
+  sceneRefs.fx.ground = groundFor(false, o.desat);
+  sceneRefs.fx.ignite = o.ignite;
+  sceneRefs.fx.ember = o.ember;
+  sceneRefs.fx.glowSuppress = o.glow;
+  sceneRefs.fx.morphOverride = o.morph;
+  sceneRefs.fx.igniteContrast = o.contrast != null ? o.contrast : 1;
+  sceneRefs.fx.pulse = o.pulse || 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 export default function OvertureSequence({ camDist }) {
   const ref = useRef({
     tl: null,
+    normal: null,
     startedAt: null,
     fired: null,
     paused: null,
+    resume: false,
     pendingSeek: null,
     lastBeat: -1,
-    camDispatched: null,
-    handoverArmed: false,
+    lastT: -Infinity,
+    released: false,
+    placed: null,
+    hArmed: false,
+    hBase: 0,
+    tail: null,
     reduced: false,
-    fx: { desat: 1, ignite: 0, ember: 0, glow: 0, morph: 0, contrast: 1 },
+    fx: { desat: 1, ignite: 0, ember: 0, glow: 0, morph: 0, contrast: 1, pulse: 0 },
+    pose: mkPose(),
   });
+  const ctx = { camDist };
 
-  // Beat 0 grade: the assembly is near-monochrome from the first painted frame.
+  // Beat 0 grade: the fly-in is near-monochrome from the first painted frame.
   useEffect(() => {
     const s = useStore.getState();
     if (s.overtureDone) return;
@@ -384,13 +639,15 @@ export default function OvertureSequence({ camDist }) {
     sceneRefs.fx.ember = 0;
     sceneRefs.fx.glowSuppress = 0;
     sceneRefs.fx.igniteContrast = 1;
+    sceneRefs.fx.pulse = 0;
+    sceneRefs.filmDip.a = 0;
     sceneRefs.handover.speed = null;
     sceneRefs.handover.cancelled = false;
   }, []);
 
-  // Dev hook: deterministic beat capture for the verify harness.
-  //   await window.__overture.seek(9.6)  → jump the beat clock, hold the frame
-  //   window.__overture.resume()         → let it play on
+  // Dev hook: deterministic capture for the harness.
+  //   await window.__overture.seek(12)  → hold the film clock at 12 s
+  //   window.__overture.resume()        → let it play on from there
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const waitFrames = (n) =>
@@ -403,140 +660,248 @@ export default function OvertureSequence({ camDist }) {
       seek: (t, frames = 12) => {
         const s = useStore.getState();
         if (s.overtureDone) return Promise.resolve(false);
-        if (!s.introStarted || s.introPhase < 5) s.skipIntro();
-        // The intro's per-node scale lerp would still be climbing; land it so a
-        // seeked frame is the frame the board describes.
+        // Lands a fly-in still in progress and starts the film.
+        if (!s.filmStarted) s.startFilm();
         if (sceneRefs.introScales) sceneRefs.introScales.fill(1);
-        if (!s.overtureActive) useStore.getState().startOverture();
+        if (!useStore.getState().overtureActive) useStore.getState().startOverture();
         ref.current.pendingSeek = t;
         return waitFrames(frames);
       },
-      resume: () => { ref.current.paused = null; },
+      resume: () => { if (ref.current.paused != null) ref.current.resume = true; },
       state: () => {
         const r = ref.current;
-        return {
+        const out = {
           kind: r.tl ? r.tl.kind : null,
           t: r.paused != null ? r.paused : null,
+          // The running timeline's clock on its last frame (compressed: time
+          // since the skip).
+          clock: r.tl ? r.lastT : null,
           beat: useStore.getState().overtureBeat,
           fx: { ...sceneRefs.fx },
         };
+        const n = r.normal;
+        if (n) {
+          const seat = ensureSeat(n, ctx);
+          out.seat = { pos: [...seat.pos], target: [...seat.target], dist: seat.dist };
+          out.pulses = [...n.pulses];
+        }
+        return out;
       },
     };
     return () => { delete window.__overture; };
-  }, []);
+  }, [camDist]);
 
   useFrame((state) => {
     const r = ref.current;
     const store = useStore.getState();
     const clock = state.clock.getElapsedTime();
 
+    // ── After a skip that finished the film during the pull-back: the camera
+    // completes its curve and hands over, unless the visitor takes it.
+    if (r.tail) {
+      const tail = r.tail;
+      const t = clock - tail.startedAt;
+      if (sceneRefs.handover.cancelled) { r.tail = null; sceneRefs.handover.speed = null; }
+      else {
+        if (t < tail.tl.pullT1) writePose(tail.tl.pose(t, r.pose));
+        else if (tail.lastT < tail.tl.pullT1) writePose(turnedRest(tail.tl, ctx, t - tail.tl.pullT1, tail.base, r.pose));
+        tail.lastT = t;
+        const base = tail.base;
+        if (t >= tail.tl.pullT1 - HANDOVER_LEAD && t <= tail.tl.pullT1 + HANDOVER_DECAY) {
+          sceneRefs.handover.speed = t <= tail.tl.pullT1 ? base
+            : REST_ROTATE_SPEED + (base - REST_ROTATE_SPEED) * (1 - sramp(t, tail.tl.pullT1, tail.tl.pullT1 + HANDOVER_DECAY));
+        } else if (t > tail.tl.pullT1 + HANDOVER_DECAY) {
+          sceneRefs.handover.speed = null;
+          r.tail = null;
+        }
+      }
+    }
+
     if (!store.overtureActive) {
       if (store.introStarted && !store.overtureDone) {
         store.startOverture();
-        // Beat 0, assembly: the granular shimmer bed fades in with the
-        // filaments (moment 1). IntroSequence owns the visual; this is the
-        // earliest frame the film itself is live to cue from.
+        // Beat 0: the granular shimmer bed comes in with the fly-in.
         playSound('assembly');
       }
       return;
     }
 
-    // ── Beat 0: assembly. The intro owns the scene; the film waits, holding
-    // the monochrome grade and the papers sizing. Skips chain straight through.
-    if (store.introPhase < 5) {
+    // ── Beat 0: the fly-in, then the title. The film waits, holding the
+    // monochrome grade and the papers sizing, until the click.
+    if (!r.tl && !(store.filmStarted && store.introPhase >= 5)) {
       sceneRefs.fx.desat = 1;
       sceneRefs.fx.ground = groundFor(true, 1);
       sceneRefs.fx.morphOverride = 0;
-      if (store._overtureSkip) store.skipIntro();
-      else return;
+      sceneRefs.fx.pulse = 0;
+      if (store._overtureSkip) useStore.setState({ _overtureSkip: false });
+      return;
     }
 
-    // ── Timeline construction ──
-    if (!r.tl) {
-      const { diseases, idMap } = store;
-      const CAP = buildCaptions(diseases, idMap);
+    const freshNormal = (startPose) => {
+      const { diseases, idMap } = useStore.getState();
+      const heroIdx = idMap ? idMap.sepsis : undefined;
+      const hero = heroIdx !== undefined ? diseases[heroIdx] : null;
+      const CAP = filmCaptions(diseases.length, hero);
       r.CAP = CAP;
-      r.tl = r.reduced ? buildReduced(CAP) : buildNormal(CAP);
-      r.startedAt = clock;
+      r.hero = hero;
+      const tl = buildNormal(CAP, hero, ctx, startPose, r.reduced);
+      r.normal = tl;
+      r.tl = tl;
       r.fired = new Set();
-      r.camDispatched = new Set();
       r.lastBeat = -1;
-      if (r.tl.seat && sceneRefs.cameraJump) {
-        const p = seatPos(camDist, r.tl.seat);
-        sceneRefs.cameraJump(p[0], p[1], p[2]);
-      }
+      r.lastT = -Infinity;
+      r.released = false;
+      r.placed = new Set();
+      r.placedSeat = false;
+      r.hArmed = false;
+      sceneRefs.handover.speed = null;
+      sceneRefs.handover.cancelled = false;
+      return tl;
+    };
+
+    // ── Timeline construction, on the frame the film starts ──
+    if (!r.tl) {
+      const cam = sceneRefs.camera;
+      // A seek builds from the fly-in's end seat so a held frame does not
+      // depend on when the seek arrived; a click builds from wherever the
+      // camera is (the title sway, or a fly-in cut short).
+      const start = r.pendingSeek != null || !cam || r.reduced
+        ? seatPos(camDist, SEAT.attention0)
+        : [cam.position.x, cam.position.y, cam.position.z];
+      freshNormal(start);
+      r.startedAt = clock;
     }
 
-    // ── Skip request: rebuild the timeline compressed, from wherever we are ──
+    // ── Seek (harness): hold the clock, replay the cue state, set the pose ──
+    if (r.pendingSeek != null) {
+      const target = r.pendingSeek;
+      r.pendingSeek = null;
+      if (r.tl.kind === 'compressed' || r.released) freshNormal(seatPos(camDist, SEAT.attention0));
+      const tl = r.tl;
+      r.startedAt = clock - target;
+      r.paused = target;
+      r.resume = false;
+      r.fired = new Set();
+      r.placed = new Set();
+      r.hArmed = false;
+      sceneRefs.handover.speed = null;
+      for (const i of dueCues(tl.cues, new Set(), target)) {
+        if (tl.cues[i].t < tl.end) { r.fired.add(i); tl.cues[i].run(useStore.getState()); }
+      }
+      if (tl.dips) {
+        for (let k = 0; k < tl.dips.length; k++) {
+          if (target >= tl.dips[k].at) { r.placed.add(k); if (k === 0) r.placedSeat = true; }
+        }
+      }
+      r.lastT = target;
+    }
+
+    if (r.resume) {
+      r.startedAt = clock - r.paused;
+      r.paused = null;
+      r.resume = false;
+    }
+
+    // ── Skip request ──
     if (store._overtureSkip && r.paused == null) {
       useStore.setState({ _overtureSkip: false });
       const tNow = clock - r.startedAt;
-      // Nobody leaves without meeting the thesis (DIRECTION 6.9). A second
-      // input (trackpad momentum, a double click's second pointerdown, key
-      // auto-repeat) arrives milliseconds after the first and must not cut the
-      // hero caption: an early finish is only allowed once the thesis has
-      // actually landed, which on the compressed path means the hero hold has
-      // run out. Otherwise the request is consumed and ignored.
-      const landed = r.tl.kind === 'compressed' ? tNow >= C_HOLD_END : tNow >= T_B3;
-      if (landed) {
-        // Already releasing: the thesis has landed, hand over now.
-        store.finishOverture();
+      const choice = r.released ? 'finish' : skipChoice(tNow, r.tl.kind);
+      if (choice === 'finish') {
+        const tl = r.tl;
+        const inPull = !tl.reduced && tNow < tl.pullT1 + HANDOVER_DECAY && tNow >= tl.pullT0;
+        finishFilm(useStore.getState());
+        if (inPull) {
+          if (tNow < tl.pullT1) writePose(tl.pose(tNow, r.pose));
+          r.tail = { tl, startedAt: r.startedAt, lastT: tNow, base: r.hArmed ? r.hBase : pullEndSpeed(tl, ctx) };
+          sceneRefs.handover.cancelled = false;
+        }
         r.tl = null;
         return;
       }
-      // Mid-thesis on the compressed path the flag is simply spent: the film
-      // keeps playing and this frame falls through as normal.
-      if (r.tl.kind !== 'compressed') {
-        const cam = sceneRefs.camera;
-        const fromPos = cam ? [cam.position.x, cam.position.y, cam.position.z] : seatPos(camDist, SEAT.attention1);
-        r.tl = buildCompressed(r.CAP, { ...r.fx }, fromPos, r.reduced);
+      if (choice === 'release') {
+        // The thesis has had its time: straight to the release.
+        const jump = r.reduced ? FILM.B3 - DIP : FILM.B3;
+        r.startedAt = clock - jump;
+        r.tl.pulseShift = tNow - jump;
+        for (let i = 0; i < r.tl.cues.length; i++) if (r.tl.cues[i].t < jump) r.fired.add(i);
+        r.released = true;
+        r.hArmed = false;
+        sceneRefs.handover.speed = null;
+        sceneRefs.handover.cancelled = false;
+        r.lastT = jump;
+      } else if (choice === 'compressed-wide' || choice === 'compressed-seat') {
+        const from = r.tl;
+        from.placedSeat = r.placedSeat;
+        const mode = choice === 'compressed-wide' ? 'wide' : 'seat';
+        r.tl = buildCompressed(r.CAP, ctx, from, tNow, mode, { ...r.fx }, r.reduced);
         r.startedAt = clock;
         r.fired = new Set();
-        r.camDispatched = new Set();
+        r.placed = new Set();
+        r.lastT = -Infinity;
+        r.hArmed = false;
         sceneRefs.handover.speed = null;
         // The skip gesture itself reaches the orbit controls and cancels the
         // handover; the compressed film still has a release to hand over from.
         sceneRefs.handover.cancelled = false;
-        r.handoverArmed = false;
       }
+      // 'ignore': a second input inside the thesis hold; the film plays on.
     }
 
     const tl = r.tl;
     const t = r.paused != null ? r.paused : clock - r.startedAt;
-
-    // ── Seek (harness): reposition the clock, replay cue state, jump camera ──
-    if (r.pendingSeek != null) {
-      const target = r.pendingSeek;
-      r.pendingSeek = null;
-      r.startedAt = clock - target;
-      r.paused = target;
-      r.fired = new Set();
-      r.camDispatched = new Set();
-      for (let i = 0; i < tl.cues.length; i++) {
-        if (tl.cues[i].t <= target && tl.cues[i].t < tl.end) {
-          r.fired.add(i);
-          tl.cues[i].run(useStore.getState());
-        }
-      }
-      for (let i = 0; i < tl.segments.length; i++) if (tl.segments[i].t0 <= target) r.camDispatched.add(i);
-      const p = camAt(tl.segments, target, camDist) ||
-        seatPos(camDist, tl.seat || SEAT.attention0);
-      if (sceneRefs.cameraJump) sceneRefs.cameraJump(p[0], p[1], p[2]);
-      return;
-    }
+    const prevT = r.lastT;
+    r.lastT = t;
 
     // ── Continuous channels ──
     const o = r.fx;
     tl.fx(t, o);
-    sceneRefs.fx.desat = o.desat;
-    sceneRefs.fx.ground = groundFor(false, o.desat);
-    sceneRefs.fx.ignite = o.ignite;
-    sceneRefs.fx.ember = o.ember;
-    sceneRefs.fx.glowSuppress = o.glow;
-    sceneRefs.fx.morphOverride = o.morph;
-    sceneRefs.fx.igniteContrast = o.contrast != null ? o.contrast : 1;
+    writeFx(o);
 
-    if (r.paused != null) return;
+    // ── Camera ──
+    if (r.paused != null) {
+      // Held: the exact pose playback has at t.
+      const P = r.pose;
+      if (tl.reduced) {
+        let p = { pos: seatPos(camDist, SEAT.attention0), target: ORIGIN };
+        if (tl.dips) for (const d of tl.dips) if (t >= d.at) p = d.pose();
+        setPose(P, p.pos, p.target);
+        sceneRefs.filmDip.a = tl.dips ? dipAt(t, tl.dips.map((d) => d.at)) : 0;
+      } else {
+        if (t <= tl.pullT1) tl.pose(t, P);
+        else turnedRest(tl, ctx, t - tl.pullT1, pullEndSpeed(tl, ctx), P);
+        sceneRefs.filmDip.a = 0;
+      }
+      writePose(P);
+      return;
+    }
+
+    if (tl.reduced) {
+      // No camera move outside a dip. Each dip places the camera on the frame
+      // it is opaque; a clock that jumps several places each in order.
+      let a = tl.dips ? dipAt(t, tl.dips.map((d) => d.at)) : 0;
+      if (tl.dips) {
+        for (let k = 0; k < tl.dips.length; k++) {
+          if (!r.placed.has(k) && t >= tl.dips[k].at) {
+            r.placed.add(k);
+            const p = tl.dips[k].pose();
+            setPose(r.pose, p.pos, p.target);
+            writePose(r.pose);
+            if (k === 0) r.placedSeat = true;
+            a = 1;
+          }
+        }
+      }
+      sceneRefs.filmDip.a = a;
+    } else if (t < tl.pullT1) {
+      writePose(tl.pose(t, r.pose));
+    } else if (prevT < tl.pullT1) {
+      // The frame that crosses the end of the pull-back: on the resting turn
+      // as it stands that long after the landing, so the turn carries on with
+      // no stall. A clock that jumps to the end lands on the rest seat itself.
+      if (t >= tl.end || sceneRefs.handover.cancelled) writePose(tl.pose(tl.pullT1, r.pose));
+      else writePose(turnedRest(tl, ctx, t - tl.pullT1, r.hArmed ? r.hBase : pullEndSpeed(tl, ctx), r.pose));
+    }
 
     // ── Beat number ──
     const beat = tl.beatAt(t);
@@ -545,56 +910,30 @@ export default function OvertureSequence({ camDist }) {
       if (store.overtureBeat !== beat) store.setOvertureBeat(beat);
     }
 
-    // ── Camera segments: dispatched once, tweened by CameraRig ──
-    for (let i = 0; i < tl.segments.length; i++) {
-      const sg = tl.segments[i];
-      if (t >= sg.t0 && !r.camDispatched.has(i)) {
-        r.camDispatched.add(i);
-        const to = seatPos(camDist, sg.to);
-        store.setFlyTarget({
-          position: [0, 0, 0],
-          cameraPos: to,
-          duration: sg.t1 - sg.t0,
-          ease: sg.ease,
-        });
-      }
-    }
-
-    // ── Velocity-matched handover (DIRECTION 6.1) ──
-    // The last 300 ms of the glide arm the orbit controls at the glide's own
-    // terminal angular velocity; it then eases to the resting drift over 1 s,
-    // so the frame the user first touches is already moving.
-    const glide = tl.segments.length ? tl.segments[tl.segments.length - 1] : null;
-    if (glide && !sceneRefs.handover.cancelled) {
-      const armAt = glide.t1 - HANDOVER_LEAD;
-      if (t >= armAt && t <= glide.t1 + HANDOVER_DECAY) {
-        if (!r.handoverArmed) {
-          r.handoverArmed = true;
-          r.handoverBase = handoverSpeed(glide, glide.t1, camDist);
-        }
-        const base = r.handoverBase;
-        sceneRefs.handover.speed =
-          t <= glide.t1
-            ? base
-            : REST_ROTATE_SPEED + (base - REST_ROTATE_SPEED) * (1 - sramp(t, glide.t1, glide.t1 + HANDOVER_DECAY));
-      } else if (r.handoverArmed && t > glide.t1 + HANDOVER_DECAY) {
-        // Hold the drift at its resting speed for the rest of the film: the
-        // overture's own autoRotate guard would otherwise stop the galaxy dead
-        // between the handover and the final frame. finishOverture releases the
-        // override, and CameraRig's resting rule carries the same 0.3 onward.
+    // ── Velocity-matched handover into the resting turn ──
+    // The last HANDOVER_LEAD of the pull-back arm the orbit controls at the
+    // curve's own turn rate about the origin; it then eases to the resting
+    // speed over HANDOVER_DECAY and holds it to the end of the film.
+    if (!tl.reduced && !sceneRefs.handover.cancelled) {
+      const armAt = tl.pullT1 - HANDOVER_LEAD;
+      if (t >= armAt && t <= tl.pullT1 + HANDOVER_DECAY) {
+        if (!r.hArmed) { r.hArmed = true; r.hBase = pullEndSpeed(tl, ctx); }
+        const base = r.hBase;
+        sceneRefs.handover.speed = t <= tl.pullT1
+          ? base
+          : REST_ROTATE_SPEED + (base - REST_ROTATE_SPEED) * (1 - sramp(t, tl.pullT1, tl.pullT1 + HANDOVER_DECAY));
+      } else if (t > tl.pullT1 + HANDOVER_DECAY) {
         sceneRefs.handover.speed = REST_ROTATE_SPEED;
       }
     }
 
     // ── Cues ──
-    for (let i = 0; i < tl.cues.length; i++) {
-      if (!r.fired.has(i) && t >= tl.cues[i].t) {
-        r.fired.add(i);
-        tl.cues[i].run(useStore.getState());
-      }
+    for (const i of dueCues(tl.cues, r.fired, t)) {
+      r.fired.add(i);
+      tl.cues[i].run(useStore.getState());
     }
 
-    if (t >= tl.end && !useStore.getState().overtureActive) {
+    if (!useStore.getState().overtureActive) {
       r.tl = null; // film finished; nothing left to drive
     }
   });

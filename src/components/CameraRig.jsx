@@ -8,9 +8,14 @@ import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { ASM, assemblySeat } from '../utils/assembly';
 import { cameraBreathe, breatheResumeGain } from '../utils/motion';
-import { REST_ROTATE_SPEED } from './OvertureSequence';
+import { REST_ROTATE_SPEED, SEAT, seatPos } from './OvertureSequence';
 
 const PARALLAX_STRENGTH = 3.0;
+
+// Behind the title, once the fly-in has landed and until the click: a slow
+// sway about the fly-in's end seat, azimuth only (radius and elevation fixed).
+export const TITLE_SWAY = { deg: 8, period: 48 };
+const DEG = Math.PI / 180;
 
 // Scratch for the breathing offset — one triple, reused every frame.
 const _br = [0, 0, 0];
@@ -38,6 +43,8 @@ export default function CameraRig({ camDist }) {
   // decisions can tell a hand on the mouse from ambient motion. `quiet` counts
   // frames since the gesture ended; the damping tail is over well inside 30.
   const drag = useRef({ active: false, quiet: 999 });
+  // The title sway's clock: null until its first frame.
+  const sway = useRef({ t0: null });
   // prefers-reduced-motion, read once on mount (the same pattern OvertureSequence
   // and TimeMachine use). The film's reduced path replaces every camera move
   // with stillness; an ambient drift underneath it would be the one motion that
@@ -65,7 +72,28 @@ export default function CameraRig({ camDist }) {
         controlsRef.current.update();
       }
     };
-    return () => { sceneRefs.cameraJump = null; };
+    // The film's pose, written every frame it drives the camera. It does not
+    // call controls.update(): that would apply the controls' damped deltas on
+    // top of the pose (the handover's lead relies on those deltas building up
+    // underneath). The controls read position and target on their next update.
+    // Any breathing offset is dropped, so the pose is exact.
+    sceneRefs.cameraPose = (px, py, pz, tx, ty, tz) => {
+      if (tweenRef.current.length) {
+        tweenRef.current.forEach(t => t.kill());
+        tweenRef.current = [];
+      }
+      gsap.killTweensOf(camera.position);
+      const b = breathe.current;
+      b.applied.set(0, 0, 0);
+      b.gain = 0;
+      camera.position.set(px, py, pz);
+      if (controlsRef.current) {
+        gsap.killTweensOf(controlsRef.current.target);
+        controlsRef.current.target.set(tx, ty, tz);
+      }
+      camera.lookAt(tx, ty, tz);
+    };
+    return () => { sceneRefs.cameraJump = null; sceneRefs.cameraPose = null; };
   }, [camera]);
 
   // Beat 0, assembly: the galaxy assembles itself. ADDENDUM 1 section 3 moves
@@ -80,6 +108,18 @@ export default function CameraRig({ camDist }) {
   // over a 2.5 degree arc the chord and the arc differ by parts in ten
   // thousand, so playback and seek agree to well under a pixel.
   useEffect(() => {
+    // A returning visitor (the film already seen) starts at home: the rest
+    // seat about the origin, no fly-in drift, and the resting turn running as
+    // it is when a film hands over.
+    if (useStore.getState().overtureDone) {
+      const p = seatPos(camDist, SEAT.rest);
+      camera.position.set(p[0], p[1], p[2]);
+      if (controlsRef.current) controlsRef.current.target.set(0, 0, 0);
+      camera.lookAt(0, 0, 0);
+      idleFrames.current = 301;
+      return undefined;
+    }
+
     const curl = sceneRefs.assembly ? sceneRefs.assembly.curlSign : 1;
     const start = assemblySeat(camDist, curl, 0);
     const end = assemblySeat(camDist, curl, ASM.total);
@@ -249,8 +289,37 @@ export default function CameraRig({ camDist }) {
   }, []);
 
   useFrame((state, delta) => {
-    const { introPhase, roulettePhase, supernovaPhase, overtureActive, overtureBeat } = useStore.getState();
+    const { introPhase, roulettePhase, supernovaPhase, overtureActive, filmStarted, overtureDone } = useStore.getState();
     const handover = sceneRefs.handover;
+
+    // ── Title sway: the fly-in has landed and the film has not started. It
+    // starts once any camera tween (the fly-in's drift, a skip's fast-forward)
+    // has landed, from the end seat itself.
+    {
+      const sw = sway.current;
+      if (!reducedRef.current && introPhase >= 5 && !filmStarted && !overtureDone) {
+        const clock = state.clock.getElapsedTime();
+        if (sw.t0 == null && !gsap.isTweening(camera.position)) {
+          sw.t0 = clock;
+          const curl = sceneRefs.assembly ? sceneRefs.assembly.curlSign : 1;
+          const e = assemblySeat(camDist, curl, ASM.total);
+          const r = Math.hypot(e[0], e[1], e[2]);
+          sw.r = r;
+          sw.el = Math.asin(e[1] / r);
+          sw.az = Math.atan2(e[0], e[2]);
+        }
+        if (sw.t0 != null) {
+          const s = clock - sw.t0;
+          const az = sw.az + TITLE_SWAY.deg * DEG * Math.sin((2 * Math.PI * s) / TITLE_SWAY.period);
+          const c = Math.cos(sw.el);
+          camera.position.set(sw.r * c * Math.sin(az), sw.r * Math.sin(sw.el), sw.r * c * Math.cos(az));
+          if (controlsRef.current) controlsRef.current.target.set(0, 0, 0);
+          camera.lookAt(0, 0, 0);
+        }
+      } else {
+        sw.t0 = null;
+      }
+    }
 
     // Camera owner for this frame (see sceneRefs.cameraOwner).
     {
@@ -338,8 +407,9 @@ export default function CameraRig({ camDist }) {
         b.slowResume = true;
       }
 
-      const directed = b.killed || reducedRef.current || introPhase < 5 ||
-        (overtureActive && overtureBeat === 2);
+      // The film (from the fly-in through the title and every beat) is still
+      // where it is not directed: no breathing under any of it.
+      const directed = b.killed || reducedRef.current || introPhase < 5 || overtureActive;
       if (flying) {
         b.applied.set(0, 0, 0);
         b.gain = 0;

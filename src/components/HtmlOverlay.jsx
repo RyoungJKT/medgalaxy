@@ -17,6 +17,7 @@ import LandingOverlay from './ui/LandingOverlay';
 import CompareCards from './ui/CompareCards';
 import SupernovaOverlay from './ui/SupernovaOverlay';
 import OvertureCaption from './ui/OvertureCaption';
+import FilmDip from './ui/FilmDip';
 import OvertureMicroLabels from './ui/OvertureMicroLabels';
 import SkipPill from './ui/SkipPill';
 import HintChips from './ui/HintChips';
@@ -50,6 +51,7 @@ export default function HtmlOverlay() {
       <MethodologyPanel />
       <LandingOverlay />
       <SupernovaOverlay />
+      <FilmDip />
       <OvertureMicroLabels />
       <OvertureCaption />
       <SkipPill />
