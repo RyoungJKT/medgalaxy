@@ -710,6 +710,8 @@ export default function TimeMachine({ camDist = 900 }) {
     }),
   });
   const disposeFlash = () => {
+    // Read by PostFX: bloom stays awake while the white-core flash draws.
+    sceneRefs.postfx.flash = false;
     const r = flashResRef.current;
     if (!r) return;
     r.geo.dispose();
@@ -1047,6 +1049,7 @@ export default function TimeMachine({ camDist = 900 }) {
           const mesh = flashMeshRef.current;
           if (mesh) { mesh.geometry = flashResRef.current.geo; mesh.material = flashResRef.current.mat; }
           flashRef.current = { idx, frames: FLASH_FRAMES };
+          sceneRefs.postfx.flash = true;
         }
         // The muffled 2020 boom (DIRECTION section 5, moment 4): smaller than
         // the thesis ignition, history rhymes but does not shout.
@@ -1487,6 +1490,7 @@ export default function TimeMachine({ camDist = 900 }) {
     const fl = flashRef.current;
     if (fl.frames > 0) {
       fl.frames -= 1;
+      sceneRefs.postfx.flash = fl.frames > 0;
       const p = store.curPos[fl.idx];
       const mesh = flashMeshRef.current;
       if (mesh && p) {
