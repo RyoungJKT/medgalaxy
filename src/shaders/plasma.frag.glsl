@@ -32,24 +32,33 @@ const float DIM_ALPHA  = 0.35;
 // Highest value any channel may write: no single sample can carry thousands
 // of units into the half-float buffer and the bloom. The ignite peak is the
 // white-hot core times (1 + CORE_GAIN * igEff^2): about 3.7 at rest (igEff
-// 0.74), 6.0 at full lift and 6.9 at the top of a pulse (x 1.15); with the
-// ember rim (at most 0.35, and 0 at the core) and the 1.30x fly-in pip on top,
-// no sum reaches 9.5, inside this cap.
+// 0.74) and 4.1 at the top of a pulse (igEff 0.79; the pulse's brightness gain
+// never raises a channel above PULSE_CAP or above where it already was); with
+// the ember rim (at most 0.35, and 0 at the core) and the 1.30x fly-in pip on
+// top, no sum reaches 6, inside this cap.
 const float OUT_CAP    = 16.0;
 // The ignited hero rests at an effective ignition of IG_REST (coral body, the
-// surface still showing, a bright core) and each pulse lifts it toward the full
-// white-hot burn: igEff = ig * (IG_REST + (1 - IG_REST) * pulse). 0.74 is
+// surface still showing, a bright core) and each pulse lifts it part of the way
+// toward the full burn: igEff = ig * (IG_REST + (IG_PEAK - IG_REST) * pulse). 0.74 is
 // the burn of the film's 12.0 s frame before the hold existed; measured on the
 // close-up (2026-11-23): at rest 3 percent of the disc clipped, surface
 // contrast 1.05 (the old 12.0 frame: 1.07), glow 4 of 255 at 1.5 radii.
 const float IG_REST = 0.74;
+// How far a pulse lifts it: part of the way toward the full burn, so the
+// peak is a clear lift of the resting look, not a flash to a white disc.
+// Measured at a pulse peak on the close-up (2026-11-23), with PULSE_GAIN 0.6
+// and PULSE_CAP 0.85: 14 percent of the disc clipped, the disc's mean 1.21
+// times its resting mean, glow at 1.5 radii 15 of 255 over the unlit ground
+// (0.78 gave 12 percent and 13; 0.80 gave 15 percent and 16).
+const float IG_PEAK = 0.79;
 // Emissive gain of the white-hot core over the black-body ramp.
 const float CORE_GAIN = 5.0;
-// Brightness gain of a pulse on top of the lift: the emitted colour is
-// multiplied by 1 + PULSE_GAIN * pulse * ig, at most 1.15 with both inputs held
-// to 0..1. 0.15 keeps a pulse peak's clipped share of the disc at 43 percent
-// (0.3 gave 46, 0.6 gave 50) and its mean 1.40 times the resting mean.
-const float PULSE_GAIN = 0.15;
+// Brightness gain of a pulse on top of the lift, on the body only (see
+// PULSE_CAP): the factor is 1 + PULSE_GAIN * pulse * ig, 1.0 to 1.6.
+const float PULSE_GAIN = 0.6;
+// The pulse brightening stops at PULSE_CAP per channel, under the bloom's
+// soft knee (threshold 1.0, smoothing 0.05), so the lifted body does not glow.
+const float PULSE_CAP = 0.85;
 const float SPEC_POW   = 32.0;
 const float SPEC_INT   = 0.25;
 const float FRESNEL_POW = 3.5;
@@ -201,11 +210,11 @@ void main(){
   float heroMask = step(0.999, vIgnite);
   float ig = heroMask * clamp(igniteAmount, 0.0, 1.0);
   if (ig > 0.001) {
-    // Resting ignition below full, lifted toward full by each pulse. The first
+    // Resting ignition below full, lifted part way (IG_PEAK) by each pulse. The first
     // rise (igniteAmount 0 to 1, pulse 0) climbs straight to IG_REST and stops
     // there: it never passes the resting look.
     float pulseK = clamp(heroPulse, 0.0, 1.0);
-    float igEff = ig * (IG_REST + (1.0 - IG_REST) * pulseK);
+    float igEff = ig * (IG_REST + (IG_PEAK - IG_REST) * pulseK);
     float core = pow(NdotV, 2.2);                       // radial: rim 0, core 1
     // Temperature is radial position times the hero's ignition amount: the
     // rim stays at smolder and the core climbs to white-hot as the burn lands.
@@ -216,12 +225,14 @@ void main(){
                 temp);
     col = mix(col, ramp * (1.0 + CORE_GAIN * temp * igEff), igEff);
 
-    // The hold's soft pulse: on top of the lift in igEff, the ignited hero
-    // brightens by up to PULSE_GAIN. Both factors are held to 0..1, so the
-    // multiplier lies in 1.0..1.15: it cannot turn a channel negative or
-    // infinite, and the OUT_CAP clamp at the end still bounds the result. It is
-    // 1.0 whenever ig is 0. No radius change.
-    col *= 1.0 + PULSE_GAIN * pulseK * ig;
+    // The hold's soft pulse: on top of the lift in igEff, the ignited body
+    // brightens by up to PULSE_GAIN, but only up to PULSE_CAP: a channel
+    // already over it is left as it is, so the pulse lifts the
+    // surface the viewer sees and does not feed the glow. pulseK and ig are
+    // held to 0..1, so the factor lies in 1.0..1+PULSE_GAIN; max/min keep the
+    // result between col and max(col, PULSE_CAP): nothing can turn negative or
+    // infinite, and OUT_CAP still bounds it. No change when ig is 0.
+    col = max(col, min(col * (1.0 + PULSE_GAIN * pulseK * ig), vec3(PULSE_CAP)));
   }
 
   // Persistent ember rim on the overlooked decile (post-release standing scar)
