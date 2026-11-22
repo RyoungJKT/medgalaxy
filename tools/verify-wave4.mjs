@@ -9,8 +9,12 @@
 //
 // Tasks: breathe, stars, hiv, microbreathe, shimmer, fps.
 // Run them one at a time: each owns the whole session's state.
+//
+// The film waits on the title (`dismiss` clicks it), ends at home after
+// FILM.END and starts no tour; a task that needs a tour starts one.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const URL = process.env.MG_URL || 'http://localhost:5280';
@@ -27,12 +31,18 @@ const browser = await puppeteer.launch({
   args: [`--window-size=${mobile ? '375,812' : '1440,900'}`, '--use-gl=angle'],
 });
 const page = await browser.newPage();
+// `stars` reads the fly-in's own seat, so it loads with ?hold=1 and seeks it.
+const pageUrl = (() => {
+  const u = new globalThis.URL(URL);
+  if (only === 'stars') u.searchParams.set('hold', '1');
+  return u.href;
+})();
 page.on('pageerror', (e) => console.log('  [page error]', e.message));
 if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
 await page.setViewport(mobile
   ? { width: 375, height: 812, isMobile: true, hasTouch: true }
   : { width: 1440, height: 900 });
-await page.goto(URL, { waitUntil: 'networkidle2' });
+await page.goto(pageUrl, { waitUntil: 'networkidle2' });
 await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
 
 const shot = async (name) => {
@@ -66,11 +76,26 @@ const DIAM = `((id) => {
   return { r, dist, px: 2 * r * h / (2 * dist * Math.tan(cam.fov * Math.PI / 360)) };
 })`;
 
+// The title click: lands a fly-in still in flight and starts the film.
 const dismiss = () => page.evaluate(() => {
-  const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
+  const el = document.querySelector('[data-title-root]');
   if (el) el.click();
   else window._store.getState().setIntroStarted();
 });
+// The film plays to its end (FILM.END after the click), then this starts the
+// tour the film no longer starts.
+const filmThenTour = async () => {
+  await page.waitForFunction('window._store.getState().overtureDone === true', { timeout: (FILM.END + 15) * 1000 });
+  await page.evaluate(() => {
+    const s = window._store.getState();
+    s.setTmFocusIdx(-1);
+    s.startTimeMachine(true);
+  });
+  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 20000 });
+};
+// The film time the ignition stillness is read at: inside the hold (the
+// camera is still from FILM.TRAVEL1 to FILM.PULL0), with the ignition at full.
+const HOLD_T = FILM.IGNITE_END;
 
 // ── delta-4: nothing on screen is ever perfectly still ───────────────────────
 // "Two shots 1.5 s apart during the 2020 pause differ in camera position by
@@ -86,8 +111,7 @@ async function breathe() {
   // camera — no autoRotate either, since every camera cue re-arms the rig's
   // idle counter and the pause is far shorter than its 5 s threshold.
   await dismiss();
-  await page.waitForFunction('window._store.getState().overtureDone === true', { timeout: 40000 });
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 20000 });
+  await filmThenTour();
   await page.waitForFunction(() => {
     const st = window.__tour.state();
     return st.year != null && st.year >= 2019.999;
@@ -127,32 +151,37 @@ async function breathe() {
   // than one that does not. The acceptance is (a) above, at the real pause.
   log(`  ${ok(pairs.every((x) => x > 0.1 && x < 1.0))} the isolated channel stays inside (0.1%, 1.0%) of R0 at every phase`);
 
-  // The directed stillness: beat 2's ignition hold. The seek freezes the film's
-  // own clock at the hero moment; the camera must not move at all.
+  // The directed stillness: the ignition in the film's hold. The seek freezes
+  // the film's own clock there; the camera must not move at all. The film
+  // ended above, so this browser is now a returning visitor: the seen mark is
+  // cleared before the reload or the page would open at home with no film.
+  await page.evaluate(() => { try { localStorage.removeItem('medgalaxy.opening.seen'); } catch (e) { void e; } });
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
   await dismiss();
-  await page.evaluate(() => window.__overture.seek(9.6));
+  await page.evaluate((t) => window.__overture.seek(t), HOLD_T);
   await wait(1200);
   const a = await page.evaluate(CAM);
   await shot(`${P}-breathe-ignition`);
   await wait(1500);
   const b = await page.evaluate(CAM);
   const dd = Math.hypot(a.p[0]-b.p[0], a.p[1]-b.p[1], a.p[2]-b.p[2]);
-  log(`  beat 2 ignition hold, 1.5 s apart: |delta| = ${dd} world units (${(dd / a.R0 * 100).toFixed(6)}% of R0)`);
+  log(`  ignition in the hold (film time ${HOLD_T}), 1.5 s apart: |delta| = ${dd} world units (${(dd / a.R0 * 100).toFixed(6)}% of R0)`);
   log(`  ${ok(dd === 0)} exactly 0`);
 }
 
 // ── section 4 item 2: three star shells, depth from motion ───────────────────
 async function stars() {
   log('\n== section 4.2: star parallax, three shells ==');
-  await dismiss();
+  // Loaded with ?hold=1: the fly-in is held at its start, the deepest seat.
+  const held = await page.evaluate(() => (window.__assembly ? window.__assembly.seek(0) : false));
   // LOW's particle budget is 0 and stays 0 (section 4 item 2), so on a phone
   // there is nothing to measure and that is the acceptance.
   const budget = await page.evaluate(
     '(window.__scene.starShells || []).length',
   );
   if (!budget) {
+    void held;
     log(`  ${ok(mobile)} 0 shells: LOW's particle budget is 0 and stays 0`);
     await shot(`${P}-stars-none`);
     return;
@@ -182,12 +211,26 @@ async function stars() {
       `${clipped.far.toFixed(2)} R0 far plane (furthest is ${clipped.worst.toFixed(2)} R0 away)`);
   log(`  ${ok(clipped.beyond === 0)} the whole star field is inside the far plane from the deepest seat`);
   await shot(`${P}-stars-assembly`);
-  // Then the rest seat, where the viewer spends the session.
-  await page.evaluate(() => {
-    const s = window._store.getState();
-    if (!s.overtureDone) s.finishOverture();
-  });
-  await wait(2500);
+  log(`  (fly-in held at its start: ${held})`);
+  // Then the rest seat, where the viewer spends the session. Reached the way a
+  // visitor reaches it: the title click (which lands the held fly-in), a skip
+  // once the skip grace has passed, and the compressed film's own pull-back.
+  // (A bare finishOverture() now leaves the camera on the fly-in's end seat,
+  // since the film is what flies it home.)
+  await page.evaluate(() => { if (window.__assembly) window.__assembly.resume(); });
+  await dismiss();
+  await wait(800);
+  await page.evaluate(() => window._store.getState().skipOverture());
+  await page.waitForFunction('window._store.getState().overtureDone === true', { timeout: (FILM.END + 15) * 1000 });
+  await page.waitForFunction(`(() => {
+    // Settled at the home distance (the rest rotation may already be turning
+    // it, which keeps the distance).
+    const d = window.__scene.camera.position.length();
+    const prev = window.__w4CamPrev;
+    window.__w4CamPrev = d;
+    return prev != null && Math.abs(d - prev) < 0.05;
+  })()`, { timeout: 30000, polling: 250 });
+  await wait(500);
   const cfg = await page.evaluate(`(() => {
     const sh = window.__scene.starShells || [];
     const st = window._store.getState();
@@ -300,8 +343,7 @@ async function hiv() {
   // the way there, and a seek replays only the last camera cue. This is the
   // frame the viewer actually sits in front of.
   await dismiss();
-  await page.waitForFunction('window._store.getState().overtureDone === true', { timeout: 40000 });
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 20000 });
+  await filmThenTour();
   // The tour opens on a rewind from wherever the galaxy stands (2024) back to
   // 1990, so wait that out before treating a year as a pause.
   await page.waitForFunction(() => {
@@ -358,13 +400,10 @@ async function hiv() {
 async function microbreathe() {
   log('\n== section 4.4: resting galaxy micro-breathe ==');
   await dismiss();
-  // The home screen is only reached at the far end of the whole unattended
-  // sequence — film, tour, exit — so this waits the same 60 s the wave-1
-  // delta-1 regression does. Anything earlier is the tour, where radius is the
-  // year and this channel is deliberately off; the 22 s window between the
-  // film's release and the tour's arm looks identical to the store and is not
-  // the home screen, which is why the wait is a clock and not only a predicate.
-  await wait(60000);
+  // The film ends at home (FILM.END after the click) and starts no tour, so
+  // home is the film's end plus the settle below.
+  await page.waitForFunction('window._store.getState().overtureDone === true', { timeout: (FILM.END + 15) * 1000 });
+  await wait(3000);
   await page.waitForFunction(
     () => {
       const s = window._store.getState();
@@ -422,7 +461,9 @@ async function microbreathe() {
 async function shimmer() {
   log('\n== section 4.5: edge shimmer during the film ==');
   await dismiss();
-  await page.evaluate(() => window.__overture.seek(2.4)); // beat 1, the film's own hold
+  // Beat 1 ("attention"), between its caption's in and out.
+  const SHIMMER_T = (FILM.ATTENTION_IN + FILM.ATTENTION_OUT) / 2;
+  await page.evaluate((t) => window.__overture.seek(t), SHIMMER_T);
   await wait(900);
   const band = await page.evaluate(`(async () => {
     const read = () => ({ ...window.__edges });
@@ -445,7 +486,8 @@ async function shimmer() {
   log(`  a second film frame 1.25 s later: alpha ${after.alpha.toFixed(3)}`);
   // Outside the film the channel must be exactly off.
   await page.evaluate(() => { window.__overture.resume(); });
-  await wait(20000);
+  await page.waitForFunction('window._store.getState().overtureDone === true', { timeout: (FILM.END + 15) * 1000 });
+  await wait(2000);
   const rest = await page.evaluate(`(() => ({ ...window.__edges, done: window._store.getState().overtureDone }))()`);
   log(`  at rest (overtureDone ${rest.done}): film ${rest.film}, alpha ${rest.alpha}`);
   log(`  ${ok(rest.alpha === 0)} film only`);
@@ -464,12 +506,13 @@ async function fps() {
     });
     return Math.round(frames / 5);
   });
-  // One linear pass through the piece as a viewer gets it: the film first, the
-  // tour when it arms itself, then the home screen the exit lands on. No seeks
-  // — a seeked frame is a paused frame and would measure an idle scene.
+  // One linear pass through the piece as a viewer gets it: the film first, then
+  // a tour (started here: the film no longer starts one), then the home screen
+  // the exit lands on. No seeks: a seeked frame is a paused frame and would
+  // measure an idle scene.
   const film = await measure();
-  log(`  film (beat 0 assembly into beat 1): ${film} fps`);
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 60000 });
+  log(`  film (its first 5 s, beat 1): ${film} fps`);
+  await filmThenTour();
   await wait(2000);
   const tour = await measure();
   log(`  tour (staircase + leg choreography + accents): ${tour} fps`);

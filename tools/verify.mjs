@@ -1,5 +1,11 @@
 // tools/verify.mjs
 // Headless-Chrome harness (browser-pane rAF throttling makes the preview pane unusable for this).
+//
+// Each run is a fresh browser profile, so the page opens as a first visit: the
+// fly-in starts by itself behind the title and the film waits for a click on
+// `[data-title-root]`, which nothing here makes (pass one through --eval, e.g.
+// --eval "document.querySelector('[data-title-root]').click()"). Nothing here
+// waits for a tour either: the film starts none.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 
@@ -13,8 +19,8 @@ const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : nu
 // tier and the mobile UI branch, regardless of how headless Chrome reports
 // pointer:coarse).
 // --reduced: emulate prefers-reduced-motion: reduce, set before goto (has to
-// be live for the very first paint — LandingOverlay's reduced-motion skip and
-// CameraRig's assembly-hold both read matchMedia on mount).
+// be live for the very first paint: with reduced motion there is no title and
+// no fly-in, and LandingOverlay and CameraRig read matchMedia on mount).
 // --headed: run on the real display instead of headless Chrome. The whole
 // perf matrix carries a caveat that headless rAF is not driven by a real
 // compositor and reads this machine's apparent ceiling regardless of scene

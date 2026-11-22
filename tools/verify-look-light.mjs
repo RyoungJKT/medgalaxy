@@ -14,8 +14,9 @@
 // scene buffer's values clipped to 1 and encoded to sRGB.
 //
 // (a) the largest value in the scene buffer stays under 64 (and finite):
-//     at film time 9.6 over 40 camera positions each moved a fraction of a
-//     pixel, every frame for 6 s at home rest, and every frame of a Time
+//     at the brightest frame of the film's hold (the first Sepsis pulse at
+//     its peak, FILM.EVERY + PULSE.rise, with the ignition at full) over 40
+//     camera positions each moved a fraction of a pixel, every frame for 6 s at home rest, and every frame of a Time
 //     Machine year sweep 2018 to 2022 and back over 6 s.
 // (b) at home, Heart Disease's disc with uCentreLight 0 and 1, rendered in the
 //     same frame, differs by a mean of under 1 in 255.
@@ -56,6 +57,7 @@
 //
 // Exit 0 when every check run passes, 4 when any fails, 1 on an error.
 import puppeteer from 'puppeteer-core';
+import { FILM, PULSE } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const VIEW = { width: 1440, height: 900, deviceScaleFactor: 2 };
@@ -65,6 +67,9 @@ for (let i = 0; i < args.length; i++) if (args[i] === '--skip') skip.add(args[++
 const base = process.env.MG_URL;
 if (!base) { console.error('verify-look-light: run it through tools/with-server.mjs (sets MG_URL)'); process.exit(2); }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Film time for (a): inside the hold (FILM.TRAVEL1 to FILM.PULL0), on the peak
+// of the first pulse, when the ignited sphere is at its brightest.
+const FILM_T = FILM.EVERY + PULSE.rise;
 const target = (() => { const u = new URL(base); u.searchParams.set('level', '0'); u.searchParams.set('light', '1'); return u.href; })();
 // The same page without light=1, for the check that the centre light is off by default.
 const targetDefault = (() => { const u = new URL(base); u.searchParams.set('level', '0'); return u.href; })();
@@ -227,16 +232,22 @@ async function openPage(browser) {
 
 async function goHome(page) {
   await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
-  await page.evaluate(() => { const s = window._store.getState(); if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); } });
-  await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+  // Skip the way a visitor does: once the skip grace has passed (SKIP_GRACE_MS,
+  // 600 ms after the click, in src/store.js), so the compressed film flies the
+  // camera home. A bare finishOverture() now leaves the camera on the fly-in's
+  // end seat. If the skip is not taken, the film plays out (FILM.END).
+  await wait(800);
+  await page.evaluate(() => window._store.getState().skipOverture());
+  await page.waitForFunction('window._store.getState().overtureDone', { timeout: (FILM.END + 15) * 1000 });
+  // The film no longer starts a tour, so there is none to wait for; the stop
+  // below only guards against one left running.
   await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
   await page.waitForFunction('window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))', { timeout: 20000, polling: 100 });
   await page.waitForFunction(`(() => {
     const p = window.__scene.camera.position;
     const prev = window.__t4CamPrev || null;
     window.__t4CamPrev = [p.x, p.y, p.z];
-    return !!prev && Math.hypot(p.x - prev[0], p.y - prev[1], p.z - prev[2]) < 0.05;
+    return !!prev && Math.abs(Math.hypot(p.x, p.y, p.z) - Math.hypot(prev[0], prev[1], prev[2])) < 0.05;
   })()`, { timeout: 30000, polling: 250 });
   await wait(2000);
 }
@@ -279,13 +290,13 @@ const launch = () => puppeteer.launch({
 
 let code = 0;
 try {
-  // ── (a) part 1: the film held at 9.6, 40 sub-pixel camera positions ──
+  // ── (a) part 1: the film held at FILM_T, 40 sub-pixel camera positions ──
   if (!skip.has('a')) {
     const browser = await launch();
     try {
       const { page, errors } = await openPage(browser);
       await page.waitForFunction('window.__overture !== undefined', { timeout: 20000 });
-      await page.evaluate(() => window.__overture.seek(9.6));
+      await page.evaluate((t) => window.__overture.seek(t), FILM_T);
       await wait(1500);
       await hook(page);
       const film = await page.evaluate(async () => {
@@ -321,7 +332,7 @@ try {
         const st = window.__overture.state();
         return { positions: rows.length, max: worst.max, at: worst.at, nonFinite: bad, filmT: st && st.t, perPos: rows.map((r) => +r.max.toFixed(3)) };
       });
-      check('a-film', film.max < 64 && film.nonFinite === 0 && film.filmT != null && Math.abs(film.filmT - 9.6) < 1e-6, film);
+      check('a-film', film.max < 64 && film.nonFinite === 0 && film.filmT != null && Math.abs(film.filmT - FILM_T) < 1e-6, film);
       if (errors.length) console.log(`page errors: ${errors.join(' | ')}`);
     } finally { await browser.close(); }
   }

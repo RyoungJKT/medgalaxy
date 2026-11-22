@@ -78,9 +78,17 @@ const SILHOUETTES = `((subject) => {
   };
 })`;
 
-async function open(page) {
-  await page.goto(URL, { waitUntil: 'networkidle2' });
+// Every page shares the browser's storage, so once a tour task has finished
+// the film the next load is a returning visitor and opens at home; the tour
+// tasks do not mind. `fresh` loads with ?film=1&hold=1 instead: the opening
+// plays again, the fly-in waits for __assembly.seek instead of starting by
+// itself, and the title is left alone (a click on it would land the fly-in).
+async function open(page, { fresh = false } = {}) {
+  const u = new globalThis.URL(URL);
+  if (fresh) { u.searchParams.set('film', '1'); u.searchParams.set('hold', '1'); }
+  await page.goto(u.href, { waitUntil: 'networkidle2' });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
+  if (fresh) return;
   await page.evaluate(() => {
     const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
     if (el) el.click(); else window._store.getState().setIntroStarted();
@@ -277,8 +285,15 @@ if (want('ghosts')) {
 if (want('assembly')) {
   console.log('\nr6fix-assembly-16: beat 0 luminance at the four boarded marks');
   const page = await makePage(browser);
-  await open(page);
+  await open(page, { fresh: true });
   await page.waitForFunction('window.__assembly !== undefined', { timeout: 20000 });
+  // The title now sits over the fly-in. These marks are about the fly-in's own
+  // light, as they were when the title was gone before it began, so the title
+  // is hidden for the reading (its scrim and words would move the frame mean).
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-title-root]');
+    if (el) el.style.visibility = 'hidden';
+  });
   const marks = [0.0, 1.6, 3.2, 5.0];
   const lum = [];
   for (const t of marks) {

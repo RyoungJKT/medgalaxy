@@ -26,7 +26,8 @@
 //       Time Machine open: under 5
 //   (e) Mortality view: Sepsis has ember pixels above its sphere; Heart
 //       Failure and Depression have none
-//   (f) film time 9.6: no ember pixel outside Sepsis's ignition
+//   (f) in the film's hold (FILM.IGNITE_END, the ignition at full, camera
+//       seated): no ember pixel outside Sepsis's ignition
 //   (g) Cancer category off: check (d) for Breast Cancer under 5
 //   (h) bloom forced on: bloomPeak() over 5 s of each view, never higher with
 //       the points shown than hidden (paired per frame)
@@ -44,6 +45,7 @@
 // dev server (no --preview). Exits 1 on any failure, 3 when a page
 // navigated again after its first load.
 import puppeteer from 'puppeteer-core';
+import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const base = process.env.MG_URL;
@@ -290,15 +292,21 @@ async function home(page) {
     if (el) el.click(); else window._store.getState().setIntroStarted();
   });
   await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
-  await page.evaluate(() => { const s = window._store.getState(); if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); } });
-  await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+  // Skip the way a visitor does: once the skip grace has passed (SKIP_GRACE_MS,
+  // 600 ms after the click, in src/store.js), so the compressed film flies the
+  // camera home. A bare finishOverture() now leaves the camera on the fly-in's
+  // end seat. If the skip is not taken, the film plays out (FILM.END).
+  await wait(800);
+  await page.evaluate(() => window._store.getState().skipOverture());
+  await page.waitForFunction('window._store.getState().overtureDone', { timeout: (FILM.END + 15) * 1000 });
+  // The film no longer starts a tour, so there is none to wait for; the stop
+  // below only guards against one left running.
   await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
   await page.waitForFunction('window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))', { timeout: 20000, polling: 100 });
   await page.waitForFunction(`(() => {
     const p = window.__scene.camera.position; const prev = window.__t6CamPrev || null;
     window.__t6CamPrev = [p.x, p.y, p.z];
-    return !!prev && Math.hypot(p.x - prev[0], p.y - prev[1], p.z - prev[2]) < 0.05;
+    return !!prev && Math.abs(Math.hypot(p.x, p.y, p.z) - Math.hypot(prev[0], prev[1], prev[2])) < 0.05;
   })()`, { timeout: 30000, polling: 250 });
   await wait(2000);
   await page.evaluate(INSTALL);
@@ -517,9 +525,11 @@ if (want('i')) {
   } finally { await close(s); }
 }
 
-// ── (f) the film at 9.6 ──────────────────────────────────────────────────────
+// ── (f) the film in its hold ─────────────────────────────────────────────────
 if (want('f')) {
-  console.log('film session (film time 9.6)');
+  // Inside the hold (FILM.TRAVEL1 to FILM.PULL0), once the ignition is at full.
+  const FILM_T = FILM.IGNITE_END;
+  console.log(`film session (film time ${FILM_T})`);
   const s = await open();
   const { page } = s;
   try {
@@ -528,14 +538,14 @@ if (want('f')) {
       if (el) el.click(); else window._store.getState().setIntroStarted();
     });
     await page.waitForFunction('window.__overture !== undefined', { timeout: 20000 });
-    await page.evaluate(() => window.__overture.seek(9.6));
+    await page.evaluate((t) => window.__overture.seek(t), FILM_T);
     await wait(1500);
     await page.evaluate(INSTALL);
     const I = await ids(page);
     const st = await page.evaluate(() => ({ active: window._store.getState().overtureActive, t: window.__overture.state().t }));
     const pts = await hasPoints(page);
     const r = await held(page, ([i, R]) => window.__t6.embersOutside(i, R, 1.6), [I.sepsis, I.ring[I.sepsis]]);
-    check('(f) film 9.6: no ember pixel outside Sepsis\'s ignition', pts && st.active && r.n === 0, `${JSON.stringify(r)} film ${JSON.stringify(st)}`);
+    check(`(f) film ${FILM_T}: no ember pixel outside Sepsis's ignition`, pts && st.active && st.t === FILM_T && r.n === 0, `${JSON.stringify(r)} film ${JSON.stringify(st)}`);
   } finally { await close(s); }
 }
 

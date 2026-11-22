@@ -5,13 +5,14 @@
 //
 //   node tools/with-server.mjs --port 5286 -- tools/verify-edges.mjs
 //
-// Checks, at 1440 by 900 at pixel ratio 2, with the film and tour skipped:
+// Checks, at 1440 by 900 at pixel ratio 2, with the film finished at once (it starts no tour):
 //   - home rest: the mesh is hidden and the position version holds over 2 s;
 //   - selecting a disease, hovering one, and connections mode (no hub, then a
 //     hub focused) each show links: visible, lit vertices, version moving;
 //   - after each, the mesh is hidden again within 1 s and holds rest for 2 s.
 // Prints one PASS or FAIL line per check and exits 1 on any failure.
 import puppeteer from 'puppeteer-core';
+import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const URL = process.env.MG_URL || 'http://localhost:5280';
@@ -38,18 +39,21 @@ try {
   await page.goto(URL, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
 
-  // Begin, then skip the film and the tour straight to home rest.
+  // Click the title, then finish the film straight to home rest.
   await page.evaluate(() => {
     const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
     if (el) el.click(); else window._store.getState().setIntroStarted();
   });
   await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
-  await page.evaluate(() => {
-    const s = window._store.getState();
-    if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); }
-  });
-  await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+  // Skip the way a visitor does: once the skip grace has passed (SKIP_GRACE_MS,
+  // 600 ms after the click, in src/store.js), so the compressed film flies the
+  // camera home. A bare finishOverture() now leaves the camera on the fly-in's
+  // end seat. If the skip is not taken, the film plays out (FILM.END).
+  await wait(800);
+  await page.evaluate(() => window._store.getState().skipOverture());
+  await page.waitForFunction('window._store.getState().overtureDone', { timeout: (FILM.END + 15) * 1000 });
+  // The film no longer starts a tour, so there is none to wait for; the stop
+  // below only guards against one left running.
   await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
   await page.waitForFunction(
     'window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))',
@@ -60,7 +64,7 @@ try {
     const p = window.__scene.camera.position;
     const prev = window.__edgesCamPrev || null;
     window.__edgesCamPrev = [p.x, p.y, p.z];
-    return !!prev && Math.hypot(p.x - prev[0], p.y - prev[1], p.z - prev[2]) < 0.05;
+    return !!prev && Math.abs(Math.hypot(p.x, p.y, p.z) - Math.hypot(prev[0], prev[1], prev[2])) < 0.05;
   })()`, { timeout: 30000, polling: 250 });
   await wait(2000);
 

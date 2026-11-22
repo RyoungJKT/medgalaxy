@@ -54,6 +54,7 @@
 // difference peaks within OFF_T CSS px of the ring's projected radius, above
 // LINE_T and above half the strongest ray of the same measurement.
 import puppeteer from 'puppeteer-core';
+import { FILM } from '../src/utils/filmTimeline.js';
 import { mkdirSync } from 'node:fs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -127,12 +128,15 @@ async function openSession({ mobile = false, dpr = 2 } = {}) {
     if (el) el.click(); else window._store.getState().setIntroStarted();
   });
   await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
-  await page.evaluate(() => {
-    const s = window._store.getState();
-    if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); }
-  });
-  await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
-  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+  // Skip the way a visitor does: once the skip grace has passed (SKIP_GRACE_MS,
+  // 600 ms after the click, in src/store.js), so the compressed film flies the
+  // camera home. A bare finishOverture() now leaves the camera on the fly-in's
+  // end seat. If the skip is not taken, the film plays out (FILM.END).
+  await wait(800);
+  await page.evaluate(() => window._store.getState().skipOverture());
+  await page.waitForFunction('window._store.getState().overtureDone', { timeout: (FILM.END + 15) * 1000 });
+  // The film no longer starts a tour, so there is none to wait for; the stop
+  // below only guards against one left running.
   await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
   await page.waitForFunction(
     'window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))',
@@ -268,7 +272,7 @@ async function settle(page) {
     const p = window.__scene.camera.position;
     const prev = window.__rvCamPrev || null;
     window.__rvCamPrev = [p.x, p.y, p.z];
-    return !!prev && Math.hypot(p.x - prev[0], p.y - prev[1], p.z - prev[2]) < 0.05;
+    return !!prev && Math.abs(Math.hypot(p.x, p.y, p.z) - Math.hypot(prev[0], prev[1], prev[2])) < 0.05;
   })()`, { timeout: 30000, polling: 250 }).catch(() => console.log('  (camera still moving after 30 s)'));
 }
 

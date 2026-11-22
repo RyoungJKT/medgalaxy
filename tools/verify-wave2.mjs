@@ -332,18 +332,26 @@ async function tourTiming() {
 }
 
 // ── wave-1 regression: 60 s untouched ──
+// The film now waits on the title and starts no tour, so "untouched" is the
+// title click and nothing after it: the film ends at home and no tour may
+// begin within the 60 s. (It used to be the film, the automatic tour and its
+// exit back to home.)
 async function delta1() {
-  log('\n== wave-1 delta 1 regression: 60 s untouched ==');
-  await page.evaluate(() => window._store.getState().setIntroStarted(true));
+  log('\n== wave-1 delta 1 regression: 60 s untouched after the title click ==');
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-title-root]');
+    if (el) el.click();
+    else if (!window._store.getState().introStarted) window._store.getState().setIntroStarted();
+  });
   const marks = await page.evaluate(() => new Promise((res) => {
     const t0 = performance.now();
-    const out = { tourAt: null, exitAt: null, homeAt: null };
+    const out = { tourAt: null, doneAt: null, homeAt: null };
     const tick = () => {
       const s = window._store.getState();
       const t = performance.now() - t0;
       if (out.tourAt === null && s.tmPhase === 'tour') out.tourAt = t;
-      if (out.exitAt === null && s.tmExitAt) out.exitAt = t;
-      if (out.homeAt === null && out.exitAt !== null && s.tmPhase === 'idle'
+      if (out.doneAt === null && s.overtureDone) out.doneAt = t;
+      if (out.homeAt === null && out.doneAt !== null && s.tmPhase === 'idle'
           && s.storyVisible && !window.__tm.active) out.homeAt = t;
       if (t >= 60000) { res(out); return; }
       setTimeout(tick, 60);
@@ -364,9 +372,10 @@ async function delta1() {
       glow: window.__fx.glowSuppress, ember: window.__fx.ember,
     };
   });
-  log(`  tour opened ${(marks.tourAt / 1000).toFixed(1)} s, exit ${(marks.exitAt / 1000).toFixed(1)} s, home ${(marks.homeAt / 1000).toFixed(1)} s`);
+  const sec = (v) => (v === null ? 'never' : `${(v / 1000).toFixed(1)} s`);
+  log(`  film done ${sec(marks.doneAt)}, home ${sec(marks.homeAt)}, a tour opened: ${sec(marks.tourAt)}`);
   log(`  ${JSON.stringify(state)}`);
-  const ok = state.tmPhase === 'idle' && state.tmFocusIdx === -1 && state.tmCaption === null
+  const ok = marks.tourAt === null && marks.homeAt !== null && state.tmPhase === 'idle' && state.tmFocusIdx === -1 && state.tmCaption === null
     && state.sizeMode === 'papers' && state.uiRevealed && state.hintsShown && state.storyVisible
     && state.autoRotate === true && Math.abs(state.speed - 0.3) < 1e-6
     && state.tmActive === false && state.ghosts === 0 && state.settles === 0;

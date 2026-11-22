@@ -9,6 +9,12 @@
 // Tasks: seeks, firstFrame, skip, fps, reduced, film, delta1.
 // Run them one at a time: each one owns the whole session's state.
 //
+// The fly-in now starts by itself once the scene is ready and plays behind the
+// title; a click on the title lands it (if still in flight) and starts the
+// film. `seeks` and `firstFrame` step through the fly-in, so they load with
+// ?hold=1 (the fly-in then waits for them). The film's own length is checked
+// by tools/verify-film.mjs.
+//
 // Every geometric assertion is read off the LIVE instance matrices
 // (`__scene.instancedMesh.instanceMatrix.array`), not off the flight driver's
 // own arrays, so what is being verified is the frame the viewer sees:
@@ -18,6 +24,7 @@
 //                  off-diagonal entry is zero
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const URL = process.env.MG_URL || 'http://localhost:5280';
@@ -40,7 +47,32 @@ if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', 
 await page.setViewport(mobile
   ? { width: 375, height: 812, isMobile: true, hasTouch: true }
   : { width: 1440, height: 900 });
-await page.goto(URL, { waitUntil: 'networkidle2' });
+const HOLD_TASKS = new Set(['seeks', 'firstFrame']);
+const pageUrl = (() => {
+  const u = new globalThis.URL(URL);
+  if (HOLD_TASKS.has(only)) u.searchParams.set('hold', '1');
+  return u.href;
+})();
+// The fly-in's start and end, stamped page-side from the first moment the
+// store exists, so the timing check sees the start even when it comes before
+// the page finishes loading.
+await page.evaluateOnNewDocument(() => {
+  window.__asmMarks = { started: null, landed: null, filmStarted: null };
+  const hook = () => {
+    const st = window._store;
+    if (!st) { requestAnimationFrame(hook); return; }
+    const see = (s) => {
+      const m = window.__asmMarks;
+      if (m.started === null && s.introStarted) m.started = performance.now();
+      if (m.landed === null && s.introPhase >= 5) m.landed = performance.now();
+      if (m.filmStarted === null && s.filmStarted) m.filmStarted = performance.now();
+    };
+    see(st.getState());
+    st.subscribe(see);
+  };
+  hook();
+});
+await page.goto(pageUrl, { waitUntil: 'networkidle2' });
 await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
 
 const shot = async (name) => {
@@ -103,8 +135,9 @@ const SCAN = `(() => {
   };
 })()`;
 
+// The title click: lands a fly-in still in flight and starts the film.
 const dismiss = () => page.evaluate(() => {
-  const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
+  const el = document.querySelector('[data-title-root]');
   if (el) el.click();
   else window._store.getState().setIntroStarted();
 });
@@ -147,7 +180,9 @@ async function seeks() {
 // ── first-frame integrity, played rather than seeked ─────────────────────────
 async function firstFrame() {
   log('\n== section 3: first-frame integrity, on the real first painted frame ==');
-  await dismiss();
+  // Loaded with ?hold=1: the fly-in begins here, as it would once the scene is
+  // ready, and the frame read is its first.
+  await page.evaluate(() => window._store.getState().setIntroStarted());
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const s = await page.evaluate(SCAN);
   log(`  present ${s.present}/${s.n}  inside 2.0 R0 ${s.insideR0}  non-identity quaternions ${s.nonIdentity}`);
@@ -156,20 +191,21 @@ async function firstFrame() {
   await shot(`${P}-assembly-firstpaint`);
 }
 
-// ── skip during assembly ─────────────────────────────────────────────────────
+// ── a click on the title mid-flight ──────────────────────────────────────────
+// Wheel, keys and touch do nothing during the fly-in now; the title click is
+// the one input that lands it. The film's first frame must already be clean.
 async function skip() {
-  log('\n== section 3: skip during assembly at t = 1.0 s ==');
-  await dismiss();
-  await wait(1000);
+  log('\n== section 3: the title clicked mid-flight, 1.0 s into the fly-in ==');
+  await page.waitForFunction('window.__assembly && window.__assembly.state() && window.__assembly.state().active && window.__assembly.state().t >= 1.0',
+    { timeout: 30000, polling: 'raf' });
   const before = await page.evaluate(SCAN);
-  log(`  at the skip: inFlight ${before.asm ? before.asm.inFlight : '?'}, stretched ${before.stretched}, ` +
-      `non-identity quaternions ${before.nonIdentity}`);
-  await page.evaluate(() => {
-    window.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-  });
+  log(`  at the click: assembly t ${before.asm ? before.asm.t.toFixed(2) : '?'} s, inFlight ${before.asm ? before.asm.inFlight : '?'}, ` +
+      `stretched ${before.stretched}, non-identity quaternions ${before.nonIdentity}`);
+  await dismiss();
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const frame1 = await page.evaluate(SCAN);
-  log(`  beat 1 frame 1 (2 frames after the input): phase ${frame1.introPhase}, ` +
+  const filmOn = await page.evaluate(() => window._store.getState().filmStarted);
+  log(`  the film's first frame (2 frames after the click): filmStarted ${filmOn}, phase ${frame1.introPhase}, ` +
       `non-identity quaternions ${frame1.nonIdentity}, max anisotropy ${frame1.maxAniso}, ` +
       `filaments ${frame1.filaments}, still moving ${frame1.asm ? frame1.asm.inFlight : 0}`);
   await shot(`${P}-assembly-skip-frame1`);
@@ -189,7 +225,8 @@ async function skip() {
     return +worst.toFixed(4);
   })()`);
   log(`  worst distance from any node to its seat: ${seated}`);
-  log(`  ${ok(frame1.nonIdentity === 0 && frame1.maxAniso < 1.001)} quaternions identity on beat 1 frame 1`);
+  log(`  ${ok(before.asm && before.asm.inFlight > 0)} the click landed while nodes were in flight`);
+  log(`  ${ok(filmOn && frame1.nonIdentity === 0 && frame1.maxAniso < 1.001)} quaternions identity on the film's first frame`);
   log(`  ${ok((after.asm ? after.asm.inFlight : 0) === 0 && seated < 1)} nothing in flight after 0.5 s`);
   await shot(`${P}-assembly-skip-settled`);
 }
@@ -197,7 +234,9 @@ async function skip() {
 // ── FPS during the assembly window ───────────────────────────────────────────
 async function fps() {
   log(`\n== section 3: FPS during the assembly (${mobile ? 'LOW tier portrait' : 'HIGH tier desktop'}) ==`);
-  await dismiss();
+  // The fly-in starts by itself; measure it from its start, untouched (a title
+  // click would land it).
+  await page.waitForFunction('window._store.getState().introStarted', { timeout: 20000, polling: 'raf' });
   const res = await page.evaluate(async () => {
     let frames = 0;
     const t0 = performance.now();
@@ -223,50 +262,36 @@ async function reducedCheck() {
   await shot(`${P}-assembly-reduced`);
 }
 
-// ── the film still lands after the longer beat 0 ─────────────────────────────
+// ── the fly-in's own timing ──────────────────────────────────────────────────
+// It starts by itself once the scene is ready and takes ASM.total (read from
+// the page, sceneRefs.assembly.total) within 0.4 s, untouched. The film's
+// length check that used to live here moved to tools/verify-film.mjs.
 async function film() {
-  log('\n== the overture clock keeps the 16.5 s film after the longer assembly ==');
-  await dismiss();
-  const t0 = Date.now();
-  await page.evaluate(() => {
-    window.__marks = { beats: [], phase5: null };
-    const s = window._store;
-    s.subscribe((st) => st.introPhase, (p) => { if (p >= 5 && !window.__marks.phase5) window.__marks.phase5 = performance.now(); });
-    s.subscribe((st) => st.overtureBeat, (b) => window.__marks.beats.push([b, performance.now()]));
-    window.__marks.t0 = performance.now();
-    s.subscribe((st) => st.overtureDone, (d) => { if (d) window.__marks.done = performance.now(); });
-  });
-  await wait(24000);
-  const marks = await page.evaluate(() => {
-    const m = window.__marks;
-    return {
-      phase5: m.phase5 ? +((m.phase5 - m.t0) / 1000).toFixed(2) : null,
-      beats: m.beats.map(([b, t]) => [b, +((t - m.t0) / 1000).toFixed(2)]),
-      done: m.done ? +((m.done - m.t0) / 1000).toFixed(2) : null,
-      state: {
-        uiRevealed: window._store.getState().uiRevealed,
-        hintsShown: window._store.getState().hintsShown,
-        beat: window._store.getState().overtureBeat,
-        ember: window.__fx.ember,
-      },
-    };
-  });
-  log(`  assembly ended (phase 5) at ${marks.phase5} s after dismissal`);
-  log(`  beats: ${marks.beats.map(([b, t]) => `${b}@${t}`).join('  ')}`);
-  log(`  film finished at ${marks.done} s; state ${JSON.stringify(marks.state)}`);
-  const filmLen = marks.done != null && marks.phase5 != null ? +(marks.done - marks.phase5).toFixed(2) : null;
-  log(`  film length beat 1 to release end: ${filmLen} s (boarded 16.5)`);
-  log(`  ${ok(filmLen != null && Math.abs(filmLen - 16.5) < 0.6)} film unchanged`);
-  log(`  ${ok(marks.phase5 != null && Math.abs(marks.phase5 - 5.2) < 0.4)} beat 0 is 5.2 s`);
-  void t0;
-  await shot(`${P}-after-film`);
+  log('\n== the fly-in starts by itself and takes ASM.total ==');
+  const total = await page.evaluate(() => window.__assembly.state().total);
+  await page.waitForFunction('window.__asmMarks.landed !== null', { timeout: (total + 15) * 1000, polling: 100 });
+  await wait(1000);
+  const m = await page.evaluate(() => ({
+    ...window.__asmMarks,
+    beat: window._store.getState().overtureBeat,
+    title: !!document.querySelector('[data-title-root]'),
+  }));
+  const len = m.started !== null && m.landed !== null ? +((m.landed - m.started) / 1000).toFixed(2) : null;
+  log(`  started ${m.started !== null ? 'by itself' : 'never'}; landed ${len} s later (ASM.total ${total})`);
+  log(`  after landing: filmStarted ${m.filmStarted !== null}, overtureBeat ${m.beat}, title up ${m.title}`);
+  log(`  ${ok(m.started !== null)} the fly-in starts by itself`);
+  log(`  ${ok(len !== null && Math.abs(len - total) <= 0.4)} it takes ASM.total within 0.4 s (${len} vs ${total})`);
+  log(`  ${ok(m.filmStarted === null && m.beat === 0 && m.title)} the film waits on the title`);
+  await shot(`${P}-after-flyin`);
 }
 
 // ── wave-1 regression: 60 s untouched still ends at home ─────────────────────
 async function delta1() {
-  log('\n== wave-1 delta 1 regression: 60 s untouched ends at home ==');
+  log('\n== wave-1 delta 1 regression: untouched after the title click, the film ends at home ==');
+  // The film waits on the title and starts no tour, so the click is the one
+  // input; the film ends at FILM.END and home follows with nothing in between.
   await dismiss();
-  await wait(61000);
+  await wait((FILM.END + 6) * 1000);
   const s = await page.evaluate(`(() => {
     const st = window._store.getState();
     const c = window.__scene.controls;

@@ -22,6 +22,7 @@
 // reported as a fraction of the viewport half-height (`vh`), where 1.0 = the
 // ring's edge exactly touches the top of the frame.
 import puppeteer from 'puppeteer-core';
+import { FILM } from '../src/utils/filmTimeline.js';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -103,11 +104,17 @@ async function boot() {
     const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
     if (el) el.click(); else window._store.getState().setIntroStarted();
   });
-  await page.evaluate(() => { const s = window._store.getState(); if (!s.overtureDone) s.finishOverture(); });
-  // The opening runs film -> Time Machine tour, and skipping the film with
-  // finishOverture drops us straight into the tour. A viewer reaching for a
-  // story chip is looking at the RESTING galaxy, so put the harness there:
-  // stop the tour and wait for its exit blend to hand radius back.
+  // Skip the way a visitor does: once the skip grace has passed (SKIP_GRACE_MS,
+  // 600 ms after the click, in src/store.js), so the compressed film flies the
+  // camera home. A bare finishOverture() now leaves the camera on the fly-in's
+  // end seat. If the skip is not taken, the film plays out (FILM.END).
+  await wait(800);
+  await page.evaluate(() => window._store.getState().skipOverture());
+  await page.waitForFunction('window._store.getState().overtureDone', { timeout: (FILM.END + 15) * 1000 });
+  // The film ends at home and starts no tour. A viewer reaching for a story
+  // chip is looking at the RESTING galaxy, so the harness makes sure of it:
+  // stop a tour if one is somehow running and wait for any exit blend to hand
+  // radius back.
   await page.evaluate(() => {
     const s = window._store.getState();
     if (s.tmPhase !== 'idle') s.stopTimeMachine();
@@ -116,16 +123,17 @@ async function boot() {
     '!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit)',
     { timeout: 20000, polling: 100 }
   );
-  // finishOverture also hands the camera to the film's own release tween, which
-  // lands at the rest seat ~5 s later. Firing a supernova before it lands means
+  // The skipped film's pull-back lands the camera at home a few seconds after
+  // the film ends, and the resting turn starts at once, so "landed" is read as
+  // the camera's distance holding still. Firing a supernova before it lands means
   // the prefocus fly gets overwritten mid-charge and the subject is framed at a
   // quarter size: a harness artifact, not a live defect, but it poisons every
-  // pixel number below. Wait for the camera to actually stop.
+  // pixel number below. Wait for the camera to settle.
   await page.waitForFunction(`(() => {
     const c = window.__scene.camera; const p = c.position;
     const prev = window.__ringCamPrev || null;
     window.__ringCamPrev = [p.x, p.y, p.z];
-    return !!prev && Math.hypot(p.x-prev[0], p.y-prev[1], p.z-prev[2]) < 0.05;
+    return !!prev && Math.abs(Math.hypot(p.x, p.y, p.z) - Math.hypot(prev[0], prev[1], prev[2])) < 0.05;
   })()`, { timeout: 30000, polling: 250 });
   await wait(600);
 }
