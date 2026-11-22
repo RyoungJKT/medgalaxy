@@ -1,4 +1,4 @@
-import React, { useRef, useMemo } from 'react';
+import React, { useRef, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import useStore from '../store';
@@ -6,6 +6,7 @@ import { nR } from '../utils/helpers';
 import { CC } from '../utils/constants';
 import { CFG } from '../utils/tiers';
 import { sceneRefs } from '../sceneRefs';
+import { glowOpacity } from '../utils/glowOpacity';
 
 function makeGlowTexture() {
   const c = document.createElement('canvas');
@@ -21,24 +22,108 @@ function makeGlowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+// All halos in one instanced draw. Each instance is the camera-facing quad a
+// SpriteMaterial with sizeAttenuation draws: centred on its node, `scale`
+// world units on a side. The fragment stage is SpriteMaterial's own: colour
+// times opacity times the texture, then the same tone mapping and output
+// colour space chunks, so the effect chain sees the same values it did when
+// every halo was its own sprite.
+const vertexShader = /* glsl */`
+attribute vec3 iCenter;
+attribute float iScale;
+attribute vec3 iColor;
+attribute float iOpacity;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vOpacity;
+void main() {
+  vUv = uv;
+  vColor = iColor;
+  vOpacity = iOpacity;
+  vec4 mvPosition = modelViewMatrix * vec4(iCenter, 1.0);
+  mvPosition.xy += position.xy * iScale;
+  gl_Position = projectionMatrix * mvPosition;
+}
+`;
+
+const fragmentShader = /* glsl */`
+uniform sampler2D map;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vOpacity;
+void main() {
+  if (vOpacity <= 0.0) discard;
+  vec4 diffuseColor = vec4(vColor, vOpacity) * texture2D(map, vUv);
+  vec3 outgoingLight = diffuseColor.rgb;
+  #include <opaque_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// One argument object reused for every instance, so the loop allocates nothing.
+const _args = { group: 0, suppress: 0, flying: false, bright: 1, boost: 0 };
+
+const BOOST = { charge: 0.8, burst: 1.0, linkwave: 0.5, prefocus: 0.5 };
+
 export default function GlowSprites() {
   const diseases = useStore(s => s.diseases);
   const count = diseases.length;
   const glowOpacityRef = useRef(0);
   const groupRef = useRef();
 
-  const { tex, glowIndices } = useMemo(() => {
-    const t = makeGlowTexture();
+  const { glowIndices, slotOf, mesh } = useMemo(() => {
     const topN = CFG.glowAll ? count : Math.min(40, count);
-    const sorted = [...diseases]
+    const indices = [...diseases]
       .map((d, i) => ({ i, papers: d.papers }))
       .sort((a, b) => b.papers - a.papers)
       .slice(0, topN)
       .map(x => x.i);
-    return { tex: t, glowIndices: sorted };
+    const slots = new Map(indices.map((idx, k) => [idx, k]));
+
+    const n = indices.length;
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const scale = new Float32Array(n);
+    const color = new Float32Array(n * 3);
+    const col = new THREE.Color();
+    indices.forEach((idx, k) => {
+      scale[k] = nR(diseases[idx].papers) * 3.5;
+      // THREE.Color converts the hex from sRGB to linear, exactly as the
+      // sprite material's `color` prop did.
+      col.set(CC[diseases[idx].category]);
+      color[k * 3] = col.r; color[k * 3 + 1] = col.g; color[k * 3 + 2] = col.b;
+    });
+    const center = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    center.setUsage(THREE.DynamicDrawUsage);
+    const opacity = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
+    opacity.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('iCenter', center);
+    geo.setAttribute('iScale', new THREE.InstancedBufferAttribute(scale, 1));
+    geo.setAttribute('iColor', new THREE.InstancedBufferAttribute(color, 3));
+    geo.setAttribute('iOpacity', opacity);
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: makeGlowTexture() } },
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    const m = new THREE.InstancedMesh(geo, mat, n);
+    // Positions move every frame; a bounding sphere would go stale.
+    m.frustumCulled = false;
+    m.renderOrder = -2;
+    return { glowIndices: indices, slotOf: slots, mesh: m };
   }, [diseases, count]);
 
-  const refsMap = useRef({});
+  useEffect(() => () => {
+    mesh.geometry.dispose();
+    mesh.material.uniforms.map.value.dispose();
+    mesh.material.dispose();
+  }, [mesh]);
 
   useFrame(() => {
     const { curPos, introPhase, supernovaPhase, supernovaTargetIdx } = useStore.getState();
@@ -47,69 +132,56 @@ export default function GlowSprites() {
     const targetOpacity = introPhase >= 4 ? 0.35 : 0;
     glowOpacityRef.current += (targetOpacity - glowOpacityRef.current) * 0.08;
 
-    // Overture beat 2: these halos are additive sprites, so the shader's
-    // palette suppression cannot reach them; without this they would float as
+    // Overture beat 2: these halos are additive, so the shader's palette
+    // suppression cannot reach them; without this they would float as
     // saturated category color over a graphite galaxy. Applied as a multiplier
     // (not a second lerp) so the overture's own curve owns the timing.
-    const opacity = glowOpacityRef.current * (1 - (sceneRefs.fx.glowSuppress || 0));
-
-    // Update visibility
-    if (groupRef.current) {
-      groupRef.current.visible = opacity > 0.005;
-    }
+    const group = glowOpacityRef.current;
+    const suppress = sceneRefs.fx.glowSuppress || 0;
+    const visible = group * (1 - suppress) > 0.005;
+    if (groupRef.current) groupRef.current.visible = visible;
+    if (!visible) return;
 
     // Beat 0's fly-in (ADDENDUM 1 section 3): the halos wake at phase 4, with
     // the last giants still in the air. A halo parked at an empty seat while
     // its own node is visibly two-thirds of the way there is the one thing the
     // assembly cannot afford, so while the flight owns the field these follow
-    // it — position from the bezier, and the node's own 0.35-to-1.00 flight
+    // it: position from the bezier, and the node's own 0.35-to-1.00 flight
     // brightness on top of the group fade, so a comet's halo arrives with it.
     const asm = sceneRefs.assembly;
     const flying = !!(asm && asm.active);
 
-    for (const idx of glowIndices) {
-      const ref = refsMap.current[idx];
-      if (ref) {
-        if (flying) ref.position.set(asm.pos[idx * 3], asm.pos[idx * 3 + 1], asm.pos[idx * 3 + 2]);
-        else ref.position.set(curPos[idx][0], curPos[idx][1], curPos[idx][2]);
-        if (ref.material) ref.material.opacity = flying ? opacity * Math.min(1, asm.bright[idx]) : opacity;
-      }
-    }
-
-    // Supernova: boost target glow
+    // Supernova: boost the target's halo.
     const supernovaActive = supernovaPhase !== 'idle' && supernovaPhase !== 'complete';
-    if (supernovaActive && supernovaTargetIdx >= 0) {
-      const targetRef = refsMap.current[supernovaTargetIdx];
-      if (targetRef && targetRef.material) {
-        const boostPhases = { charge: 0.8, burst: 1.0, linkwave: 0.5, prefocus: 0.5 };
-        const boost = boostPhases[supernovaPhase] || 0;
-        targetRef.material.opacity = Math.max(opacity, boost);
+    const boostSlot = supernovaActive && supernovaTargetIdx >= 0 && slotOf.has(supernovaTargetIdx)
+      ? slotOf.get(supernovaTargetIdx) : -1;
+    const boostValue = boostSlot >= 0 ? (BOOST[supernovaPhase] || 0) : 0;
+
+    _args.group = group; _args.suppress = suppress; _args.flying = flying;
+    const geo = mesh.geometry;
+    const cArr = geo.attributes.iCenter.array;
+    const oArr = geo.attributes.iOpacity.array;
+    for (let k = 0; k < glowIndices.length; k++) {
+      const idx = glowIndices[k];
+      if (flying) {
+        cArr[k * 3] = asm.pos[idx * 3]; cArr[k * 3 + 1] = asm.pos[idx * 3 + 1]; cArr[k * 3 + 2] = asm.pos[idx * 3 + 2];
+      } else {
+        const p = curPos[idx];
+        cArr[k * 3] = p[0]; cArr[k * 3 + 1] = p[1]; cArr[k * 3 + 2] = p[2];
       }
+      _args.bright = flying ? asm.bright[idx] : 1;
+      _args.boost = k === boostSlot ? boostValue : 0;
+      oArr[k] = glowOpacity(_args);
     }
+    geo.attributes.iCenter.needsUpdate = true;
+    geo.attributes.iOpacity.needsUpdate = true;
   });
 
+  // The group carries renderOrder -2 as before, so the halos keep their place
+  // in the transparent sort (group order first) ahead of every other layer.
   return (
     <group ref={groupRef} renderOrder={-2} visible={false}>
-      {glowIndices.map(idx => {
-        const r = nR(diseases[idx].papers) * 3.5;
-        return (
-          <sprite
-            key={idx}
-            ref={el => { if (el) refsMap.current[idx] = el; }}
-            scale={[r, r, 1]}
-          >
-            <spriteMaterial
-              map={tex}
-              color={CC[diseases[idx].category]}
-              transparent
-              blending={THREE.AdditiveBlending}
-              depthTest={false}
-              depthWrite={false}
-              opacity={0}
-            />
-          </sprite>
-        );
-      })}
+      <primitive object={mesh} />
     </group>
   );
 }
