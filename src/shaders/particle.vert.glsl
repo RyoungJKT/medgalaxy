@@ -1,0 +1,114 @@
+// The counted particles: motes (papers) and embers (deaths), one draw call.
+// Every position comes from the node texture the sphere pass writes each
+// frame (src/utils/nodeFrame.js); the `position` attribute is unused.
+uniform sampler2D uNodes;   // count x 3: row 0 x, y, z, r; row 1 deaths, ring, show, dim; row 2 colour
+uniform float uTime;        // seconds, held at 0 under reduced motion
+uniform float uScale;       // 0.5 * viewport height * applied pixel ratio
+uniform float uPxRatio;     // the applied pixel ratio
+uniform float uFilm;        // 1 while the opening film runs: no embers
+uniform float uDesat;       // the film's colour drain, 0..1
+uniform float uMotes;       // 1, or 0 to leave the motes out (harness)
+uniform float uEmbers;      // 1, or 0 to leave the embers out (harness)
+uniform float uOnly;        // -1, or one disease's index to draw its particles alone (harness)
+uniform float uHazeNear;
+uniform float uHazeFar;
+uniform float uHazeOn;
+
+attribute float aNode;
+attribute float aKind;      // 0 mote, 1 ember
+attribute float aRadius;    // the disease's papers (ring) radius
+attribute vec4 aSeed;       // four repeatable values in [0, 1)
+
+varying vec3 vColor;
+varying float vAlpha;
+varying float vFog;
+
+// ── Tuning ──
+const float HOME_DEPTH = 1678.0;    // the settled desktop home view's distance
+const float HOME_HEIGHT = 900.0;    // the viewport height the CSS sizes are set at
+const float MOTE_PX = 1.2;          // CSS px at the home distance
+const float EMBER_PX = 2.0;
+const float MIN_PX = 1.0;
+const float MAX_PX = 3.5;
+const float MOTE_ALPHA = 0.3;
+const float SHELL_IN = 1.03;        // times the ring radius
+const float SHELL_OUT = 1.30;
+const float TURN_MIN = 60.0;        // seconds for a full turn
+const float TURN_MAX = 140.0;
+const float LIFE_MIN = 2.5;         // ember life, seconds
+const float LIFE_MAX = 4.5;
+const float RISE_UP = 0.5;          // mix of outward and world up
+const float CAP = 0.85;             // never bright enough to bloom
+const vec3 EMBER_COL = vec3(1.0, 0.23, 0.08) * 0.8; // plasma.frag.glsl's ember rim
+const float TAU = 6.28318530718;
+
+vec3 sphereDir(float u, float y) {
+  float a = u * TAU;
+  float s = sqrt(max(0.0, 1.0 - y * y));
+  return vec3(s * cos(a), y, s * sin(a));
+}
+
+void main() {
+  int n = int(aNode + 0.5);
+  vec4 n0 = texelFetch(uNodes, ivec2(n, 0), 0);
+  vec4 n1 = texelFetch(uNodes, ivec2(n, 1), 0);
+  vec4 n2 = texelFetch(uNodes, ivec2(n, 2), 0);
+  vec3 centre = n0.xyz;
+  float r = n0.w;
+  float deaths = n1.x, show = n1.z, dim = n1.w;
+
+  vec3 wp;
+  vec3 col;
+  float alpha;
+  float px;
+  if (aKind < 0.5) {
+    // A mote: a shell 1.03 to 1.30 ring radii out, turning about the
+    // disease's vertical axis once every 60 to 140 s.
+    vec3 d = sphereDir(aSeed.x, aSeed.y * 2.0 - 1.0);
+    float shell = aRadius * mix(SHELL_IN, SHELL_OUT, sqrt(aSeed.z));
+    float ang = uTime * TAU / mix(TURN_MIN, TURN_MAX, aSeed.w);
+    float c = cos(ang), s = sin(ang);
+    d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    wp = centre + d * shell;
+    col = min(n2.rgb, vec3(CAP));
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(lum) * vec3(0.72, 0.78, 0.92), uDesat * 0.85);
+    // The instance colour already carries the highlight dimming; the alpha
+    // takes it too, so a dimmed sphere's dust recedes with it rather than
+    // standing as a dark speckle.
+    alpha = show * MOTE_ALPHA * dim * uMotes;
+    px = MOTE_PX;
+  } else {
+    // An ember: born on the drawn surface (upper part of the sphere), rising
+    // along a mix of outward and world up by half the radius plus 2 units
+    // over its life, then born again.
+    vec3 o = sphereDir(aSeed.x, mix(-0.2, 1.0, aSeed.y));
+    vec3 dir = normalize(mix(o, vec3(0.0, 1.0, 0.0), RISE_UP));
+    float life = mix(LIFE_MIN, LIFE_MAX, aSeed.z);
+    float p = fract(uTime / life + aSeed.w);
+    wp = centre + o * r + dir * (0.5 * r + 2.0) * p;
+    float env = p < 0.1 ? p / 0.1 : 1.0 - (p - 0.1) / 0.9;
+    col = EMBER_COL;
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(lum) * vec3(0.72, 0.78, 0.92), uDesat * 0.85);
+    alpha = deaths * show * dim * env * (1.0 - uFilm) * uEmbers;
+    px = EMBER_PX;
+  }
+
+  if (uOnly > -0.5 && abs(aNode - uOnly) > 0.5) alpha = 0.0;
+
+  vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+  float depth = -mv.z;
+  vColor = col;
+  // The spheres' haze (plasma.frag.glsl section 7): toward the stage colour
+  // in the fragment shader, and halfway toward transparency.
+  float fog = uHazeOn * smoothstep(uHazeNear, uHazeFar, depth);
+  vAlpha = alpha * (1.0 - 0.5 * fog);
+  vFog = fog;
+
+  // CSS size at the home distance on a 900 px tall view, scaled by distance,
+  // held between MIN_PX and MAX_PX CSS px, in device px.
+  float size = px * (HOME_DEPTH / HOME_HEIGHT * 2.0) * uScale / max(depth, 1.0);
+  gl_PointSize = vAlpha > 0.002 ? clamp(size, MIN_PX * uPxRatio, MAX_PX * uPxRatio) : 0.0;
+  gl_Position = projectionMatrix * mv;
+}
