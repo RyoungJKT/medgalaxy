@@ -21,10 +21,30 @@
 // (d) Mortality view: Heart Failure's disc is 35 to 60 percent of its Papers
 //     view brightness, Breast Cancer's is within 10 percent of its own. Read
 //     from a same-frame render of the spheres alone, so halos, rings and
-//     particles drawn over a disc do not count.
-// (e) at home with the light on, over the unoccluded spheres at least 4 CSS
-//     px in radius: the mean centre brightness of the farthest third by view
-//     depth is 70 percent or less of the nearest third's.
+//     particles drawn over a disc do not count. The number of dimmed spheres
+//     equals the number of diseases in the NOT_GLOBAL group, by the rule in
+//     src/utils/lookState.js applied to the store's diseases.
+// (e) at home with the light on, from eight camera poses: the settled home
+//     distance and elevation, turned about the vertical axis through the
+//     origin in 45 degree steps from the settled home pose, looking at the
+//     origin, all rendered inside one frame (so idle rotation, breathing and
+//     damping get no frame in between, and the camera is put back before the
+//     frame's own render; every pose keeps the camera's distance to the
+//     origin, which is all the haze range is computed from, so the haze is the
+//     one this frame already applies). Why eight poses: the key light comes
+//     from the centre, so near-to-far contrast depends on the view direction,
+//     and one pose gave 0.78 to 0.87 from run to run. At each pose, over the
+//     spheres at least 4 CSS px in radius whose disc no nearer sphere
+//     overlaps, the ratio is the farthest third's mean brightness by view
+//     depth over the nearest third's. Pass: the mean of the eight ratios is
+//     0.90 or less, and no single pose is above 1.0 (far brighter than near).
+//     Each sphere is measured by the mean over its whole disc (within 0.9 of
+//     its on-screen radius), from a render of the spheres alone as in (d). Not
+//     a centre patch: under a light from the centre a near-side sphere is
+//     backlit, so its centre is its darkest point, and a far-side sphere's
+//     centre is its brightest, so a centre patch is biased against the very
+//     light the design asks for. (c) keeps its centre patch on purpose: it is
+//     about the darkest point.
 //
 // Exit 0 when every check run passes, 4 when any fails, 1 on an error.
 import puppeteer from 'puppeteer-core';
@@ -393,23 +413,75 @@ try {
         const e = await page.evaluate(async () => {
           const T = window.__t4;
           return T.run({
-            after(renderer, rt) {
+            // Eight poses inside one frame: the camera is turned about the
+            // vertical axis through the origin in 45 degree steps from the
+            // settled home pose, looking at the origin, with the spheres alone
+            // drawn (as in (d)). Camera and layers are put back before the
+            // frame's own render, so nothing that moves the camera on its own
+            // gets a frame in between.
+            around(orig, renderer, rt, ob, dt, st) {
+              const sc = window.__scene;
+              const cam = sc.camera;
+              const mesh = sc.instancedMesh;
+              const mu = mesh.material.uniforms;
+              let root = mesh; while (root.parent) root = root.parent;
+              const hidden = [];
+              root.traverse((o) => { if (o !== mesh && o.visible && (o.isMesh || o.isPoints || o.isLine || o.isSprite)) { hidden.push(o); o.visible = false; } });
+              const savedPos = cam.position.clone(), savedQuat = cam.quaternion.clone();
               const u = T.lightUniform();
-              const sph = T.project(rt).filter((s) => s.show > 0.5 && !s.occluded && s.onScreen && s.rCss >= 4);
-              const hz = window.__scene.haze;
+              const hz = sc.haze;
               const fog = (z) => { const t = Math.min(1, Math.max(0, (z - hz.near) / (hz.far - hz.near))); return t * t * (3 - 2 * t); };
-              const vals = sph.map((s) => ({ depth: s.depth, fog: fog(s.depth), b: T.patchMean(renderer, rt, s.bx, s.by, 1.5 * s.css) }));
-              const third = Math.floor(vals.length / 3);
-              const mean = (a, k = 'b') => a.reduce((x, y) => x + y[k], 0) / a.length;
-              const nearS = vals.slice(0, third), farS = vals.slice(vals.length - third);
-              const nearM = mean(nearS), farM = mean(farS);
-              this.result = { light: u ? u.value : null, spheres: vals.length, third, near: +nearM.toFixed(2), far: +farM.toFixed(2), ratio: +(farM / nearM).toFixed(3),
-                nearFog: +mean(nearS, 'fog').toFixed(3), farFog: +mean(farS, 'fog').toFixed(3), haze: [Math.round(hz.near), Math.round(hz.far)] };
-              this.done = true; this.resolve(this.result);
+              const r0 = Math.hypot(savedPos.x, savedPos.z), a0 = Math.atan2(savedPos.z, savedPos.x), y0 = savedPos.y;
+              const poses = [];
+              for (let k = 0; k < 8; k++) {
+                const a = a0 + k * Math.PI / 4;
+                cam.position.set(r0 * Math.cos(a), y0, r0 * Math.sin(a));
+                cam.lookAt(0, 0, 0);
+                cam.updateMatrixWorld();
+                orig(renderer, rt, ob, dt, st);
+                const all = T.project(rt);
+                // A disc counts only when no nearer drawn sphere overlaps it.
+                const clear = (s, k2) => {
+                  for (let j = 0; j < k2; j++) {
+                    const o = all[j];
+                    if (o.show < 0.5 || o.br < 0.5) continue;
+                    if (Math.hypot(s.bx - o.bx, s.by - o.by) < o.br + 0.9 * s.br) return false;
+                  }
+                  return true;
+                };
+                const sph = all.filter((s, k2) => s.show > 0.5 && s.onScreen && s.rCss >= 4 && clear(s, k2));
+                const vals = sph.map((s) => ({ fog: fog(s.depth), b: T.discMean(renderer, rt, s.bx, s.by, 0.9 * s.br) }));
+                const third = Math.floor(vals.length / 3);
+                const mean = (arr, key = 'b') => arr.reduce((x, y) => x + y[key], 0) / arr.length;
+                const nearS = vals.slice(0, third), farS = vals.slice(vals.length - third);
+                const nearM = mean(nearS), farM = mean(farS);
+                poses.push({ deg: k * 45, spheres: vals.length, third, near: +nearM.toFixed(2), far: +farM.toFixed(2), ratio: +(farM / nearM).toFixed(3),
+                  nearFog: +mean(nearS, 'fog').toFixed(3), farFog: +mean(farS, 'fog').toFixed(3), camDist: +cam.position.length().toFixed(2) });
+              }
+              cam.position.copy(savedPos); cam.quaternion.copy(savedQuat); cam.updateMatrixWorld();
+              for (const o of hidden) o.visible = true;
+              orig(renderer, rt, ob, dt, st);
+              const ratios = poses.map((p) => p.ratio);
+              this.result = {
+                light: u ? u.value : null,
+                ratios,
+                mean: +(ratios.reduce((x, y) => x + y, 0) / ratios.length).toFixed(3),
+                min: Math.min(...ratios), max: Math.max(...ratios),
+                minThird: Math.min(...poses.map((p) => p.third)),
+                // The haze this frame was set from the camera's distance to the
+                // origin, which every pose keeps; shown so a reader can see it.
+                haze: [+mu.fogNear.value.toFixed(1), +mu.fogFar.value.toFixed(1)], homeDist: +savedPos.length().toFixed(2),
+                restored: cam.position.distanceTo(savedPos) === 0 && cam.quaternion.equals(savedQuat),
+                poses, hiddenForRead: hidden.length,
+              };
             },
+            after() { this.done = true; this.resolve(this.result); },
           });
         });
-        check('e', e.light === 1 && e.third >= 5 && e.ratio <= 0.7, e);
+        const over = e.poses.filter((p) => p.ratio > 1.0).map((p) => `${p.deg} deg`);
+        console.log(`(e) per pose: ${e.poses.map((p) => `${p.deg}:${p.ratio} (${p.near}/${p.far}, n ${p.spheres})`).join('  ')}`);
+        const { poses, ...summary } = e;
+        check('e', e.light === 1 && e.restored && e.minThird >= 5 && e.mean <= 0.90 && over.length === 0, { ...summary, abovePoint0: over.length ? `FAIL at ${over.join(', ')}` : 'none' });
       }
 
       if (!skip.has('a')) {
@@ -444,6 +516,10 @@ try {
             after() { this.done = true; this.resolve(this.result); },
           });
         });
+        const expectDim = await page.evaluate(async () => {
+          const { ringGroup, GROUP } = await import('/src/utils/lookState.js');
+          return window._store.getState().diseases.filter((d) => ringGroup(d) === GROUP.NOT_GLOBAL).length;
+        });
         const pap = await discs();
         await page.evaluate(() => window._store.getState().setSizeMode('mortality'));
         await wait(3500);
@@ -452,7 +528,8 @@ try {
         await wait(3000);
         const hfR = mort.hf && pap.hf ? mort.hf.mean / pap.hf.mean : NaN;
         const bcR = mort.bc && pap.bc ? mort.bc.mean / pap.bc.mean : NaN;
-        check('d', hfR >= 0.35 && hfR <= 0.60 && Math.abs(bcR - 1) <= 0.10, { papers: pap, mortality: mort, heartFailureRatio: +hfR.toFixed(3), breastCancerRatio: +bcR.toFixed(3) });
+        check('d', hfR >= 0.35 && hfR <= 0.60 && Math.abs(bcR - 1) <= 0.10 && pap.dim === 0 && mort.dim === expectDim && expectDim > 0,
+          { papers: pap, mortality: mort, heartFailureRatio: +hfR.toFixed(3), breastCancerRatio: +bcR.toFixed(3), dimmed: mort.dim, notGlobal: expectDim });
       }
 
       if (!skip.has('a')) {

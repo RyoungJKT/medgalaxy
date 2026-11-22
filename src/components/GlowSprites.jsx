@@ -73,7 +73,7 @@ const BOOST = { charge: 0.8, burst: 1.0, linkwave: 0.5, prefocus: 0.5 };
 
 // How much of a halo the full haze takes away (the sphere itself fades to the
 // stage colour; its additive halo fades toward nothing).
-const HALO_HAZE = 0.85;
+const HALO_HAZE = 1.0;
 
 export default function GlowSprites() {
   const diseases = useStore(s => s.diseases);
