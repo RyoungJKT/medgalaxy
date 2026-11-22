@@ -5,6 +5,9 @@ uniform float time;
 // `uWave` is 1 on HIGH and MEDIUM, where the per-vertex phase runs on top of
 // it, and 0 on LOW, which gets the breathe alone.
 uniform float uFilmAlpha;
+// The optional standing net at rest (?links=1): a floor under the hover alpha,
+// 0 unless the flag is on, the film is over and the Time Machine is closed.
+uniform float uRestAlpha;
 uniform float uWave;
 uniform float uWaveSpeed;
 uniform float uWaveLength;
@@ -26,10 +29,11 @@ void main(){
   // 0.1-to-0.35 rise is untouched wherever it is live.
   float wave = 0.5 + 0.5 * sin(time * uWaveSpeed - vRad / uWaveLength + vPhase * 6.2831);
   float film = uFilmAlpha * soft * mix(1.0, mix(0.45, 1.0, wave), uWave);
+  float rest = uRestAlpha * soft;
 
   // Hidden when inactive, visible when active
   float baseAlpha = vVis < 0.01 ? 0.0 : mix(0.1, 0.35, vVis) * soft;
-  if (baseAlpha + film < 0.002) discard;
+  if (baseAlpha + film + rest < 0.002) discard;
 
   // Traveling pulse — only on active edges
   float pulseT = fract(time * 0.25 + vPhase);
@@ -48,7 +52,7 @@ void main(){
   vec3 col = vColor * (0.6 + 0.4 * taper);
   col += vColor * totalPulse * 2.0;
 
-  float alpha = max(baseAlpha, film) + totalPulse * 0.6;
+  float alpha = max(baseAlpha, max(film, rest)) + totalPulse * 0.6;
   alpha = clamp(alpha, 0.0, 0.9);
 
   gl_FragColor = vec4(col, alpha);

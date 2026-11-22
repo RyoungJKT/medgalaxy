@@ -7,6 +7,7 @@ import useStore from '../store';
 import { sceneRefs } from '../sceneRefs';
 import { TIER, CFG } from '../utils/tiers';
 import { DUR } from '../utils/motion';
+import { FLAGS } from '../utils/urlFlags';
 import { bloomWanted, dofWanted, createBloomLatch, makeRestable } from '../utils/postfxGate';
 
 const _target = new THREE.Vector3();
@@ -14,7 +15,7 @@ const _target = new THREE.Vector3();
 // Tier-based bokeh caps
 const MAX_BOKEH = TIER === 'HIGH' ? 3.0 : 2.0;
 // Render DOF at reduced resolution (half for MEDIUM, two-thirds for HIGH)
-const DOF_RES_SCALE = TIER === 'HIGH' ? 0.667 : 0.5;
+const DOF_RES_SCALE = FLAGS.dofres !== null ? FLAGS.dofres : (TIER === 'HIGH' ? 0.667 : 0.5);
 // Between the scene's frame callbacks (priority 0) and the composer's render
 // (EffectComposer renderPriority 1). Rendering is already manual because the
 // composer's callback has a positive priority, so this changes no render path.

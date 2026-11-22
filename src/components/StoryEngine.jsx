@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import useStore from '../store';
 import { fmtFull, fmtWord, ppd, trendLabel, ratioStr as ppdStr } from '../utils/captions';
 import { storyProvenance } from '../utils/storyProvenance';
+import { storyViewFor } from '../utils/storyView';
 
 // ─── Story sequences keyed by chipId ─────────────────────────────────────────
 // Every numeral below is derived at render time from live disease data
@@ -57,6 +58,7 @@ function showStep(sr) {
     // Done: cinematic exit — clear caption and pull back immediately
     useStore.getState().setStoryCaption('');
     useStore.getState().setStoryProvenance('');
+    useStore.getState().setStoryView(null);
     sr.seq = null;
     sr.step = 0;
 
@@ -76,6 +78,7 @@ function showStep(sr) {
   }
 
   const s = seq[sr.step];
+  useStore.getState().setStoryView(storyViewFor(s.kind || 'none', useStore.getState().storyView));
   useStore.getState().setStoryCaption(s.caption || '');
 
   const dz = s.id !== undefined ? useStore.getState().diseases[s.id] : null;
@@ -111,6 +114,7 @@ export default function StoryEngine() {
         useStore.getState().setStoryProvenance('');
 
         if (!chipId) {
+          useStore.getState().setStoryView(null);
           sr.seq = null;
           sr.step = 0;
           return;

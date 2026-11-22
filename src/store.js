@@ -44,6 +44,8 @@ const useStore = create(
 
     // ── Story ──
     storyActive: null,
+    storyView: null,   // null | 'papers' | 'deaths': the sizing the running story step shows
+    loadLevel: 0,      // the load governor's level, published by AdaptiveDpr
     storyStep: 0,
     storyCaption: '',
     storyProvenance: '',
@@ -207,6 +209,8 @@ const useStore = create(
     setFlyTarget: (v) => set({ flyTarget: v }),
     setCurPos: (v) => set({ curPos: v }),
     setStoryActive: (v) => set({ storyActive: v }),
+    setStoryView: (v) => set({ storyView: v }),
+    setLoadLevel: (n) => set({ loadLevel: n }),
     setStoryStep: (v) => set({ storyStep: v }),
     setIntroStarted: () => set({ introStarted: true }),
     setIntroPhase: (v) => set({ introPhase: v }),

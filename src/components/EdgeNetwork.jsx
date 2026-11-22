@@ -7,6 +7,7 @@ import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { AMBIENT, edgeBreathe } from '../utils/motion';
 import { edgesLive } from '../utils/edgesLive';
+import { FLAGS } from '../utils/urlFlags';
 import edgeVert from '../shaders/edge.vert.glsl?raw';
 import edgeFrag from '../shaders/edge.frag.glsl?raw';
 
@@ -15,6 +16,9 @@ const SEGS = 10;             // segments per curve
 const MIN_W = 0.15;          // ribbon width at endpoints
 const MAX_W = 0.8;           // ribbon width at midpoint
 const CURVE_AMOUNT = 0.12;   // arc offset as fraction of edge length
+// Standing alpha of every link at rest, only with ?links=1 (an option the
+// owner chooses between by still). A floor under the hover alpha, never added.
+const REST_ALPHA = 0.035;
 
 // ── Helpers ──
 const _v = new THREE.Vector3();
@@ -170,6 +174,7 @@ export default function EdgeNetwork() {
         // one wavelength long, which is what it looks like at rest anyway.
         uR0: { value: 600 },
         uFilmAlpha: { value: 0 },
+        uRestAlpha: { value: 0 },
         uWave: { value: TIER === 'LOW' ? 0 : 1 },
         uWaveSpeed: { value: AMBIENT.edge.waveSpeed },
         uWaveLength: { value: AMBIENT.edge.waveLength },
@@ -211,6 +216,7 @@ export default function EdgeNetwork() {
     window.__edges = {
       get film() { return filmRef.current; },
       get alpha() { return mat.uniforms.uFilmAlpha.value; },
+      get rest() { return mat.uniforms.uRestAlpha.value; },
       get wave() { return mat.uniforms.uWave.value; },
       get r0() { return mat.uniforms.uR0.value; },
     };
@@ -241,6 +247,10 @@ export default function EdgeNetwork() {
     filmRef.current += (filmTarget - filmRef.current) * 0.06;
     if (filmRef.current < 0.002) filmRef.current = 0;
     mat.uniforms.uFilmAlpha.value = edgeBreathe(now, filmRef.current * edgeOpacityRef.current);
+    // The standing net: only with ?links=1, only after the film and while the
+    // Time Machine is closed; otherwise 0 and the mesh still rests.
+    mat.uniforms.uRestAlpha.value = FLAGS.links === 1 && store.overtureDone && store.tmPhase === 'idle'
+      ? REST_ALPHA : 0;
     if (!r0Ref.current && curPos && curPos.length) {
       let m = 0;
       for (let i = 0; i < curPos.length; i++) {
@@ -265,6 +275,7 @@ export default function EdgeNetwork() {
     const live = edgesLive({
       opacity: edgeOpacityRef.current,
       filmAlpha: mat.uniforms.uFilmAlpha.value,
+      restAlpha: mat.uniforms.uRestAlpha.value,
       anyVisible: seen.any,
     });
     meshRef.current.visible = live;

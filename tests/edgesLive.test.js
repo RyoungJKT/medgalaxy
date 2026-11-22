@@ -24,3 +24,18 @@ describe('edgesLive', () => {
     }
   }
 });
+
+describe('edgesLive with a standing rest alpha', () => {
+  it('is live on rest alone when the alpha is above 0', () => {
+    expect(edgesLive({ opacity: 1, filmAlpha: 0, anyVisible: false, restAlpha: 0.035 })).toBe(true);
+  });
+  it('is not live on rest alone when the alpha is 0', () => {
+    expect(edgesLive({ opacity: 1, filmAlpha: 0, anyVisible: false, restAlpha: 0 })).toBe(false);
+  });
+  it('stays hidden while the fade-in opacity is not past 0.01', () => {
+    expect(edgesLive({ opacity: 0.01, filmAlpha: 0, anyVisible: false, restAlpha: 0.035 })).toBe(false);
+  });
+  it('treats a missing rest alpha as 0', () => {
+    expect(edgesLive({ opacity: 1, filmAlpha: 0, anyVisible: false })).toBe(false);
+  });
+});

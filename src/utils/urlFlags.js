@@ -3,9 +3,18 @@
 //   ?level=N   pin the load level to N (exactly 0, 1 or 2); the governor is
 //              then not sampled, so a run measures one fixed level
 //   ?film=1    parsed here, used by a later stage
-// A flag is on only when its value is exactly 1. Anything else for `level`
+//   ?light=0   switch the light from the galaxy's centre off (exactly 0)
+//   ?links=1   draw every link at a faint standing alpha at rest (exactly 1)
+//   ?dofres=X  depth-of-field buffer scale, a number from 0.25 to 1
+// A flag is on only when its value is exactly 1 (light: exactly 0). Anything else for `level`
 // (empty, 9, 1.5, 01) reads as null: not pinned.
 const LEVELS = { 0: 0, 1: 1, 2: 2 };
+
+function readDofres(raw) {
+  if (raw === null || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0.25 && n <= 1 ? n : null;
+}
 
 export function readFlags(search) {
   const p = new URLSearchParams(search || '');
@@ -14,6 +23,9 @@ export function readFlags(search) {
     fps: p.get('fps') === '1',
     level: raw !== null && Object.prototype.hasOwnProperty.call(LEVELS, raw) ? LEVELS[raw] : null,
     film: p.get('film') === '1',
+    light: p.get('light') === '0' ? 0 : null,
+    links: p.get('links') === '1' ? 1 : null,
+    dofres: readDofres(p.get('dofres')),
   };
 }
 

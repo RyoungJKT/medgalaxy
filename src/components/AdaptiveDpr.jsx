@@ -42,6 +42,7 @@ export default function AdaptiveDpr() {
   const sinceMount = useRef(0);
   const sinceChange = useRef(0);
   const sinceStats = useRef(0);
+  const sentLevelRef = useRef(0);    // the last level written to the store
 
   useFrame((state, delta) => {
     const governor = governorRef.current;
@@ -76,6 +77,12 @@ export default function AdaptiveDpr() {
       level = governor.state().level;
     }
     load.level = level;
+    // The store hears of a level only when it changes; the first frame counts
+    // as a change only when the level is not 0 (the store starts at 0).
+    if (level !== sentLevelRef.current) {
+      sentLevelRef.current = level;
+      useStore.getState().setLoadLevel(level);
+    }
 
     // The start ratio is read every frame, not on 'resize': a move between
     // displays changes devicePixelRatio without a 'resize' event in Chrome

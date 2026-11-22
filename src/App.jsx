@@ -5,6 +5,8 @@ import { TIER, CFG } from './utils/tiers';
 import { isMob } from './utils/helpers';
 import useStore from './store';
 import DiseaseNodes from './components/DiseaseNodes';
+import Rings from './components/Rings';
+import DataParticles from './components/DataParticles';
 import StageGround from './components/StageGround';
 import TimeMachine from './components/TimeMachine';
 import EdgeNetwork from './components/EdgeNetwork';
@@ -203,6 +205,7 @@ export default function App() {
         )}
 
         <Suspense fallback={null}>
+          <AdaptiveDpr />
           <StageGround />
           <TimeMachine camDist={camDist} />
           {/* Beat 0's flight driver mounts before DiseaseNodes on purpose: its
@@ -211,6 +214,8 @@ export default function App() {
               very first frame (ADDENDUM 1 section 3, first-frame integrity). */}
           <AssemblyFlight camDist={camDist} />
           <DiseaseNodes />
+          <Rings />
+          <DataParticles />
           <EdgeNetwork />
           <GlowSprites />
           <CameraRig camDist={camDist} />
@@ -228,7 +233,6 @@ export default function App() {
           <GhostShells />
           <IntroSequence />
           <OvertureSequence camDist={camDist} />
-          <AdaptiveDpr />
           <GalaxyRoulette />
           <RouletteDust />
           <SupernovaReveal />
