@@ -22,6 +22,7 @@ export default function PostFX() {
 
   useEffect(() => {
     const c = composerRef.current;
+    sceneRefs.composer = c ?? null;
     if (!c || !c.passes) return;
     // Task 2 (2026-09-10 plan): the warm ignite gradient bands in 8-bit; the
     // post chain's own dithering removes it for free.

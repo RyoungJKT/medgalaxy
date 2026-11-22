@@ -1,94 +1,122 @@
-import { useRef, useEffect } from 'react';
+import { useRef } from 'react';
 import { useThree, useFrame } from '@react-three/fiber';
 import useStore from '../store';
 import { CFG } from '../utils/tiers';
 import { sceneRefs } from '../sceneRefs';
-import { createRestGovernor } from '../utils/dprGovernor';
+import { createLoadGovernor, dprForLevel } from '../utils/loadLevel';
+import { createFrameStats } from '../utils/frameStats';
+import { FLAGS } from '../utils/urlFlags';
 
-// Rest DPR is the display's own ratio, capped by the tier: a 1x display never
-// pays for 1.5x, and a Retina display gets the cap the tier allows. It is the
-// governor's starting point rather than a constant (src/utils/dprGovernor.js):
-// measured frame time at rest can step it down on a machine that cannot hold
-// the budget there, which is the field guard standing in for the second-device
-// measurement nobody has.
-const REST_DPR = Math.min(
+// One pixel ratio, in every phase (Task 3, 2026-11-22 plan).
+//
+// The old version drew the film, the tour and every tween at a "motion" ratio
+// of 1 and returned to the resting ratio afterwards. That split saved nothing:
+// the effect chain's render target never followed the canvas down (the
+// postprocessing wrapper resizes it only when the canvas's CSS size changes),
+// so the scene was drawn at the resting size all the same and only the final
+// blit to the canvas was smaller. Now the applied ratio is always
+// dprForLevel(start, level), and the load level, raised by measured frame
+// time on every valid frame, is what lowers it.
+//
+// The start ratio is the display's own, capped by the tier, read again every
+// frame, so a move between a Retina panel and a 1x monitor is followed.
+const GOVERNOR = { hitchSec: 0.25 };
+const MOUNT_SETTLE_SEC = 1;   // no evidence in the first second after mount
+const CHANGE_SETTLE_SEC = 0.5; // nor in the half second after a change
+const STATS_EVERY_SEC = 1;
+
+const readStart = () => Math.min(
   typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1,
   CFG.dprCap
 );
-const MOTION_DPR = 1;
-// Seconds of continuous 'ambient' ownership before DPR returns to rest, so two
-// tweens a beat apart (a fly landing, the next cue starting) do not flap the
-// buffer. Time-based rather than a frame count so it stays frame-rate
-// independent, but short by design: the brief's own SETTLE_FRAMES (10, about
-// 80-170 ms at 60-120 fps) as a time equivalent, comfortably clearing "a beat
-// apart" without adding real latency to the common case, a plain selection.
-//
-// Fix round (2026-09-10, Task 1 review): a first pass widened this to 2 s
-// flat, to also survive the ~1.5 s pause between the film handing over and
-// the home screen's auto-tour claiming the camera (TimeMachine.jsx's
-// TOUR_ARM_DELAY). That bridged the real gap but paid for it on every return
-// to rest, including the ordinary click-a-node-and-look-around path the DPR
-// unblock exists for, adding roughly 1.8 s of unmeasured latency the depth
-// of field's own 480 ms rack does not need. The two needs are separate, so
-// they are handled separately: this default stays short, and the one known
-// long gap is bridged explicitly below via sceneRefs.tourArmPending, which
-// TimeMachine.jsx publishes only while that specific timer is pending.
-const SETTLE_SEC = 0.2;
 
-// Task 1 (2026-09-10 plan): the old version compared the camera's position to
-// last frame's and treated any 0.01-unit change as motion. Camera breathing
-// (ADDENDUM 1 section 4 item 1) moves the camera more than that every frame,
-// so every viewer who did not drag first watched a 1x upscale for the whole
-// visit. Ownership, not displacement, is the signal now: a hand on the
-// controls and any tween or cinematic phase render at MOTION_DPR; ambient
-// motion (breathing, autoRotate, parallax) is rest.
 export default function AdaptiveDpr() {
   const gl = useThree(s => s.gl);
-  const settledSec = useRef(0);
-  const currentDpr = useRef(null);
   const governorRef = useRef(null);
-  if (governorRef.current === null) governorRef.current = createRestGovernor({ rest: REST_DPR });
-  // The governed resting value as of last frame; the governor hands back a new
-  // one on the single frame it steps down.
-  const restRef = useRef(REST_DPR);
-
-  useEffect(() => {
-    const g = governorRef.current;
-    sceneRefs.dprState.rest = g.state().rest;
-    publish(g);
-  }, []);
+  if (governorRef.current === null) governorRef.current = createLoadGovernor({ hitchSec: GOVERNOR.hitchSec });
+  const statsRef = useRef(null);
+  if (statsRef.current === null) statsRef.current = createFrameStats(STATS_EVERY_SEC);
+  const startRef = useRef(readStart());
+  const appliedRef = useRef(null);   // the ratio this component last applied
+  const composerRef = useRef(null);  // the composer it last resized
+  const sinceMount = useRef(0);
+  const sinceChange = useRef(0);
+  const sinceStats = useRef(0);
 
   useFrame((state, delta) => {
     const governor = governorRef.current;
-    const owner = sceneRefs.cameraOwner;
-    const spotlightActive = useStore.getState().spotlightActive;
-    // Held low while the auto-tour's arming timer is pending (see
-    // sceneRefs.tourArmPending): the camera reads 'ambient' for that whole
-    // 1.5 s pause since nothing has claimed it yet, but the tour is about to,
-    // so a viewer who does not take the offer should not watch the buffer
-    // rack up to rest and straight back down again a beat later.
-    const wantLow = owner !== 'ambient' || spotlightActive || sceneRefs.tourArmPending;
-    if (wantLow) settledSec.current = 0; else settledSec.current += delta;
+    const load = sceneRefs.load;
+    sinceMount.current += delta;
+    sinceChange.current += delta;
 
-    // What this frame cost, but only when it is evidence about the resting
-    // buffer: nothing wanted the DPR low and the buffer was actually at the
-    // resting value. Every other frame is thrown away by the governor, and the
-    // frame reads the governor's state once, in publish below.
-    const stepped = governor.sample(delta, !wantLow && currentDpr.current === restRef.current);
-    if (stepped !== null) restRef.current = stepped;
-    const restDpr = restRef.current;
-    const want = wantLow ? MOTION_DPR : (settledSec.current >= SETTLE_SEC ? restDpr : currentDpr.current ?? MOTION_DPR);
-    if (want !== currentDpr.current) {
-      if (currentDpr.current !== null) sceneRefs.dprState.switches++;
-      currentDpr.current = want;
-      gl.setPixelRatio(want);
-      sceneRefs.dprState.current = want;
-      // The switch frame is expensive by definition (a buffer reallocation),
-      // so it may not count against the machine that just paid for it.
-      governor.reset();
+    // Frame stats see every frame, valid or not: they report what the viewer
+    // got, not what the governor may count.
+    statsRef.current.push(delta);
+    sinceStats.current += delta;
+    if (sinceStats.current >= STATS_EVERY_SEC) {
+      sinceStats.current = 0;
+      const r = statsRef.current.read();
+      sceneRefs.frame.fps = r.fps;
+      sceneRefs.frame.ms = r.ms;
+      sceneRefs.frame.worstMs = r.worstMs;
     }
-    sceneRefs.dprState.rest = restDpr;
-    publish(governor);
+
+    let level;
+    if (FLAGS.level !== null) {
+      // Pinned from the address: one fixed level for a measurement run.
+      level = FLAGS.level;
+      load.locked = true;
+    } else {
+      const valid = (typeof document === 'undefined' || document.visibilityState === 'visible')
+        && useStore.getState().introStarted
+        && sinceMount.current >= MOUNT_SETTLE_SEC
+        && sinceChange.current >= CHANGE_SETTLE_SEC
+        && delta <= GOVERNOR.hitchSec;
+      governor.sample(delta, valid);
+      level = governor.state().level;
+    }
+    load.level = level;
+
+    // The start ratio is read every frame, not on 'resize': a move between
+    // displays changes devicePixelRatio without a 'resize' event in Chrome
+    // (and a device-metrics change in the harness fires neither 'resize' nor
+    // the resolution media query), and the read is one property per frame.
+    startRef.current = readStart();
+    const dpr = dprForLevel(startRef.current, level);
+    const composer = sceneRefs.composer;
+    // The renderer's ratio can also be set behind this component's back:
+    // react-three-fiber re-applies its own ratio whenever the canvas's CSS size
+    // changes. So the test is against the renderer, not only against the last
+    // value applied here; a re-assertion is not counted as a switch.
+    if (dpr !== appliedRef.current || gl.getPixelRatio() !== dpr) {
+      const first = appliedRef.current === null;
+      if (!first && dpr !== appliedRef.current) sceneRefs.dprState.switches++;
+      appliedRef.current = dpr;
+      // On the first frame the renderer usually holds this ratio already, and
+      // re-applying it would reallocate the buffer for nothing.
+      if (gl.getPixelRatio() !== dpr) {
+        gl.setPixelRatio(dpr);
+        // With no arguments the composer keeps the canvas's CSS size and
+        // re-reads the renderer's drawing buffer size for its own buffers and
+        // every pass, so the render target follows the ratio.
+        composer?.setSize();
+        // The change frame is expensive by definition (a reallocation), so
+        // neither it nor the half second after it counts against the machine.
+        governor.reset();
+        sinceChange.current = 0;
+      }
+      composerRef.current = composer;
+    } else if (composer !== composerRef.current) {
+      // The composer was published (or rebuilt) after the ratio was applied:
+      // bring its buffers to the current drawing buffer size.
+      composer?.setSize();
+      composerRef.current = composer;
+    }
+
+    load.dpr = dpr;
+    sceneRefs.dprState.current = dpr;
+    sceneRefs.dprState.rest = dpr;
+    publish(governor, dpr);
   });
 
   return null;
@@ -96,12 +124,11 @@ export default function AdaptiveDpr() {
 
 // The governor's own state, mirrored onto the shared refs for the harness
 // (tools/verify-dpr.mjs prints it). The published record is mutated in place
-// so the harness holds one stable object, and this is the frame's only read
-// of the governor's state.
-function publish(governor) {
+// so the harness holds one stable object.
+function publish(governor, dpr) {
   const g = governor.state();
   const out = sceneRefs.dprState.governor;
-  out.rest = g.rest;
+  out.rest = dpr;
   out.strikes = g.strikes;
   out.lastMeanMs = g.lastMeanMs;
 }

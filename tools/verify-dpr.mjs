@@ -21,7 +21,23 @@
 //      cameraOwner 'ambient' at the governed rest DPR, and hands the camera
 //      back on close (final fix wave: the ownership line used to key on the
 //      store's one-shot exit timestamp, which nothing resets)
-// Run with the dev server up:  node tools/verify-dpr.mjs [--headed] [--fps]
+//
+// Task 3 of the 2026-11-22 plan (one pixel ratio, a load level). The motion
+// and rest split is gone: the film, the tour and rest all draw at one ratio.
+// So the checks above that pinned the split now pin its absence:
+//   1. (was "at rest") on a 2x display the drawing buffer is 2160x1350 on
+//      every frame from the first frame of the film to the end of the tour,
+//      and in every one of those frames the largest gl.viewport equals the
+//      canvas, so the effect chain's render target is the canvas's size (the
+//      old split left the target at 2160x1350 under a 1440x900 canvas);
+//   3. (was "at most two switches") dprState.switches is 0 across that run;
+//   5. (was "back to rest after deselect") the buffer holds 2160x1350 through
+//      a deselect's fly home, with no switch;
+//   7. Review Focus 2: after page.setViewport with deviceScaleFactor 1 the
+//      canvas and the largest viewport are both 1440x900 within 1 s;
+//   8. a ?level=2 load on a 2x display: canvas 1440x900 and load.level 2.
+// Run through the server wrapper:
+//   node tools/with-server.mjs --port 5283 -- tools/verify-dpr.mjs [--headed] [--fps]
 import puppeteer from 'puppeteer-core';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -35,8 +51,44 @@ const browser = await puppeteer.launch({
   executablePath: CHROME, headless: headed ? false : 'new',
   args: ['--window-size=1440,900', '--use-gl=angle'],
 });
+// Per-frame probe, the same idea as tools/perf-standin.mjs: wraps the page's
+// requestAnimationFrame and its first WebGL2 context, and records for every
+// frame the canvas's drawing buffer, the largest gl.viewport any pass set in
+// that frame, and the two store fields that bound the film and the tour.
+const PROBE = `(() => {
+  if (window.__probe) return;
+  const P = window.__probe = { f: [], canvas: null, gl: null };
+  let vpMax = [0, 0];
+  const arm = (gl) => {
+    const ov = gl.viewport;
+    gl.viewport = function (x, y, w, h) { if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h]; return ov.call(this, x, y, w, h); };
+  };
+  const origGet = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...a) {
+    const ctx = origGet.call(this, type, ...a);
+    if (ctx && type === 'webgl2' && !P.gl) { P.gl = ctx; P.canvas = this; arm(ctx); }
+    return ctx;
+  };
+  const raf = window.requestAnimationFrame.bind(window);
+  let lastT = 0;
+  window.requestAnimationFrame = (cb) => raf((t) => {
+    if (t !== lastT) {
+      if (lastT && P.canvas) {
+        const s = window._store ? window._store.getState() : null;
+        // [time, canvas w, canvas h, viewport w, viewport h, introStarted, tmPhase]
+        P.f.push([lastT, P.canvas.width, P.canvas.height, vpMax[0], vpMax[1],
+          s ? !!s.introStarted : false, s ? s.tmPhase : null]);
+        if (P.f.length > 20000) P.f.splice(0, 5000);
+      }
+      lastT = t; vpMax = [0, 0];
+    }
+    cb(t);
+  });
+})();`;
+
 const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+await page.evaluateOnNewDocument(PROBE);
 await page.goto(URL, { waitUntil: 'networkidle2' });
 await page.waitForFunction('window._store !== undefined', { timeout: 15000 });
 await wait(800);
@@ -52,20 +104,60 @@ await page.waitForFunction(
 await wait(2500);
 
 const fail = [];
+
+// 1 and 3: one buffer from the first frame of the film to the end of the tour.
+{
+  const run = await page.evaluate(() => {
+    const f = window.__probe.f;
+    const first = f.findIndex((r) => r[5]);
+    let last = -1;
+    for (let i = f.length - 1; i >= 0; i--) if (f[i][6] === 'tour') { last = i; break; }
+    const span = first >= 0 && last >= first ? f.slice(first, last + 1) : [];
+    const key = (r) => `${r[1]}x${r[2]}`;
+    const canvases = {};
+    const mismatched = [];
+    let noViewport = 0;
+    for (const r of span) {
+      canvases[key(r)] = (canvases[key(r)] || 0) + 1;
+      if (r[3] === 0 && r[4] === 0) { noViewport++; continue; }
+      if (r[3] !== r[1] || r[4] !== r[2]) mismatched.push(r);
+    }
+    return {
+      frames: span.length, seconds: span.length ? (span[span.length - 1][0] - span[0][0]) / 1000 : 0,
+      canvases, noViewport, mismatchedCount: mismatched.length,
+      mismatchedSample: mismatched.slice(0, 5).map((r) => `canvas ${r[1]}x${r[2]} viewport ${r[3]}x${r[4]}`),
+      switches: window.__scene.dprState.switches, load: window.__scene.load,
+    };
+  });
+  console.log('film to end of tour:', JSON.stringify(run));
+  if (run.frames < 600) fail.push(`only ${run.frames} probe frames between the first film frame and the end of the tour`);
+  const sizes = Object.keys(run.canvases);
+  if (sizes.length !== 1 || sizes[0] !== '2160x1350') {
+    fail.push(`the drawing buffer was not 2160x1350 throughout the film and tour: ${JSON.stringify(run.canvases)}`);
+  }
+  if (run.mismatchedCount) {
+    fail.push(`${run.mismatchedCount} frames drew a largest viewport unlike the canvas (${run.mismatchedSample.join('; ')})`);
+  }
+  if (run.noViewport > run.frames * 0.05) fail.push(`${run.noViewport} of ${run.frames} frames set no viewport at all`);
+  if (run.switches !== 0) fail.push(`${run.switches} pixel ratio switches across the film and tour (expected 0; load ${JSON.stringify(run.load)})`);
+}
+
 const rest = await page.evaluate(() => ({
   buffer: [window.__scene.canvasElement.width, window.__scene.canvasElement.height],
   dpr: window.__scene.dprState.current,
   restDpr: window.__scene.dprState.rest,
   switches: window.__scene.dprState.switches,
   owner: window.__scene.cameraOwner,
-  // The rest governor's own state (src/utils/dprGovernor.js). On a machine
-  // holding the budget at rest this reads 1.5 with zero strikes; a stepped-down
-  // rest here is the guard doing its job, not a harness fault.
+  // The load governor's state as mirrored on dprState (src/utils/loadLevel.js).
+  // On a machine holding the budget this reads 1.5 with zero strikes; a raised
+  // level here is the guard doing its job, and it reads as a failure of the
+  // checks above only because they pin this machine holding the budget.
   governor: window.__scene.dprState.governor,
+  load: window.__scene.load,
+  frame: window.__scene.frame,
 }));
 console.log('home rest:', JSON.stringify(rest));
 if (rest.dpr !== 1.5 || rest.buffer[0] !== 2160) fail.push(`rest DPR ${rest.dpr}, buffer ${rest.buffer}`);
-if (rest.switches > 2) fail.push(`${rest.switches} DPR switches across opening + tour (max 2)`);
 
 // A real drag: the user-ownership path (onStart/onEnd, drag.quiet<30) that
 // no plain click reaches, fix round review finding.
@@ -212,23 +304,24 @@ while (Date.now() - t0 < 2500) {
 console.log(`bokeh ${bokeh.toFixed(2)} after ${Date.now() - t0} ms`);
 if (bokeh <= 2.5) fail.push(`DOF never racked in (bokeh ${bokeh.toFixed(2)})`);
 
-// Time for the DPR buffer to return to rest after the selection is cleared
-// (fix round, 2026-09-10 review, Important finding): the field is never
-// busy on this path (no tour re-arms while a node is selected), so a flat
-// 2 s settle was pure added latency here. Budget is the ~1.2 s default fly
-// back to home plus the short settle, with margin.
-await page.evaluate(() => window._store.getState().deselect());
-const t1 = Date.now();
-let atRest = false;
-while (Date.now() - t1 < 4000) {
-  atRest = await page.evaluate(() => window.__scene.dprState.current === window.__scene.dprState.rest);
-  if (atRest) break;
-  await wait(50);
+// 5. A deselect flies the camera home. That fly used to drop the buffer to
+// the motion ratio and rack it back up afterwards; with one ratio the buffer
+// holds 2160x1350 through the whole fly, with no switch.
+{
+  const before = await page.evaluate(() => ({ n: window.__probe.f.length, switches: window.__scene.dprState.switches }));
+  await page.evaluate(() => window._store.getState().deselect());
+  await wait(2500);
+  const fly = await page.evaluate((n0) => {
+    const span = window.__probe.f.slice(n0);
+    const sizes = {};
+    for (const r of span) sizes[`${r[1]}x${r[2]}`] = (sizes[`${r[1]}x${r[2]}`] || 0) + 1;
+    return { frames: span.length, sizes, switches: window.__scene.dprState.switches };
+  }, before.n);
+  console.log('deselect fly home:', JSON.stringify(fly));
+  const k = Object.keys(fly.sizes);
+  if (k.length !== 1 || k[0] !== '2160x1350') fail.push(`the buffer left 2160x1350 during the fly home: ${JSON.stringify(fly.sizes)}`);
+  if (fly.switches !== before.switches) fail.push(`${fly.switches - before.switches} pixel ratio switches during the fly home`);
 }
-const restMs = Date.now() - t1;
-console.log(`DPR back to rest ${restMs} ms after deselect (fly back + settle)`);
-if (!atRest) fail.push('DPR never returned to rest after deselect (4000 ms budget)');
-else if (restMs > 2000) fail.push(`DPR took ${restMs} ms to return to rest after deselect (budget 2000 ms)`);
 
 // 6. A manual Time Machine session, opened after the tour has already exited
 // (final fix wave, 2026-09-11). Camera ownership used to key on the store's
@@ -279,8 +372,8 @@ else if (restMs > 2000) fail.push(`DPR took ${restMs} ms to return to rest after
       + `(tmPhase ${tmRest.tmPhase}, tmExitLive ${tmRest.tmExitLive})`
     );
   }
-  if (tmRest.dpr !== tmRest.restDpr) {
-    fail.push(`a manual Time Machine session rendered at DPR ${tmRest.dpr}, not the governed rest ${tmRest.restDpr}`);
+  if (tmRest.dpr !== 1.5) {
+    fail.push(`a manual Time Machine session rendered at DPR ${tmRest.dpr}, not 1.5`);
   }
   // Closing hands the camera straight back: 'ambient' held, not merely touched
   // once, inside the 2 s budget.
@@ -323,11 +416,56 @@ if (doFps) {
   await page.evaluate(() => window.__overture.seek(6.0));
   await wait(300);
   await page.evaluate(() => window.__overture.resume());
-  await measure('Beat 2 (the morph), DPR 1');
+  await measure('Beat 2 (the morph), DPR 1.5');
   await page.evaluate(() => window.__tour.seek(0.97));
   await wait(300);
   await page.evaluate(() => window.__tour.resume());
-  await measure('Time Machine leg, DPR 1');
+  await measure('Time Machine leg, DPR 1.5');
+}
+
+// The newest probe frame: [time, canvas w, canvas h, viewport w, viewport h].
+const lastFrame = () => page.evaluate(() => {
+  const f = window.__probe.f;
+  for (let i = f.length - 1; i >= 0; i--) if (f[i][3] || f[i][4]) return f[i];
+  return null;
+});
+
+// 7. Review Focus 2: a move to a 1x display. The start ratio is read again on
+// the change, so the canvas and the largest viewport both drop to 1440x900.
+{
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+  const t = Date.now();
+  let r = null;
+  let ok = false;
+  while (Date.now() - t < 1000) {
+    r = await lastFrame();
+    if (r && r[1] === 1440 && r[2] === 900 && r[3] === 1440 && r[4] === 900) { ok = true; break; }
+    await wait(50);
+  }
+  const ms = Date.now() - t;
+  const st = await page.evaluate(() => ({ dpr: window.__scene.dprState.current, load: window.__scene.load, pageDpr: devicePixelRatio }));
+  console.log(`after deviceScaleFactor 1: ${r ? `canvas ${r[1]}x${r[2]} viewport ${r[3]}x${r[4]}` : 'no frame'} at ${ms} ms ${JSON.stringify(st)}`);
+  if (!ok) fail.push(`after deviceScaleFactor 1 the canvas and largest viewport were not both 1440x900 within 1 s (${r ? r.slice(1, 5).join(' ') : 'no frame'})`);
+}
+
+// 8. A ?level=2 load on a 2x display: the level is pinned, and 1.5 less two
+// quarter steps is 1, so the canvas is 1440x900.
+{
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+  const u = new globalThis.URL(URL);
+  u.searchParams.set('level', '2');
+  await page.goto(u.href, { waitUntil: 'networkidle2' });
+  await page.waitForFunction('window.__scene && window.__scene.load && window.__scene.load.locked', { timeout: 15000 });
+  await wait(1500);
+  const lv = await page.evaluate(() => {
+    const cv = window.__scene.canvasElement || window.__probe.canvas;
+    return { canvas: [cv.width, cv.height], load: window.__scene.load, switches: window.__scene.dprState.switches };
+  });
+  const r = await lastFrame();
+  console.log(`?level=2 load: ${JSON.stringify(lv)} viewport ${r ? `${r[3]}x${r[4]}` : 'none'}`);
+  if (lv.canvas[0] !== 1440 || lv.canvas[1] !== 900) fail.push(`?level=2 canvas ${lv.canvas.join('x')}, not 1440x900`);
+  if (lv.load.level !== 2) fail.push(`?level=2 gave load.level ${lv.load.level}`);
+  if (r && (r[3] !== 1440 || r[4] !== 900)) fail.push(`?level=2 largest viewport ${r[3]}x${r[4]}, not 1440x900`);
 }
 
 await browser.close();

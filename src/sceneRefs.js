@@ -66,21 +66,32 @@ export const sceneRefs = {
   // Replaces the old per-frame displacement heuristic, which the addendum's
   // camera breathing tripped on every frame.
   cameraOwner: 'ambient',
-  // Read by the harness: the DPR AdaptiveDpr last applied, the rest value it
-  // targets on this display, and how many times it has switched this session.
-  // `rest` is the governed value (src/utils/dprGovernor.js), which can step
-  // down within a session but never back up; `governor` is that governor's own
-  // state, so a run can be read as "1.5 with no strikes" rather than guessed at.
+  // Read by the harness (tools/verify-dpr.mjs, tools/perf-standin.mjs): the
+  // pixel ratio AdaptiveDpr applies. Since Task 3 (2026-11-22 plan) there is
+  // one ratio in every phase, so `current` and `rest` both hold it; `switches`
+  // counts its changes this session; `governor` mirrors the load governor as
+  // `{ rest: applied ratio, strikes, lastMeanMs }` (src/utils/loadLevel.js).
   dprState: { current: 1, rest: 1, switches: 0, governor: { rest: 1, strikes: 0, lastMeanMs: null } },
   // Read by the harness: the DepthOfField bokehScale PostFX applied this frame.
   postfx: { bokeh: 0 },
+  // The load level (src/utils/loadLevel.js), published by AdaptiveDpr every
+  // frame: `level` 0..2 only ever rises within a session, `dpr` is the ratio
+  // it gives (dprForLevel), `locked` is true when ?level=N pinned it.
+  load: { level: 0, dpr: 1, locked: false },
+  // Trailing one-second frame statistics, written by AdaptiveDpr once a second.
+  frame: { fps: 0, ms: 0, worstMs: 0 },
+  // The postprocessing EffectComposer, published by PostFX and read by
+  // AdaptiveDpr, which resizes its buffers when the pixel ratio changes. Stays
+  // null on the LOW tier, where PostFX renders nothing.
+  composer: null,
   // Fix round (2026-09-10, Task 1 review): true while TimeMachine's own
   // auto-tour arming timer (TOUR_ARM_DELAY, 1.5 s after the film hands over
   // or after a deselect frees the field) is pending, published by
   // TimeMachine.jsx. The camera reads 'ambient' for that whole pause since
-  // nothing has claimed it yet, but the tour is about to, so AdaptiveDpr
-  // holds the rest DPR back for exactly that known gap rather than a long
-  // fixed settle window applied to every return to rest.
+  // nothing has claimed it yet, but the tour is about to. AdaptiveDpr used it
+  // to hold the rest DPR back for that gap; since Task 3 (2026-11-22 plan)
+  // there is one ratio in every phase and nothing reads it. TimeMachine still
+  // writes it until a later stage removes it.
   tourArmPending: false,
   // Fix round (2026-09-11, whole-branch review): true only while the Time
   // Machine's 2.6 s exit choreography is actually running, published by
