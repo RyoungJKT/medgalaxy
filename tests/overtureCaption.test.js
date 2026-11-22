@@ -65,6 +65,10 @@ describe('OvertureCaption', () => {
     expect(earlier).toContain('color:#cbd5e1');
   });
 
+  it('wrapped lines are balanced', () => {
+    expect(html({ lines: [HERO] })).toContain('text-wrap:balance');
+  });
+
   it('the caption element has no box', () => {
     const tag = tagOf(html({ lines: [HERO], odometer }), 'data-mg-overture-caption');
     expect(tag).not.toBeNull();
@@ -78,10 +82,10 @@ describe('OvertureCaption', () => {
     const shade = tagOf(on, 'data-mg-overture-shade');
     expect(shade).not.toBeNull();
     expect(shade).toContain('z-index:45');
-    expect(shade).toContain('height:52%');
+    expect(shade).toContain('height:38%');
     expect(shade).toContain('pointer-events:none');
     expect(shade).toContain('rgba(3, 4, 9, 0.86) 0%');
-    expect(shade).toContain('rgba(3, 4, 9, 0.66) 56%');
+    expect(shade).toContain('rgba(3, 4, 9, 0.66) 76%');
     expect(shade).toContain('rgba(3, 4, 9, 0) 100%');
     expect(html(null)).toBe('');
     expect(html(null, false)).not.toContain('data-mg-overture-shade');

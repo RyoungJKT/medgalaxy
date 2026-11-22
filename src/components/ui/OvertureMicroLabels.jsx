@@ -184,13 +184,22 @@ export default function OvertureMicroLabels() {
           if (!placed.some((p) => hits(p, c, sy, w))) { left = c; break; }
         }
         let top = sy - 7;
+        // Where the label would sit if it moved off the side: centred above the
+        // sphere, or below it when above would leave the frame.
+        const centreX = Math.max(12, Math.min(rc.width - 12 - w, sx - w / 2));
+        const aboveTop = sy - screenR - GAP - ROW;
+        const belowTop = sy + screenR + GAP;
+        // "No room" beside the sphere: both sides run past the frame's edge
+        // margin or onto another label. (The sides are outside the drawn disc by
+        // construction.) The label then goes above the sphere, centred.
         if (left === null) {
-          left = Math.max(12, Math.min(rc.width - 12 - w, outward[0]));
-          while (placed.some((p) => hits(p, left, top, w))) top += ROW;
+          left = centreX;
+          top = aboveTop >= 12 ? aboveTop : belowTop;
         }
         // Never on the words: where the label would touch the caption block
-        // (the sentence or the counter), it moves above its sphere, and if the
-        // sphere itself sits behind the words, up to the block's top edge.
+        // (the sentence or the counter), it moves above its sphere, then below
+        // it, and if the sphere itself sits behind the words, up to the block's
+        // top edge.
         if (capTop !== null) {
           const cr = capRect;
           const clash = (t, l) => cr
@@ -198,9 +207,10 @@ export default function OvertureMicroLabels() {
               && t + ROW > cr.top - rc.top - CAPTION_GAP && t < cr.bottom - rc.top)
             : t + ROW > capTop - CAPTION_GAP;
           if (clash(top, left)) {
-            top = sy - screenR - GAP - ROW;
-            left = Math.max(12, Math.min(rc.width - 12 - w, sx - w / 2));
-            if (clash(top, left)) top = capTop - CAPTION_GAP - ROW;
+            left = centreX;
+            top = aboveTop;
+            if (top < 12 || clash(top, left)) top = belowTop;
+            if (top + ROW > rc.height - 12 || clash(top, left)) top = capTop - CAPTION_GAP - ROW;
           }
         }
         // A label that was moved is checked again against the labels already

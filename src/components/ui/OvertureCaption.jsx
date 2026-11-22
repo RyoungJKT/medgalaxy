@@ -7,10 +7,12 @@ import { DUR } from '../../utils/motion';
 const IN_MS = 300;               // entrances
 const EXIT_MS = DUR.ui;          // exit fade
 // The shade: three stops, no visible edge. 0.86 at the bottom edge; 0.66 at
-// 56 percent of its height, which is where the top of the tallest caption block
-// (two lines plus the counter) sits at 1440 by 900 (about 54 percent) and at
-// 390 by 844 (about 48 percent); clear at the top.
-const SHADE = 'linear-gradient(to top, rgba(3, 4, 9, 0.86) 0%, rgba(3, 4, 9, 0.66) 56%, rgba(3, 4, 9, 0) 100%)';
+// 76 percent of its height. The shade is 38 percent of the frame tall so it
+// stays below the ignited sphere (which ends at about 61.5 percent from the top
+// on a desktop); the top of the tallest caption block sits at about 74 percent
+// of it (1440 by 900) and 73 percent (390 by 844), so 0.66 holds there.
+// Clear at the top.
+const SHADE = 'linear-gradient(to top, rgba(3, 4, 9, 0.86) 0%, rgba(3, 4, 9, 0.66) 76%, rgba(3, 4, 9, 0) 100%)';
 // A glow of the stage colour around the glyphs, not a box.
 const GLOW = '0 0 3px rgba(3, 4, 9, 0.9), 0 0 14px rgba(3, 4, 9, 0.85)';
 const LEAD_SIZE = 'clamp(22px, 3vw, 40px)';
@@ -81,7 +83,7 @@ export default function OvertureCaption() {
         aria-hidden="true"
         className="mg-overture-shade"
         style={{
-          position: 'absolute', left: 0, right: 0, bottom: 0, height: '52%',
+          position: 'absolute', left: 0, right: 0, bottom: 0, height: '38%',
           zIndex: 45, pointerEvents: 'none',
           background: SHADE,
           opacity: visible ? 1 : 0,
@@ -125,7 +127,7 @@ export default function OvertureCaption() {
                 fontSize: lead ? LEAD_SIZE : EARLIER_SIZE,
                 fontWeight: lead ? 500 : 400,
                 color: lead ? '#f1f5f9' : '#cbd5e1',
-                textShadow: GLOW, lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
+                textShadow: GLOW, textWrap: 'balance', lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
                 marginBottom: lead ? 0 : 6,
                 transition: `font-size ${DUR.ui}ms ease, color ${DUR.ui}ms ease`,
                 animation: visible ? `overtureLineIn ${IN_MS}ms ease ${i * 90}ms both` : 'none',
