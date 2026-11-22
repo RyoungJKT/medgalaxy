@@ -17,12 +17,14 @@
 // - before the child starts, transforms the entry and its static imports and
 //   lets the dependency optimiser settle (one 60 s deadline), so a cold cache
 //   never makes Vite reload the page under the script;
-// - counts full reloads sent while the child runs; any reload makes the run
-//   invalid (exit 3 when the child itself exited 0).
+// - counts page reloads the dev server asks for while the child runs (the
+//   optimiser does this when dependencies change under the page); any such
+//   request makes the run invalid (exit 3 when the child itself exited 0).
+//   Real page reloads are detected page-side, by perf-standin and shot.
 //
 // Exit codes: the child's own code; 128 + signal number when the child was
 // killed by a signal; 1 when the server could not start or warm up; 3 for a
-// run invalidated by a page reload.
+// run invalidated by a reload request from the dev server.
 import { createServer, preview } from 'vite';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -55,10 +57,16 @@ let closing = null;
 const closeServer = () => {
   if (!server) return Promise.resolve();
   if (!closing) {
+    let timer;
     closing = Promise.race([
       Promise.resolve().then(() => server.close()).catch(() => {}),
-      wait(CLOSE_DEADLINE_MS).then(() => console.error(`with-server: server close did not finish in ${CLOSE_DEADLINE_MS / 1000} s; exiting anyway`)),
-    ]);
+      new Promise((r) => {
+        timer = setTimeout(() => {
+          console.error(`with-server: server close did not finish in ${CLOSE_DEADLINE_MS / 1000} s; exiting anyway`);
+          r();
+        }, CLOSE_DEADLINE_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
   }
   return closing;
 };
@@ -110,7 +118,7 @@ const settleOptimizer = async (env) => {
 
 let reloads = 0;
 let childRunning = false;
-const cacheWasWarm = existsSync(resolve(ROOT, 'node_modules/.vite/deps/_metadata.json'));
+let cacheWasWarm = true;
 try {
   if (usePreview) {
     server = await preview({
@@ -122,10 +130,12 @@ try {
       root: ROOT, logLevel: 'warn',
       server: { port, strictPort: true, host: 'localhost', hmr: false, watch: null },
     });
+    // The optimiser initialises in listen(), so the cache is still as it was.
+    cacheWasWarm = existsSync(resolve(server.config.cacheDir, 'deps/_metadata.json'));
     await server.listen();
     const env = server.environments.client;
-    // Count every full reload Vite pushes to the browser while the script
-    // runs; there should be none.
+    // Count every page reload the dev server asks for while the script runs;
+    // there should be none.
     const send = env.hot.send.bind(env.hot);
     env.hot.send = (payload, ...more) => {
       if (childRunning && payload && payload.type === 'full-reload') reloads++;
@@ -167,9 +177,9 @@ const finish = async (code) => {
   childRunning = false;
   let out = code;
   if (!usePreview) {
-    console.log(`with-server: full reloads sent while the script ran: ${reloads}`);
+    console.log(`with-server: page reloads requested by the dev server while the script ran: ${reloads}`);
     if (reloads > 0) {
-      console.error(`RUN INVALID: the page reloaded ${reloads} time(s) during the run`);
+      console.error(`RUN INVALID: the dev server asked for ${reloads} page reload(s) during the run (dependencies changed under the page)`);
       if (code === 0) out = 3;
     }
   }

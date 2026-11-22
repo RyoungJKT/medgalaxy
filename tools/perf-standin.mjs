@@ -18,7 +18,9 @@
 //             -uncapped to the default label.
 //
 // Exits 1 when the store was never hooked or no film phase (assembly, beat1,
-// beat2, beat3) recorded a frame: such a run measured nothing.
+// beat2, beat3) recorded a frame: such a run measured nothing. Exits 3 when
+// the page navigated again after its first load (a reload mid-run makes every
+// number invalid); the JSON is written first either way.
 //
 // The run sends exactly one input, a click on the title screen at 14 percent
 // across and 87 percent down (where no disease sphere will ever be), because
@@ -131,9 +133,11 @@ const browser = await puppeteer.launch({
 
 let raw;
 const errors = [];
+let navigations = 0;
 try {
   const [page] = await browser.pages();
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('framenavigated', (fr) => { if (fr === page.mainFrame()) navigations++; });
   await page.setViewport(VIEW);
   await page.evaluateOnNewDocument(PROBE);
   await page.goto(target.href, { waitUntil: 'load', timeout: 60000 });
@@ -263,10 +267,14 @@ mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
   label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
-  rows, segments: segs, errors, ...raw,
+  rows, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
 }));
 console.log(`raw result: ${out}`);
 
+if (navigations > 1) {
+  console.error(`RUN INVALID: the page navigated ${navigations - 1} time(s) after the first load`);
+  process.exit(3);
+}
 const filmFrames = rows.filter((r) => ['assembly', 'beat1', 'beat2', 'beat3'].includes(r.phase)).reduce((n, r) => n + r.frames, 0);
 if (!raw.hooked) {
   console.error('perf-standin: FAILED: window._store never appeared, so no phase could be measured.');

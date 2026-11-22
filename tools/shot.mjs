@@ -11,6 +11,8 @@
 //   select:ID   home, then the disease with this id selected, +2.5 s
 //
 // 1440 by 900 at pixel ratio 2, or 390 by 844 at 3 with --mobile.
+// Exits 3 when the page navigated again after its first load (the still would
+// not show the state that was set up).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -48,10 +50,12 @@ const browser = await puppeteer.launch({
   args: [`--window-size=${VIEW.width},${VIEW.height}`, '--use-gl=angle'],
 });
 let code = 0;
+let navigations = 0;
 try {
   const [page] = await browser.pages();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('framenavigated', (fr) => { if (fr === page.mainFrame()) navigations++; });
   await page.setViewport(VIEW);
   await page.goto(base, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
@@ -113,6 +117,10 @@ try {
   const size = statSync(out).size;
   if (!size) throw new Error('empty PNG');
   console.log(`saved ${out} (${size} bytes)${errors.length ? `; page errors: ${errors.join(' | ')}` : ''}`);
+  if (navigations > 1) {
+    console.error(`RUN INVALID: the page navigated ${navigations - 1} time(s) after the first load`);
+    code = 3;
+  }
 } catch (e) {
   console.error(`shot: ${e.message}`);
   code = 1;
