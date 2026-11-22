@@ -20,8 +20,8 @@ const EARLIER_SIZE = 'clamp(16px, 2vw, 24px)';
 const DATA_SIZE = 'clamp(12px, 1.2vw, 15px)';
 
 // Drives Odometer through overtureCaption.odometer's from -> to values once,
-// on mount. Remounted per caption by the parent's key={captionKey}, so a new
-// caption always restarts its own roll.
+// on mount. The parent keys it by the odometer's own values, so a caption with
+// a different counter restarts the roll and one with the same counter keeps it.
 function OdometerAnimated({ odometer }) {
   const { from, fromUnit, to, toUnit } = odometer;
   const [state, setState] = useState({ value: from, unit: fromUnit });
@@ -42,6 +42,13 @@ function OdometerAnimated({ odometer }) {
 // drives these store fields.
 // At most two sentence lines and one data line (the counter or the data line,
 // never both) are drawn, whatever the caption object holds.
+// A number stays with the word after it ("11 million", "3 seconds", "153
+// diseases"): the space between them becomes a no-break space. Pure; a number
+// followed by punctuation, or inside a word (H100), is left alone.
+export function joinNumberUnit(text) {
+  return typeof text === 'string' ? text.replace(/(?<![\w])(\d[\d,.]*) +(?=[A-Za-z])/g, '$1\u00a0') : text;
+}
+
 export default function OvertureCaption() {
   const overtureActive = useStore((s) => s.overtureActive ?? false);
   const overtureCaption = useStore((s) => s.overtureCaption ?? null);
@@ -72,7 +79,6 @@ export default function OvertureCaption() {
   const mob = isMob();
   const { lines: allLines = [], data, odometer } = rendered;
   const lines = allLines.slice(-2);
-  const captionKey = allLines.join('\n');
   const fade = visible ? 'none' : `opacity ${EXIT_MS}ms ease`;
 
   return (
@@ -133,13 +139,15 @@ export default function OvertureCaption() {
                 animation: visible ? `overtureLineIn ${IN_MS}ms ease ${i * 90}ms both` : 'none',
               }}
             >
-              {line}
+              {joinNumberUnit(line)}
             </div>
           );
         })}
         {odometer ? (
           <div style={{ marginTop: 12 }}>
-            <OdometerAnimated key={captionKey} odometer={odometer} />
+            {/* Keyed by its own values, not by the lines: the counter is kept when the
+              second sentence arrives, and does not roll again. */}
+            <OdometerAnimated key={`${odometer.from}:${odometer.to}`} odometer={odometer} />
           </div>
         ) : data ? (
           <div
@@ -149,7 +157,7 @@ export default function OvertureCaption() {
               animation: visible ? `overtureLineIn ${IN_MS}ms ease ${lines.length * 90}ms both` : 'none',
             }}
           >
-            {data}
+            {joinNumberUnit(data)}
           </div>
         ) : null}
         <style>{`

@@ -34,10 +34,14 @@ import { fmtFull } from '../../utils/captions';
 // data line is papers, the same figure its beat-1 siblings carry: the caption
 // is already saying 11 million deaths, so the label completing the sentence
 // with the attention side of the ratio is the argument, not a repeat of it.
+// Beat 2's Sepsis label is gone (stage fix round): the hero caption already
+// names Sepsis and the counter carries the papers figure, and the design allows
+// two sentence lines and one data line on screen, so no micro-label is shown
+// while a caption with the hero line is up. Only beat 1's pair remains, and
+// only on a desktop.
 const MICRO = [
   { id: 'heart-disease', beat: 1, metric: 'papers' },
   { id: 'breast-cancer', beat: 1, metric: 'papers' },
-  { id: 'sepsis', beat: 2, metric: 'papers' },
 ];
 const FADE_MS = 300;
 const GAP = 12;                              // px between node rim and label
@@ -62,7 +66,7 @@ export default function OvertureMicroLabels() {
   const containerRef = useRef(null);
   const mob = isMob();
 
-  const entries = (mob ? MICRO.filter((m) => m.beat === 2) : MICRO)
+  const entries = (mob ? [] : MICRO)
     .map((m) => ({ ...m, idx: idMap && idMap[m.id] }))
     .filter((m) => m.idx !== undefined);
   const idxKey = entries.map((m) => `${m.idx}:${m.beat}`).join(',');
@@ -86,11 +90,35 @@ export default function OvertureMicroLabels() {
     // away (the caption unmounts between beats).
     let capEl = null;
     let capRect = null;
+    let capLookedAt = -1e9;
+    // Each label's width, read once when its text is set (and again when the
+    // fonts land), never per frame.
+    const widths = new Array(nodes.length).fill(200);
+    const measure = () => {
+      const kids0 = containerRef.current && containerRef.current.children;
+      if (!kids0) return;
+      for (let k = 0; k < nodes.length; k++) {
+        const el = kids0[k];
+        if (!el) continue;
+        const d = el.style.display, v = el.style.visibility;
+        el.style.display = ''; el.style.visibility = 'hidden';
+        widths[k] = el.offsetWidth || 200;
+        el.style.display = d; el.style.visibility = v;
+      }
+    };
+    measure();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (running) measure(); });
+    // Beat 1 is the only beat with anything to place. Once it has ended and the
+    // fade-out has run, nothing is read or written until it comes round again.
+    let idleSince = null;
     // Returns the caption block's top edge in canvas coordinates, or null when
     // no block is up (desktop). On a phone with no block yet, the fallback band.
     const captionTop = (rc, phone) => {
       capRect = null;
-      if (!capEl || !capEl.isConnected) capEl = document.querySelector('[data-mg-overture-caption]');
+      if ((!capEl || !capEl.isConnected) && performance.now() - capLookedAt > 250) {
+        capLookedAt = performance.now();
+        capEl = document.querySelector('[data-mg-overture-caption]');
+      }
       if (capEl) {
         const r = capEl.getBoundingClientRect();
         if (r.height > 0) { capRect = r; return r.top - rc.top; }
@@ -109,23 +137,28 @@ export default function OvertureMicroLabels() {
       }
 
       const st = useStore.getState();
-      // Beat 1's pair reads while the galaxy is still sized by papers. Beat 2's
-      // single label waits for the hero caption itself (the only caption that
-      // carries a `heroLine`), so the name and the sentence about it land in
-      // the same moment on both the full and the compressed film.
-      const heroUp = !!(st.overtureCaption && st.overtureCaption.heroLine != null);
-      const beatOn = (b) =>
-        st.overtureActive && (b === 1 ? st.overtureBeat === 1 : st.overtureBeat === 2 && heroUp);
+      // Beat 1's pair reads while the galaxy is still sized by papers.
+      const beatOn = (b) => st.overtureActive && b === 1 && st.overtureBeat === 1;
+      const live = st.overtureActive && st.overtureBeat === 1;
 
-      // Keep projecting through beats 2 and 3 so the 300 ms fade-out is not a
-      // frozen label sliding off a moving camera; idle once the film is over.
-      if (!st.overtureActive) {
-        for (let k = 0; k < nodes.length; k++) {
-          const el = container.children[k];
-          if (el && el.style.opacity !== '0') el.style.opacity = '0';
+      // Nothing to place outside beat 1 (the wait on the title and the fly-in
+      // are beat 0; the hold and the release have no label). Fade whatever is
+      // up out once, keep projecting for the 300 ms fade, then idle.
+      if (!live) {
+        const now = performance.now();
+        if (idleSince === null) {
+          idleSince = now;
+          for (let k = 0; k < nodes.length; k++) {
+            const el = container.children[k];
+            if (el && el.style.opacity !== '0') el.style.opacity = '0';
+          }
         }
-        requestAnimationFrame(update);
-        return;
+        if (now - idleSince > FADE_MS + 100) {
+          requestAnimationFrame(update);
+          return;
+        }
+      } else {
+        idleSince = null;
       }
 
       const curPos = st.curPos;
@@ -163,7 +196,7 @@ export default function OvertureMicroLabels() {
         const drawn = nf && nf.data ? nf.data[i * 4 + 3] : 0;
         const worldR = drawn > 0 ? drawn : nR(diseases[i].papers);
         const screenR = worldR * rc.height / (2 * nodeDist * tanHalfFov);
-        const w = el.offsetWidth || 200;
+        const w = widths[k];
 
         // Sit beside the giant, reading outward from the middle of the frame:
         // two labels near the galactic core would otherwise run into each other

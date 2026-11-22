@@ -11,7 +11,8 @@ vi.mock('../src/store', () => ({
   default: (selector) => selector(mockState),
 }));
 
-const { default: OvertureCaption } = await import('../src/components/ui/OvertureCaption.jsx');
+const { default: OvertureCaption, joinNumberUnit } = await import('../src/components/ui/OvertureCaption.jsx');
+const nb = joinNumberUnit;
 
 const HERO = 'Sepsis kills 11 million people a year.';
 const EVERY = 'That is one person every 3 seconds.';
@@ -33,7 +34,7 @@ describe('OvertureCaption', () => {
   it('two lines and a counter: two sentences, one counter, no data line', () => {
     const out = html({ lines: [DIES, HERO], data: 'ignored data line', odometer, heroLine: 1 });
     expect(out).toContain(DIES);
-    expect(out).toContain(HERO);
+    expect(out).toContain(nb(HERO));
     expect(out).not.toContain('ignored data line');
     expect(out).toContain('papers');                 // the counter's unit label
     expect(lineCount(out)).toBe(2);
@@ -42,21 +43,21 @@ describe('OvertureCaption', () => {
   it('three lines: the last two are drawn', () => {
     const out = html({ lines: [DIES, HERO, EVERY], odometer });
     expect(out).not.toContain(DIES);
-    expect(out).toContain(HERO);
-    expect(out).toContain(EVERY);
+    expect(out).toContain(nb(HERO));
+    expect(out).toContain(nb(EVERY));
     expect(lineCount(out)).toBe(2);
   });
 
   it('a data line and no counter draws the data line, never more than one', () => {
     const out = html({ lines: ['A', 'B', 'C'], data: '153 diseases, sized by research papers on record.' });
-    expect(out).toContain('153 diseases');
+    expect(out).toContain('153\u00a0diseases');
     expect(lineCount(out)).toBe(3);                   // two sentences plus the data line
   });
 
   it('the last line leads (large) and the earlier one is small', () => {
     const out = html({ lines: [HERO, EVERY] });
-    const earlier = out.match(new RegExp(`<div[^>]*>${HERO}</div>`))[0];
-    const lead = out.match(new RegExp(`<div[^>]*>${EVERY}</div>`))[0];
+    const earlier = out.match(new RegExp(`<div[^>]*>${nb(HERO)}</div>`))[0];
+    const lead = out.match(new RegExp(`<div[^>]*>${nb(EVERY)}</div>`))[0];
     expect(lead).toContain('font-size:clamp(22px, 3vw, 40px)');
     expect(lead).toContain('font-weight:500');
     expect(lead).toContain('color:#f1f5f9');
@@ -129,7 +130,7 @@ function mount(element) {
   const root = r.createContainer(container, 0, null, false, null, '', () => {}, null);
   const render = (el) => r.updateContainer(el, root, null, () => {});
   render(element);
-  return { container, render };
+  return { container, render, flush: () => { r.flushPassiveEffects(); } };
 }
 
 function find(node, pred, out = []) {
@@ -143,7 +144,7 @@ describe('OvertureCaption node identity', () => {
   it('keeps the hero line node when the caption moves from [dies, hero] to [hero, every]', () => {
     mockState = { overtureActive: true, overtureCaption: { lines: [DIES, HERO], odometer } };
     const m = mount(React.createElement(OvertureCaption));
-    const heroNode = () => find({ children: m.container.children, type: 'root' }, (n) => n.type === 'div' && n.children.length === 1 && n.children[0].text === HERO)[0];
+    const heroNode = () => find({ children: m.container.children, type: 'root' }, (n) => n.type === 'div' && n.children.length === 1 && n.children[0].text === nb(HERO))[0];
     const before = heroNode();
     expect(before).toBeTruthy();
     mockState = { overtureActive: true, overtureCaption: { lines: [HERO, EVERY], odometer } };
@@ -190,5 +191,52 @@ describe('OvertureCaption exit', () => {
     const out = html({ lines: [HERO] });
     const rule = out.match(/\.mg-overture-shade \{[^}]*\}/)[0];
     expect(rule).not.toMatch(/\bboth\b|\bforwards\b/);
+  });
+});
+
+describe('joinNumberUnit', () => {
+  it('keeps a number with the word after it', () => {
+    expect(nb('Sepsis kills 11 million people a year.')).toBe('Sepsis kills 11\u00a0million people a year.');
+    expect(nb('That is one person every 3 seconds.')).toBe('That is one person every 3\u00a0seconds.');
+    expect(nb('153 diseases, sized by research papers on record.')).toBe('153\u00a0diseases, sized by research papers on record.');
+  });
+  it('leaves a line without numbers unchanged', () => {
+    expect(nb('But this is who actually dies.')).toBe('But this is who actually dies.');
+    expect(nb('')).toBe('');
+  });
+  it('does not join a number to punctuation or to the middle of a word', () => {
+    expect(nb('In 2024 - a record.')).toBe('In 2024 - a record.');
+    expect(nb('Up 5 , then down.')).toBe('Up 5 , then down.');
+    expect(nb('The H100 chip')).toBe('The H100 chip');
+  });
+});
+
+describe('OvertureCaption counter', () => {
+  it('survives [dies, hero] to [hero, every] on the same nodes, without rolling back', () => {
+    vi.useFakeTimers();
+    try {
+      const unit = (m) => find({ children: m.container.children, type: 'root' }, (n) => n.type === 'span' && n.children.length === 1 && n.children[0].text !== undefined && /every year|papers/.test(n.children[0].text)).map((n) => n.children[0].text);
+      const cols = (m) => find({ children: m.container.children, type: 'root' }, (n) => n.props && n.props.className === 'mg-odometer-col');
+      mockState = { overtureActive: true, overtureCaption: { lines: [DIES, HERO], odometer, heroLine: 1 } };
+      const m = mount(React.createElement(OvertureCaption));
+      m.flush();
+      vi.advanceTimersByTime(100);
+      m.flush();
+      vi.advanceTimersByTime(400);   // the unit label's crossfade ends
+      m.flush();
+      const before = cols(m);
+      expect(before.length).toBeGreaterThan(0);
+      expect(unit(m)).toContain('deaths every year');
+      mockState = { overtureActive: true, overtureCaption: { lines: [HERO, EVERY], odometer, heroLine: 0 } };
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      const after = cols(m);
+      expect(after.length).toBe(before.length);
+      after.forEach((c, i) => expect(c).toBe(before[i]));
+      // never back at the papers end of the roll
+      expect(unit(m)).not.toContain('papers');
+      expect(unit(m)).toContain('deaths every year');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
