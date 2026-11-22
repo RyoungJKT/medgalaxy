@@ -7,6 +7,7 @@ import { neglectColor, nR, matchesSearch } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { igniteWeights } from '../utils/igniteWeights';
+import { igniteColor } from '../utils/igniteColor';
 import { GROUP, ringGroup } from '../utils/lookState';
 
 const _color = new THREE.Color();
@@ -17,27 +18,11 @@ const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 
 // LOW tier (phones) renders nodes with MeshPhongMaterial, not the plasma/pulse
-// shaders — there is no per-instance emissive channel, so the overture's
-// beat 2 desat/ignite grade (plasma.frag.glsl section 8) does nothing there
-// today. The flat approximation below mirrors that shader math one step
-// simpler (instanceColor is one flat color per node, not the shader's radial
-// rim-to-core ramp): every node drains toward graphite by fx.desat, then
-// nodes with a nonzero ignite weight lerp further toward the same ember-red
-// DIRECTION uses elsewhere (TimeRail's EMBER, the shockwave ring), weighted
-// by fx.ignite * aIgnite[i].
-const EMBER_RED = '#ff4d1a';
-const _ember = new THREE.Color(EMBER_RED);
-// The hero's black-body signature, the same white-hot core the shader ramps to
-// (#fff3e0, DIRECTION section 1) and the same color the 2020 detonation flash
-// uses. On the shader path the core is reached only where temperature, i.e.
-// radial position TIMES the node's own ignite weight, approaches 1, which no
-// node but the 1.0-weight hero can do. This flat path has no radial term, so
-// the exclusivity is stated directly: only a weight of exactly 1.0 climbs past
-// ember, and it climbs on the shader's own temp^3 curve. Without it LOW tier's
-// thesis frame read as two similar red dots (review gate round 2, P1 #6).
-const WHITE_HOT = '#fff3e0';
-const _whiteHot = new THREE.Color(WHITE_HOT);
-const HERO_W = 0.999; // ignite weights are normalized: the hero alone hits 1.0
+// shaders, so the overture's desat/ignite grade (plasma.frag.glsl section 8)
+// is flattened onto instanceColor below: every node drains toward graphite by
+// fx.desat, then igniteColor (src/utils/igniteColor.js) ignites the hero alone
+// (weight >= HERO_W, the shaders' own rule) and carries the hold's pulse as
+// brightness, since phones have no bloom.
 // LOW tier, Mortality view: a sphere whose death figure is not a global
 // estimate is drawn at this fraction of its colour. The shader tiers dim it
 // in the shader instead (aDim, DiseaseNodes).
@@ -345,8 +330,8 @@ export default function HighlightSystem() {
   // ── LOW tier only: beat 2's desat/ignite grade, driven onto instanceColor
   // every frame while the film owns it. HIGH/MEDIUM get this from the plasma/
   // pulse shader uniforms in DiseaseNodes instead (uniforms per fragment);
-  // this is the same two-stage blend (desat toward graphite, then ignite
-  // toward ember-red) flattened to one color per instance. Follows the write
+  // this is the same two-stage blend (desat toward graphite, then the hero
+  // alone ignites) flattened to one color per instance. Follows the write
   // pattern of the main effect above (:142 in the pre-Task-17 file):
   // iMesh.setColorAt(i, _color) then a single instanceColor.needsUpdate flip.
   useFrame(() => {
@@ -356,6 +341,7 @@ export default function HighlightSystem() {
     const fx = sceneRefs.fx;
     const desat = fx.desat || 0;
     const ignite = fx.ignite || 0;
+    const pulse = fx.pulse ?? 0;
     for (let i = 0; i < diseases.length; i++) {
       const d = diseases[i];
       _color.set(CC[d.category]);
@@ -364,18 +350,8 @@ export default function HighlightSystem() {
         _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
         _color.lerp(_graphite, Math.min(1, desat * 0.85));
       }
-      const ig = ignite * igniteArr[i];
-      if (ig > 0.001) {
-        _color.lerp(_ember, Math.min(1, ig));
-        // temp^3, the shader's own white-hot mix (plasma.frag section 8), with
-        // core = 1 because a flat instance color has no rim-to-core ramp to
-        // ride. Everything under weight 1.0 stays ember-red at every ignite
-        // amount, so the phone frame has exactly one white node.
-        if (igniteArr[i] >= HERO_W) {
-          const t = Math.min(1, ig);
-          _color.lerp(_whiteHot, t * t * t);
-        }
-      }
+      // Only the hero changes with ignite; every other node keeps its colour.
+      igniteColor(_color, igniteArr[i], ignite, pulse, _color);
       iMesh.setColorAt(i, _color);
     }
     iMesh.instanceColor.needsUpdate = true;

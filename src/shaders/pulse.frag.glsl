@@ -5,7 +5,7 @@ uniform float fogFar;
 uniform float igniteAmount;   // overture beat 2 stage two: 0 = cold, 1 = full burn
 uniform float desatAmount;    // overture beat 2 stage one: 0 = category color, 1 = graphite
 uniform float emberAmount;    // beat 3 onward: standing scar on the overlooked decile
-uniform float igniteContrast; // exponent on each node's own ignite weight (1 = raw weights)
+uniform float heroPulse;      // the hold's soft pulse, 0..1 (sceneRefs.fx.pulse): brightens the ignited hero only
 
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal;
 varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim;
@@ -25,6 +25,9 @@ const float SSS_INT     = 0.12;
 const float DIM_TOWARD = 0.65;
 const float DIM_ALPHA  = 0.35;
 const float OUT_CAP    = 16.0;
+// The pulse gain on the ignited hero: its emitted colour is multiplied by
+// 1 + PULSE_GAIN * pulse * ig, at most 1.6 with both inputs held to 0..1.
+const float PULSE_GAIN = 0.6;
 
 // normalize() that never divides by zero.
 vec3 safeNormalize(vec3 v, vec3 fallback){ float l = length(v); return l > 1e-6 ? v / l : fallback; }
@@ -96,15 +99,17 @@ void main(){
   col = mix(col, vec3(lum) * vec3(0.72, 0.78, 0.92), desatAmount * 0.85);
 
   // Black-body ignite: dark rim to white-hot core, HDR (exceeds bloom threshold)
-  // igniteContrast pulls the field away from the hero without touching it: the
-  // hero's weight is exactly 1.0 (pow(1, k) == 1), every other node's is below
-  // it, so raising the exponent damps the competitors only (review gate F4,
-  // beat-2 ignition ambiguity). Outside the film igniteAmount is 0 and this
-  // whole block is skipped, so the curve is a film-only statement.
-  float ig = pow(clamp(vIgnite, 0.0, 1.0), max(igniteContrast, 1e-3)) * igniteAmount;
+  // Only the hero ignites (stage 3, the film): the node whose weight is at
+  // least 0.999, the same rule HighlightSystem uses on phones. Every other
+  // node's ignition term is exactly 0, so its colour at any igniteAmount is
+  // its colour at 0, and the bloom can only ever find the hero. The ember rim
+  // below is a separate channel and is untouched. Outside the film
+  // igniteAmount is 0 and this whole block is skipped.
+  float heroMask = step(0.999, vIgnite);
+  float ig = heroMask * clamp(igniteAmount, 0.0, 1.0);
   if (ig > 0.001) {
     float core = pow(NdotV, 2.2);                       // radial: rim 0, core 1
-    // Temperature is radial position TIMES divergence weight (see plasma.frag).
+    // Temperature is radial position times the hero's ignition (see plasma.frag).
     float temp = core * ig;
     vec3 ramp = mix(vec3(0.17, 0.03, 0.02),             // smolder #2b0806
                 mix(vec3(0.79, 0.08, 0.03),             // ignition #c92a0d
@@ -112,15 +117,12 @@ void main(){
                 temp);
     col = mix(col, ramp * (1.0 + 5.0 * temp * ig), ig);
 
-    // Hero exclusivity through the hero hold, identical to plasma.frag: only
-    // the exact 1.0-weight hero may cross the composer's bloom threshold while
-    // igniteContrast is up (review gate round 2, P3 #11). A scale, not a clip,
-    // so the damped node keeps its hue on its way under the line.
-    float notHero = 1.0 - step(0.999, vIgnite);
-    float heroOnly = clamp((igniteContrast - 1.0) * 0.5, 0.0, 1.0);
-    float outLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    float underBloom = outLum > 0.95 ? 0.95 / outLum : 1.0;
-    col *= mix(1.0, underBloom, notHero * heroOnly);
+    // The hold's soft pulse: the ignited hero brightens by up to PULSE_GAIN.
+    // Both factors are held to 0..1, so the multiplier lies in 1.0..1.6: it
+    // cannot turn a channel negative or infinite, and the OUT_CAP clamp at the
+    // end still bounds the result. It is 1.0 whenever ig is 0. No radius change.
+    float pulseK = clamp(heroPulse, 0.0, 1.0);
+    col *= 1.0 + PULSE_GAIN * pulseK * ig;
   }
 
   // Persistent ember rim on the overlooked decile (post-release standing scar)

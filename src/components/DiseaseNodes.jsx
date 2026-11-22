@@ -363,7 +363,7 @@ export default function DiseaseNodes() {
     igniteAmount: { value: 0 },
     desatAmount: { value: 0 },
     emberAmount: { value: 0 },
-    igniteContrast: { value: 1 },
+    heroPulse: { value: 0 },
   });
 
   const gl = useThree(s => s.gl);
@@ -462,10 +462,10 @@ export default function DiseaseNodes() {
       mat.uniforms.igniteAmount.value = fx.ignite;
       mat.uniforms.desatAmount.value = fx.desat;
       mat.uniforms.emberAmount.value = fx.ember;
-      // Defaulted rather than assumed: only the film ever writes this channel,
-      // and a session that never plays it must still light nodes on the raw
-      // weights rather than pow(w, undefined) = NaN.
-      mat.uniforms.igniteContrast.value = fx.igniteContrast ?? 1;
+      // The hold's soft pulse on the ignited hero. Defaulted rather than
+      // assumed: only the film writes this channel, and a session that never
+      // plays it must read 0, not undefined.
+      mat.uniforms.heroPulse.value = fx.pulse ?? 0;
       // The fog is the stage: far nodes dissolve into the ground color, not
       // into black (Task 2, 2026-09-10 plan).
       if (mat.uniforms.fogColor.value.getHex() !== fx.ground) mat.uniforms.fogColor.value.setHex(fx.ground);
