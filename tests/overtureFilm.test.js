@@ -10,9 +10,9 @@ import {
   compressedCues, compressedPreFired, beginOverture, finishCamera, frameCamera,
   validSeat, pickSeat, buildNormal, SEAT, seatPos, shapeChanged, cancelAfterFrame, glideCentre,
   skipGesture, SKIP_WHEEL_GAP, SKIP_TOUCH_PAIR, SKIP_DOUBLE, cueClock, beat1Tangent, REDUCED_DIP,
-  filmClockAt, lateBy,
+  filmClockAt, lateBy, CUE_DT_MAX,
 } from '../src/components/OvertureSequence';
-import { handStartsAt } from '../src/components/CameraRig';
+import { handStartsAt, handMoved } from '../src/components/CameraRig';
 import { sceneRefs } from '../src/sceneRefs';
 
 const sepsis = diseases.find((d) => d.id === 'sepsis');
@@ -480,5 +480,33 @@ describe('a long seat build (the phone)', () => {
     expect(lateBy(0.010, 1 / 60)).toBe(0);
     expect(lateBy(0.051, 1 / 60)).toBeCloseTo(3 / 60, 12);
     expect(lateBy(0.051, 1 / 30)).toBeCloseTo(1 / 30, 12);
+  });
+});
+
+describe('wave re-review patches', () => {
+  it('P1: a press only becomes the hand past its slop (touch 10 px, mouse 4 px); a wheel at once', () => {
+    expect(handMoved(2, 0, 'touch')).toBe(false);
+    expect(handMoved(0, 12, 'touch')).toBe(true);
+    expect(handMoved(3, 0, 'mouse')).toBe(false);
+    expect(handMoved(5, 0, 'mouse')).toBe(true);
+    expect(handMoved(2, 2, 'pen')).toBe(false);
+    expect(handStartsAt(5000, 5000)).toBe(true);
+  });
+  const finish = cues.findIndex((c) => c.id === 'finish');
+  const fires = (t, dt) => dueCues(cues, new Set(), cueClock(t, dt, FILM.END)).includes(finish);
+  it('P3: a 150 ms frame at 24.80 does not finish the film', () => {
+    expect(fires(24.80, Math.min(0.150, CUE_DT_MAX))).toBe(false);
+    // The frame after the stall still ends it (at or past END - one 30 fps frame).
+    expect(fires(24.97, Math.min(0.150, CUE_DT_MAX))).toBe(true);
+  });
+  it('P3: the finish is never more than one 30 fps frame early, and late by at most the frame that crosses END', () => {
+    for (let t = 24; t < 25.5; t += 0.001) {
+      if (fires(t, CUE_DT_MAX)) expect(t).toBeGreaterThanOrEqual(FILM.END - CUE_DT_MAX - 1e-9);
+      if (t >= FILM.END) expect(fires(t, 0)).toBe(true);
+    }
+  });
+  it('P4: a held clock (dt 0) never fires the finish before END', () => {
+    expect(fires(FILM.END - 0.001, 0)).toBe(false);
+    expect(fires(FILM.END - 0.016, 0)).toBe(false);
   });
 });

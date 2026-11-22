@@ -28,6 +28,13 @@ export function handStartsAt(wheelAt, now) {
   return now - wheelAt < 50;
 }
 
+// A press becomes the hand taking the camera only once it moves past a slop
+// from where it went down: a tap routinely carries 1 to 3 px of movement.
+export const HAND_SLOP = { touch: 10, mouse: 4 };
+export function handMoved(dx, dy, pointerType) {
+  return Math.hypot(dx, dy) > (pointerType === 'touch' ? HAND_SLOP.touch : HAND_SLOP.mouse);
+}
+
 export default function CameraRig({ camDist }) {
   const controlsRef = useRef();
   const { camera } = useThree();
@@ -508,7 +515,7 @@ export default function CameraRig({ camDist }) {
     const onDown = (e) => { press.current.x = e.clientX; press.current.y = e.clientY; };
     const onMove = (e) => {
       const p = press.current;
-      if (p.armed && (e.clientX !== p.x || e.clientY !== p.y)) takeHand();
+      if (p.armed && handMoved(e.clientX - p.x, e.clientY - p.y, e.pointerType)) takeHand();
     };
     const onWheel = () => { press.current.wheelAt = performance.now(); };
     window.addEventListener('pointerdown', onDown, opts);

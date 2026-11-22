@@ -350,6 +350,7 @@ export function skipGesture(e, st, now) {
 // The clock the cues read on a frame at film time t, `dt` s after the last:
 // the finish fires on the first frame whose successor would pass the end, so
 // the film's last frame is at or before `end`.
+export const CUE_DT_MAX = 1 / 30;
 export function cueClock(t, dt, end) {
   return t + dt >= end ? Math.max(t, end) : t;
 }
@@ -1297,7 +1298,10 @@ export default function OvertureSequence({ camDist }) {
     }
 
     // ── Cues ── (the finish one frame early when the next would pass it)
-    for (const i of dueCues(tl.cues, r.fired, cueClock(t, delta, tl.end))) {
+    // The prediction trusts at most one 30 fps frame (a stall near the end
+    // must not finish early), and none while the clock is held.
+    const cueDt = r.paused != null ? 0 : Math.min(delta, CUE_DT_MAX);
+    for (const i of dueCues(tl.cues, r.fired, cueClock(t, cueDt, tl.end))) {
       r.fired.add(i);
       tl.cues[i].run(useStore.getState());
     }

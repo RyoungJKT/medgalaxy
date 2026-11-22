@@ -157,7 +157,8 @@ const useStore = create(
     sceneReady: false,
     // The visitor clicked the title; the film proper begins from here.
     filmStarted: false,
-    filmStartedAt: 0,        // performance.now() of that click
+    filmStartedAt: 0,        // performance.now() of that click (its press)
+    filmStartedRanAt: 0,     // performance.now() when startFilm() ran
     ...RETURNING_STATE,
 
     // ── Camera ──
@@ -296,7 +297,7 @@ const useStore = create(
       const now = performance.now();
       const press = sceneRefs.pressAt;
       const at = press > 0 && now - press >= 0 && now - press < PRESS_WINDOW_MS ? press : now;
-      const patch = { filmStarted: true, filmStartedAt: at };
+      const patch = { filmStarted: true, filmStartedAt: at, filmStartedRanAt: now };
       set(s.introPhase < 5 ? { ...INTRO_DONE, ...patch } : patch);
     },
 
@@ -338,7 +339,9 @@ const useStore = create(
     skipOverture: () => {
       const s = get();
       if (!s.overtureActive || s._overtureSkip) return;
-      if (!s.filmStarted || performance.now() - s.filmStartedAt < SKIP_GRACE_MS) return;
+      // The grace runs from when the film actually started, not from its
+      // press: a press held on the title is not part of the film.
+      if (!s.filmStarted || performance.now() - s.filmStartedRanAt < SKIP_GRACE_MS) return;
       set({ _overtureSkip: true });
     },
 

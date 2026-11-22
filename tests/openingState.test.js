@@ -125,6 +125,27 @@ describe('the opening store', () => {
     expect(sceneRefs.fx.pulse).toBe(0);
   });
 
+  it('the skip grace runs from when startFilm ran, not from its press (P2)', async () => {
+    const { useStore, SKIP_GRACE_MS, sceneRefs } = await loadStore();
+    const g = () => useStore.getState();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    g().markSceneReady();
+    g().startOverture();
+    // The title press was held 700 ms before the click landed.
+    sceneRefs.pressAt = 1000;
+    now.mockReturnValue(1700);
+    g().startFilm();
+    expect(g().filmStartedAt).toBe(1000);
+    expect(g().filmStartedRanAt).toBe(1700);
+    now.mockReturnValue(1700 + SKIP_GRACE_MS - 1);
+    g().skipOverture();
+    expect(g()._overtureSkip).toBe(false);
+    now.mockReturnValue(1700 + SKIP_GRACE_MS);
+    g().skipOverture();
+    expect(g()._overtureSkip).toBe(true);
+    sceneRefs.pressAt = 0;
+  });
+
   it('startFilm twice keeps the first start time', async () => {
     const { useStore } = await loadStore();
     const g = () => useStore.getState();
