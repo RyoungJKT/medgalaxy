@@ -17,7 +17,7 @@ void main() {
   // light rather than a coin.
   float a = vAlpha * mix(1.0, 0.35, d2 * 4.0);
   vec3 col = mix(vColor, uFogColor, vFog);
-  vec4 diffuseColor = uProbe > 0.5 ? vec4(1.0) : vec4(min(col, vec3(0.85)), a);
+  vec4 diffuseColor = uProbe > 0.5 ? vec4(1.0) : vec4(min(col, vec3(0.84)), a);
   vec3 outgoingLight = diffuseColor.rgb;
   #include <opaque_fragment>
   #include <tonemapping_fragment>

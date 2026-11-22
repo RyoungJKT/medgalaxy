@@ -21,7 +21,7 @@
 //   (b) at home, exactly one more draw call with the points than without
 //   (c) ?level=1 draws half, ?level=2 draws 0 and adds no draw call, the
 //       phone tier leaves sceneRefs.particles null
-//   (d) Papers view: pixels within 1.35 ring radii of Breast Cancer's centre
+//   (d) Papers view: pixels within 2.1 ring radii (the mote band reaches 2.0) of Breast Cancer's centre
 //       and outside its sphere that the points brighten: above 100; with the
 //       Time Machine open: under 5
 //   (e) Mortality view: Sepsis has ember pixels above its sphere; Heart
@@ -344,8 +344,8 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
     }
 
     if (want('d')) {
-      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 1.35), [I.bc, ringOf(I.bc)]);
-      check('(d) Papers view: points brighten > 100 px around Breast Cancer', pts && r.n > 100, JSON.stringify(r));
+      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1), [I.bc, ringOf(I.bc)]);
+      check('(d) Papers view: points brighten > 100 px within 2.1 ring radii of Breast Cancer', pts && r.n > 100, JSON.stringify(r));
     }
 
     if (want('i')) {
@@ -380,7 +380,7 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
     if (want('g')) {
       await page.evaluate(() => window._store.getState().toggleCat('cancer'));
       await wait(1500);
-      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 1.35), [I.bc, ringOf(I.bc)]);
+      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1), [I.bc, ringOf(I.bc)]);
       check('(g) Cancer category off: Breast Cancer under 5 px', pts && r.n < 5, JSON.stringify(r));
       await page.evaluate(() => window._store.getState().toggleCat('cancer'));
       await wait(1500);
@@ -390,7 +390,7 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
       await page.evaluate((i) => window._store.getState().selectDisease(i), I.bc);
       await wait(3000);
       const bokeh = await page.evaluate(() => ({ bokeh: window.__scene.postfx.bokeh, dof: window.__scene.postfx.dofOn }));
-      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 1.35), [I.bc, ringOf(I.bc)]);
+      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1), [I.bc, ringOf(I.bc)]);
       check('(k) Breast Cancer selected, blur on: still > 100 px', pts && bokeh.bokeh > 0 && r.n > 100, `${JSON.stringify(r)} bokeh ${bokeh.bokeh.toFixed(2)} dofOn ${bokeh.dof}`);
       await page.evaluate(() => window._store.getState().deselect());
       await wait(2000);
@@ -400,7 +400,7 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k'].some(want)) {
       await page.evaluate(() => window._store.getState().startTimeMachine(false));
       await page.waitForFunction('window.__scene.tm && window.__scene.tm.active', { timeout: 10000 }).catch(() => {});
       await wait(2500);
-      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 1.35), [I.bc, ringOf(I.bc)]);
+      const r = await held(page, ([i, R]) => window.__t6.brighter(i, R, 2.1), [I.bc, ringOf(I.bc)]);
       check('(d) Time Machine open: Breast Cancer under 5 px', pts && r.n < 5, JSON.stringify(r));
       await page.evaluate(() => window._store.getState().stopTimeMachine());
       await page.waitForFunction('window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))', { timeout: 20000, polling: 100 });

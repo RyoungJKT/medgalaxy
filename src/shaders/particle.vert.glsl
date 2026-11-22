@@ -31,14 +31,15 @@ const float EMBER_PX = 2.0;
 const float MIN_PX = 1.0;
 const float MAX_PX = 3.5;
 const float MOTE_ALPHA = 0.3;
-const float SHELL_IN = 1.03;        // times the ring radius
-const float SHELL_OUT = 1.30;
+const float BAND_IN = 1.05;         // times the ring radius: 1.05 + 0.95 * s * s
+const float BAND_SPAN = 0.95;       // so most motes sit close and a thinning tail reaches 2 radii
+const float TAIL_FADE = 0.4;        // the outermost motes at 60 percent of the inner alpha
 const float TURN_MIN = 60.0;        // seconds for a full turn
 const float TURN_MAX = 140.0;
 const float LIFE_MIN = 2.5;         // ember life, seconds
 const float LIFE_MAX = 4.5;
 const float RISE_UP = 0.5;          // mix of outward and world up
-const float CAP = 0.85;             // never bright enough to bloom
+const float CAP = 0.84;             // strictly under the 0.85 limit: never bright enough to bloom
 const vec3 EMBER_COL = vec3(1.0, 0.23, 0.08) * 0.8; // plasma.frag.glsl's ember rim
 const float TAU = 6.28318530718;
 
@@ -62,10 +63,11 @@ void main() {
   float alpha;
   float px;
   if (aKind < 0.5) {
-    // A mote: a shell 1.03 to 1.30 ring radii out, turning about the
-    // disease's vertical axis once every 60 to 140 s.
+    // A mote: in a band from 1.05 to 2.0 ring radii, denser near the sphere
+    // (1.05 + 0.95 * s * s), turning about the disease's vertical axis once
+    // every 60 to 140 s.
     vec3 d = sphereDir(aSeed.x, aSeed.y * 2.0 - 1.0);
-    float shell = aRadius * mix(SHELL_IN, SHELL_OUT, sqrt(aSeed.z));
+    float shell = aRadius * (BAND_IN + BAND_SPAN * aSeed.z * aSeed.z);
     float ang = uTime * TAU / mix(TURN_MIN, TURN_MAX, aSeed.w);
     float c = cos(ang), s = sin(ang);
     d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
@@ -76,7 +78,7 @@ void main() {
     // The instance colour already carries the highlight dimming; the alpha
     // takes it too, so a dimmed sphere's dust recedes with it rather than
     // standing as a dark speckle.
-    alpha = show * MOTE_ALPHA * dim * uMotes;
+    alpha = show * MOTE_ALPHA * (1.0 - TAIL_FADE * aSeed.z) * dim * uMotes;
     px = MOTE_PX;
   } else {
     // An ember: born on the drawn surface (upper part of the sphere), rising
@@ -109,6 +111,9 @@ void main() {
   // CSS size at the home distance on a 900 px tall view, scaled by distance,
   // held between MIN_PX and MAX_PX CSS px, in device px.
   float size = px * (HOME_DEPTH / HOME_HEIGHT * 2.0) * uScale / max(depth, 1.0);
-  gl_PointSize = vAlpha > 0.002 ? clamp(size, MIN_PX * uPxRatio, MAX_PX * uPxRatio) : 0.0;
+  gl_PointSize = clamp(size, MIN_PX * uPxRatio, MAX_PX * uPxRatio);
   gl_Position = projectionMatrix * mv;
+  // An invisible point (hidden field, the film gate, an ember with no deaths
+  // progress) is placed outside the clip volume: no fragment, no depth write.
+  if (vAlpha <= 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
