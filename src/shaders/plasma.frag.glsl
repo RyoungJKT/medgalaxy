@@ -30,7 +30,10 @@ const float AMB_LIT    = 0.16;
 const float DIM_TOWARD = 0.65;
 const float DIM_ALPHA  = 0.35;
 // Highest value any channel may write: no single sample can carry thousands
-// of units into the half-float buffer and the bloom (the ignite peak is ~6).
+// of units into the half-float buffer and the bloom. The ignite peak is the
+// white-hot core times (1 + 5.0), so 6.0 at rest and 9.6 at the top of a pulse
+// (x 1.6); with the ember rim (at most 0.35, and 0 at the core) and the 1.30x
+// fly-in pip on top, no sum reaches 13, inside this cap.
 const float OUT_CAP    = 16.0;
 // The pulse gain on the ignited hero: its emitted colour is multiplied by
 // 1 + PULSE_GAIN * pulse * ig, at most 1.6 with both inputs held to 0..1.

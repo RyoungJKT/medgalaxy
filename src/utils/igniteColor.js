@@ -13,17 +13,23 @@
 // pulses and rises to the full colour at pulse = 1. At ignite 0 nothing moves.
 
 export const HERO_W = 0.999; // ignite weights are normalized: the hero alone hits 1.0
-export const HERO_REST = 0.8;
+// 0.6: the first of 0.8, 0.7, 0.6 at which the hero disc's mean on-screen
+// luminance at pulse 0 is at most 0.88 of its value at pulse 1 (measured 0.844).
+export const HERO_REST = 0.6;
 export const EMBER_RED = '#ff4d1a';
 export const WHITE_HOT = '#fff3e0';
 
-const hex = (h) => ({
-  r: parseInt(h.slice(1, 3), 16) / 255,
-  g: parseInt(h.slice(3, 5), 16) / 255,
-  b: parseInt(h.slice(5, 7), 16) / 255,
+// The sRGB transfer function, inverted. The instance colours this is mixed
+// with are linear (three's colour management: THREE.Color.set(hex) converts),
+// so the two targets are converted the same way before any lerp.
+export const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+export const hexToLinear = (h) => ({
+  r: srgbToLinear(parseInt(h.slice(1, 3), 16) / 255),
+  g: srgbToLinear(parseInt(h.slice(3, 5), 16) / 255),
+  b: srgbToLinear(parseInt(h.slice(5, 7), 16) / 255),
 });
-const EMBER = hex(EMBER_RED);
-const WHITE = hex(WHITE_HOT);
+const EMBER = hexToLinear(EMBER_RED);
+const WHITE = hexToLinear(WHITE_HOT);
 
 // 0..1, with NaN read as 0, so no input can push a channel out of 0..1.
 const unit = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
