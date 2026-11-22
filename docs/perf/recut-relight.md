@@ -198,7 +198,7 @@ As in stage 1, the limiter-on table is the more reliable evidence.
 
 | Run | Home at rest | Mortality view at rest | Selected, Sepsis | Selected, Breast Cancer |
 |---|---|---|---|---|
-| As built | 80.8 | 89.2 | 63.6 | 47.9 |
+| As built (blur drawn at two thirds resolution) | 80.8 | 89.2 | 63.6 | 47.9 |
 | Research links faintly visible at rest (`?links=1`) | 76.3 | 83.0 | 68.0 | not measured |
 | Background blur at half resolution (`?dofres=0.5`) | 80.2 | 88.7 | 68.1 | 50.5 |
 
@@ -206,7 +206,7 @@ As in stage 1, the limiter-on table is the more reliable evidence.
   Mortality view. In that build the link ribbons are rebuilt on every frame
   while they show.
 - The selected state with Sepsis read 63.6, 68.0 and 68.1 across three runs,
-  two of them at full blur resolution, so run-to-run spread is about 4.5 and
+  two of them at the built two thirds resolution, so run-to-run spread is about 4.5 and
   the half-resolution blur shows no gain there. With Breast Cancer it gains
   2.6 (47.9 to 50.5).
 
