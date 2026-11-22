@@ -44,6 +44,29 @@ function restTurnDir(s) {
   return [-Math.cos(az), 0, Math.sin(az)];
 }
 
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const plus = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const unit = (a) => scale(a, 1 / len(a));
+
+// Vertical frame extent of a sphere seen from `cam` looking at `target`. The
+// top and bottom silhouette points are the tangent points of the sphere in
+// the plane of the line of sight to its centre and the camera's up axis.
+function screenHeight(cam, target, centre, r) {
+  const fwd = unit(sub(target, cam));
+  const right = unit(cross(fwd, [0, 1, 0]));
+  const camUp = cross(right, fwd);
+  const toC = sub(centre, cam);
+  const d = len(toC);
+  const w = scale(toC, 1 / d);
+  const u = unit(sub(camUp, scale(w, dot(camUp, w))));
+  const a = Math.asin(r / d);
+  const t = Math.sqrt(d * d - r * r);
+  const top = plus(cam, scale(plus(scale(w, Math.cos(a)), scale(u, Math.sin(a))), t));
+  const bottom = plus(cam, scale(plus(scale(w, Math.cos(a)), scale(u, -Math.sin(a))), t));
+  return project(cam, target, bottom).y - project(cam, target, top).y;
+}
+
 function checkSeat(f, camDist, portrait) {
   const from = seatPos(camDist, ATTENTION1);
   const seat = heroSeat({ hero: f.hero, from, spheres: f.spheres, portrait });
@@ -51,10 +74,12 @@ function checkSeat(f, camDist, portrait) {
   const p = project(seat.pos, seat.target, f.hero.pos);
   expect(Math.abs(p.y - (portrait ? HERO_Y_PORTRAIT : HERO_Y))).toBeLessThan(0.01);
   expect(Math.abs(p.x)).toBeLessThan(0.01);
-  const frac = fracAt(f.hero.r, len(sub(seat.pos, f.hero.pos)));
+  // How big the sphere really is on screen: the vertical extent between its
+  // top and bottom silhouette points as projected by the seat's camera.
+  const extent = screenHeight(seat.pos, seat.target, f.hero.pos, f.hero.r);
   // the portrait fraction is the band's lower edge, so allow rounding
-  expect(frac).toBeGreaterThanOrEqual(HERO_BAND[0] - 1e-9);
-  expect(frac).toBeLessThanOrEqual(HERO_BAND[1] + 1e-9);
+  expect(extent).toBeGreaterThanOrEqual(HERO_BAND[0] - 1e-9);
+  expect(extent).toBeLessThanOrEqual(HERO_BAND[1] + 1e-9);
   expect(seat.clearance).toBeGreaterThanOrEqual(CLEAR_MIN);
   // the path ends at the seat looking at the seat's target
   const end = seat.path.at(1);
@@ -180,6 +205,74 @@ describe('synthetic fields', () => {
     const seat = heroSeat({ hero, from, spheres });
     expect(seat.blockers).toEqual([]);
     expect(seat.candidate).not.toEqual({ az: 0, el: 0 });
+  });
+
+  // Candidate seats for a hero at the origin seen from +z: the base direction
+  // is +z, so a candidate's direction is the seatPos formula of (az, el).
+  const AZS = [0, 15, -15, 30, -30];
+  const ELS = [0, 10, -10, 20];
+  const candDir = (az, el) => seatPos(1, { m: 1, az, el });
+
+  it('every candidate blocked: the one with the fewest blockers wins', () => {
+    // A big hero spaces the candidates far apart (10 degrees is about 466).
+    const hero = { pos: [0, 0, 0], r: 500 };
+    const from = [0, 0, 20000];
+    const dist = seatDistance(hero.r, HERO_FRAC);
+    // One shell around the hero 30 short of every seat blocks all of them
+    // (surface within NEAR_CLEAR); a pebble at every seat but one adds a
+    // second blocker to the others.
+    const spheres = [{ pos: [0, 0, 0], r: dist - 30 }];
+    const free = { az: 30, el: -10 };
+    for (const az of AZS) for (const el of ELS) {
+      if (az === free.az && el === free.el) continue;
+      spheres.push({ pos: scale(candDir(az, el), dist), r: 5 });
+    }
+    const seat = heroSeat({ hero, from, spheres });
+    expect(seat.blockers).toEqual([0]);
+    expect(seat.candidate).toEqual(free);
+  });
+
+  it('a tie goes to the earliest candidate', () => {
+    // A field mirrored about the plane x = 0 that blocks every az 0 seat:
+    // each seat at +az then has a mirror at -az with exactly the same path
+    // clearance, so the best seat is one of a tied pair and the earlier
+    // (+az) must win. (The field is chosen so the winning way in needs no
+    // bend: a bent path is not mirror-exact, because the bend order is set
+    // in the chord's own frame, side + before side -.)
+    const hero = { pos: [0, 0, 0], r: 50 };
+    const from = [0, 0, 1000];
+    const dist = seatDistance(hero.r, HERO_FRAC);
+    const spheres = ELS.map((el) => ({ pos: scale(candDir(0, el), dist / 2), r: 2 }));
+    spheres.push({ pos: [200, 0, 500], r: 20 }, { pos: [-200, 0, 500], r: 20 });
+    const seat = heroSeat({ hero, from, spheres });
+    expect(seat.blockers).toEqual([]);
+    expect(seat.candidate.az).toBeGreaterThan(0);
+    // the mirror seat (at -az) is exactly as clear, so this was a real tie
+    const flip = (p) => [-p[0], p[1], p[2]];
+    const mirror = travelPath({ from, fromTarget: [0, 0, 0], to: flip(seat.pos), toTarget: flip(seat.target), spheres });
+    expect(mirror.clearance).toBe(seat.clearance);
+  });
+
+  it('travelPath tries the bends in order and stops at the first that clears', () => {
+    // A horizontal chord with one pebble on it at a third of the way: the
+    // straight curve hits it, every 0.15 bend clears it by about 65 and the
+    // first in order is side +0.15.
+    const from = [0, 0, 0], to = [0, 0, -1000];
+    const C = 1000;
+    const spheres = [{ pos: [0, 0, -1000 / 3], r: 1 }];
+    const path = travelPath({ from, fromTarget: [0, 0, -2000], to, toTarget: [0, 0, -2000], spheres });
+    const P1 = path.controls[1];
+    const third = [0, 0, -1000 / 3];
+    const chordDir = [0, 0, -1];
+    const side = unit(cross(chordDir, [0, 1, 0]));
+    const up = cross(side, chordDir);
+    const off = sub(P1, third);
+    expect(dot(off, side) / C).toBeCloseTo(0.15, 9);
+    expect(dot(off, up) / C).toBeCloseTo(0, 9);
+    expect(path.clearance).toBeGreaterThanOrEqual(CLEAR_MIN);
+    // with nothing in the way the first option, no bend, is kept
+    const straight = travelPath({ from, fromTarget: [0, 0, -2000], to, toTarget: [0, 0, -2000], spheres: [] });
+    straight.controls[1].forEach((v, k) => expect(v).toBeCloseTo(third[k], 9));
   });
 
   it('at(0) and at(1) are the end points exactly and the curve has no jump', () => {

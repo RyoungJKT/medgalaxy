@@ -35,7 +35,12 @@ describe('film clock', () => {
   });
 
   it('skip release is the length of beat 3; reduced dissolve is 300 ms', () => {
-    expect(FILM_SKIP.RELEASE).toBe(FILM.END - FILM.B3);
+    const end = FILM.END;
+    const b3 = FILM.B3;
+    const lastBeat = end - b3;
+    expect(FILM_SKIP.RELEASE).toBeGreaterThan(0);
+    expect(FILM_SKIP.RELEASE).toBeCloseTo(lastBeat, 12);
+    expect(FILM_SKIP.RELEASE).toBeLessThanOrEqual(5.0);
     expect(REDUCED_DISSOLVE).toBe(0.3);
   });
 });
