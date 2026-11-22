@@ -47,7 +47,7 @@ The design leaves these open, or stage 1 raised them. Each can be changed at the
 - Each implementer touches only the files its task lists. A test or harness script that pins behaviour this plan changes is updated in the same task, never deleted to pass.
 - Browser checks use the port the task names, through `tools/with-server.mjs`. Never start a server any other way and never leave one running. Frame-rate measurements are the controller's and run alone on an idle machine; capped runs are the evidence.
 - Tasks in one wave run at the same time in this one folder, on separate files. A failure in a file outside your task is not yours: wait 60 s, retry up to three times, then report it. Never delete a file in the shared scratch folder that you did not create.
-- Reference stills are captured once by the controller after wave 0 into `docs/verify/recut/` (git-ignored): `live-<name>.png` from the live code (main at d9ac547) and `pre-<name>.png` from this branch before the look (e59effc), for `home`, `deaths`, `select-breast-cancer`, `select-sepsis`, `deaths-select-sepsis`, `mobile-home`, `mobile-deaths`, `reduced-home`.
+- Reference stills are captured once by the controller after wave 0 into `docs/verify/recut/` (git-ignored): `live-<name>.png` from the live code (origin/main at 9974cf3, the commit this branch was cut from) and `pre-<name>.png` from this branch before the look (e59effc), for `home`, `deaths`, `select-breast-cancer`, `select-sepsis`, `deaths-select-sepsis`, `mobile-home`, `mobile-deaths`, `reduced-home`.
 
 ## Review Focus
 
@@ -82,7 +82,7 @@ The design leaves these open, or stage 1 raised them. Each can be changed at the
 - [ ] **Step 3:** Verify on port 5290: `--at deaths-select:sepsis --out <scratch>/t1-a.png` saves a still with the sidebar open on Sepsis and the toggle on Mortality; `--at home --size 1280x800 --dpr 1 --query "level=1"` saves a 1280 by 800 still and `window.__scene.load.level` was 1 (print it).
 - [ ] **Step 4:** Verify `perf-standin.mjs --seconds 40 --deaths-seconds 8 --label t1` prints a `deaths` row with frames in it, and `scan-bloom.mjs --states` prints the two new states.
 
-**After wave 0 (controller):** commit, then capture the reference stills named in Global Constraints. The live set comes from a scratch worktree of d9ac547 with these tools copied in.
+**After wave 0 (controller):** commit, then capture the reference stills named in Global Constraints. The live set comes from a scratch worktree of 9974cf3 with these tools copied in.
 
 ## Wave 1 (Tasks 2 and 3 in parallel)
 
