@@ -564,9 +564,21 @@ describe('buildTourCaptions', () => {
   });
 
   it('derives the detonation and the peak from covid own series', () => {
-    expect(caps.detonation.data).toBe('COVID-19: 289 papers in 2019, 94,604 in 2020.');
-    expect(at(covid, 2021)).toBe(141953);
-    expect(caps.peak.data).toBe('141,953 COVID-19 papers in 2021 alone.');
+    const fmt = (n) => n.toLocaleString('en-US');
+    const best = Math.max(...covid.yearlyPapers);
+    const bestYear = covid.yearStart + covid.yearlyPapers.indexOf(best);
+    expect(caps.detonation.data).toBe(`COVID-19: ${fmt(at(covid, 2019))} papers in 2019, ${fmt(at(covid, 2020))} in 2020.`);
+    expect(caps.peak.data).toBe(`${fmt(best)} COVID-19 papers in ${bestYear} alone.`);
+  });
+
+  it('moves the detonation caption with the data, not with a snapshot', () => {
+    const bumped = diseases.map((d) => d.id === 'covid-19'
+      ? { ...d, yearlyPapers: d.yearlyPapers.map((v, i) => (d.yearStart + i === 2020 ? v + 7 : v)) }
+      : d);
+    const c2 = buildTourCaptions(bumped, idMap, buildTimeMachineData(bumped));
+    const fmt = (n) => n.toLocaleString('en-US');
+    expect(c2.detonation.data).not.toBe(caps.detonation.data);
+    expect(c2.detonation.data).toBe(`COVID-19: ${fmt(at(covid, 2019))} papers in 2019, ${fmt(at(covid, 2020) + 7)} in 2020.`);
   });
 
   it('says the spine once on the peak card, in the file own numbers', () => {
@@ -585,19 +597,22 @@ describe('buildTourCaptions', () => {
   });
 
   it('derives the cooling line from the last year in the file', () => {
-    expect(caps.cooling.lines[0]).toBe('The surge cools: 59,650 papers in 2024.');
+    const lastYear = covid.yearStart + covid.yearlyPapers.length - 1;
+    expect(caps.cooling.lines[0]).toBe(`The surge cools: ${at(covid, lastYear).toLocaleString('en-US')} papers in ${lastYear}.`);
   });
 
   it('derives the flatline from rheumatic heart disease best year and toll', () => {
     expect(caps.flatline.lines[0]).toBe('Rheumatic heart disease never surged at all.');
-    expect(caps.flatline.data).toBe('Its best year: 569 papers. Its toll: 373,000 deaths, every year.');
+    const best = Math.max(...rhd.yearlyPapers);
+    expect(caps.flatline.data).toBe(`Its best year: ${best.toLocaleString('en-US')} papers. Its toll: ${rhd.mortality.toLocaleString('en-US')} deaths, every year.`);
   });
 
   it('sums the flatline micro-line within one disease, at render time', () => {
     const sum = rhd.yearlyPapers.reduce((a, b) => a + b, 0);
-    expect(sum).toBe(9905);
+    const fmt = (n) => n.toLocaleString('en-US');
+    const lastYear = rhd.yearStart + rhd.yearlyPapers.length - 1;
     expect(caps.flatline.micro).toBe(
-      'COVID-19 drew more papers in 2020 than rheumatic heart disease drew across 1990 to 2024 combined (94,604 versus 9,905).'
+      `COVID-19 drew more papers in 2020 than rheumatic heart disease drew across ${rhd.yearStart} to ${lastYear} combined (${fmt(at(covid, 2020))} versus ${fmt(sum)}).`
     );
   });
 

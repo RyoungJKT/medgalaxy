@@ -52,7 +52,7 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
     for (const tmPhase of ['idle', 'tour', 'scrub']) {
       const html = renderWith({ tmPhase });
       expect(html, tmPhase).toContain('Data: PubMed, refreshed weekly');
-      expect(html, tmPhase).toContain('Project by Russell J. Young');
+      expect(html, tmPhase).toContain('Created by Russell James Young');
     }
   });
 
