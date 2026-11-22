@@ -9,6 +9,7 @@ import {
   buildTimeMachineData, KNEE_PCT, KNEE_SHARE, BULK_EXP, MXY, MIN_RY,
 } from '../../utils/timeMachineData';
 import { perParticle } from '../../utils/lookState';
+import { TIER } from '../../utils/tiers';
 import meta from '../../../data/meta.json';
 
 // The one disease whose search term changed under this edition: the colon row
@@ -90,7 +91,9 @@ export default function MethodologyPanel() {
   const diseases = useStore(s => s.diseases);
   const displayEdges = useStore(s => s.displayEdges);
   const loadLevel = useStore(s => s.loadLevel);
-  const per = perParticle(loadLevel);
+  // The phone tier mounts no particles from load, so it states no mote or
+  // ember count, whatever the window is widened to later.
+  const per = perParticle(TIER === 'LOW' ? 2 : loadLevel);
   const mob = isMob();
 
   const close = useCallback(() => setMethodologyOpen(false), [setMethodologyOpen]);
@@ -313,10 +316,10 @@ export default function MethodologyPanel() {
             <div style={SH}>Reading the picture</div>
             <div style={SP}>Sphere: papers on record in the Papers view, deaths a year in the Mortality view.</div>
             <div style={SP}>Ring: papers on record, at the size the sphere has in the Papers view. Rings show in the Mortality view.</div>
-            <div style={SP}>Dashed ring: no global death estimate.</div>
-            <div style={SP}>Ring with no sphere: no deaths attributed directly to this cause.</div>
+            <div style={SP}>Dashed ring: no global death estimate. A sphere with a dashed ring is dimmed.</div>
+            <div style={SP}>Solid ring with no sphere: no deaths attributed directly to this cause.</div>
             <div style={SP}>Red rim: the lowest tenth by papers per death, among diseases with a death figure.</div>
-            {!mob && per && (
+            {per && (
               <div style={SP}>
                 1 mote = {per.papers.toLocaleString('en-US')} papers. 1 ember = {per.deaths.toLocaleString('en-US')} deaths a year, for the diseases with a global death figure.
               </div>

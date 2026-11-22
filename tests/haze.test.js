@@ -12,9 +12,11 @@ describe('haze: depth fog that follows the camera', () => {
     expect(mid).toBeLessThanOrEqual(0.30);
     const back = hazeAt(2.4 * R, near, far);
     expect(back).toBeGreaterThanOrEqual(0.55);
-    // Up to full: the back edge of the field is meant to reach the stage
-    // colour (HAZE_NEAR 0.5, HAZE_FAR 1.2 give 0.96 here).
-    expect(back).toBeLessThanOrEqual(1.0);
+    // Nearly full: the back edge of the field is meant to reach the stage
+    // colour (HAZE_NEAR 0.5, HAZE_FAR 1.2 give 0.96 here). The band fails if
+    // HAZE_FAR moves by 0.3 either way: 1.5 gives 0.84, 0.9 gives 1.00.
+    expect(back).toBeGreaterThanOrEqual(0.90);
+    expect(back).toBeLessThanOrEqual(0.99);
   });
 
   it('never decreases with depth', () => {

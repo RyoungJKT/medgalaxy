@@ -398,6 +398,10 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k', 'l'].some(want)) {
       }
       const worse = pairs.filter(([a, b]) => a > b + 1e-4).length;
       const mx = (k) => Math.max(...pairs.map((p) => p[k]));
+      // This pair reads 0.0000 against 0.0000 today, so it can only detect a
+      // rise from zero: it fails only if the points push some pixel over the
+      // bloom threshold. The real guarantee is the shader cap: particle.frag.glsl
+      // writes min(col, 0.84) in every channel, under the 0.85 threshold.
       check('(h) Papers view, bloom forced: peak never higher with the points', pts && worse === 0,
         `${pairs.length} paired frames, ${worse} higher; max shown ${mx(0).toFixed(4)} hidden ${mx(1).toFixed(4)}`);
       await page.evaluate(() => { window.__scene.postfx.forceBloom = false; });
@@ -488,6 +492,10 @@ if (['a', 'b', 'd', 'e', 'g', 'h', 'i', 'k', 'l'].some(want)) {
       }
       const worse = pairs.filter(([a, b]) => a > b + 1e-4).length;
       const mx = (k) => Math.max(...pairs.map((p) => p[k]));
+      // This pair reads 0.0000 against 0.0000 today, so it can only detect a
+      // rise from zero: it fails only if the points push some pixel over the
+      // bloom threshold. The real guarantee is the shader cap: particle.frag.glsl
+      // writes min(col, 0.84) in every channel, under the 0.85 threshold.
       check('(h) Mortality view, bloom forced: peak never higher with the points', pts && worse === 0,
         `${pairs.length} paired frames, ${worse} higher; max shown ${mx(0).toFixed(4)} hidden ${mx(1).toFixed(4)}`);
       await page.evaluate(() => { window.__scene.postfx.forceBloom = false; });

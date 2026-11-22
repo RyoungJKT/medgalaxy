@@ -37,7 +37,8 @@
 //     spheres at least 4 CSS px in radius whose disc no nearer sphere
 //     overlaps, the ratio is the farthest third's mean brightness by view
 //     depth over the nearest third's. Pass: the mean of the eight ratios is
-//     0.90 or less, and no single pose is above 1.0 (far brighter than near).
+//     0.80 or less (three runs measured 0.744 to 0.752), and no single pose is
+//     above 1.0 (far brighter than near).
 //     Each sphere is measured by the mean over its whole disc (within 0.9 of
 //     its on-screen radius), from a render of the spheres alone as in (d). Not
 //     a centre patch: under a light from the centre a near-side sphere is
@@ -405,6 +406,13 @@ try {
             after() { this.done = true; this.resolve(this.result); },
           });
         });
+        // (b) can only detect a rise from zero: Heart Disease sits at the
+        // origin, where the shader's own gate already gives the centre light no
+        // weight (plasma.vert.glsl: k = smoothstep(r, 2r, distance to the
+        // centre) is 0 for a sphere that contains it), so both renders are the
+        // same pixels unless that gate breaks. The real guarantee for the rest
+        // of the field with ?light=0 is that uCentreLight 0 makes k 0 and the
+        // key light KEY_DIR, the old code path.
         if (!skip.has('b')) check('b', diff.pixels > 0 && diff.meanDiff < 1, { heartDisc: dual.heart, ...diff, meanDiff: +diff.meanDiff.toFixed(4), worstPixel: +diff.worstPixel.toFixed(2) });
         if (!skip.has('c')) check('c', dual.near.length === 3 && dual.nearRatio.every((x) => x >= 0.4), { near: dual.near, off: dual.nearOff, on: dual.nearOn, ratio: dual.nearRatio });
       }
@@ -481,7 +489,7 @@ try {
         const over = e.poses.filter((p) => p.ratio > 1.0).map((p) => `${p.deg} deg`);
         console.log(`(e) per pose: ${e.poses.map((p) => `${p.deg}:${p.ratio} (${p.near}/${p.far}, n ${p.spheres})`).join('  ')}`);
         const { poses, ...summary } = e;
-        check('e', e.light === 1 && e.restored && e.minThird >= 5 && e.mean <= 0.90 && over.length === 0, { ...summary, abovePoint0: over.length ? `FAIL at ${over.join(', ')}` : 'none' });
+        check('e', e.light === 1 && e.restored && e.minThird >= 5 && e.mean <= 0.80 && over.length === 0, { ...summary, abovePoint0: over.length ? `FAIL at ${over.join(', ')}` : 'none' });
       }
 
       if (!skip.has('a')) {

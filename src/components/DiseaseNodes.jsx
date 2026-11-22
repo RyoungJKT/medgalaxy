@@ -51,9 +51,9 @@ const _pickD = [0, 0, 0];
 // mesh is drawn with (translation = centre, length of the first column = the
 // radius the frame loop composed, breathe and hover spring included), so the
 // pickable sphere is the visible sphere. A disease drawn as a ring with no
-// sphere is pickable across its ring's disc while the ring shows
+// sphere is pickable across its ring's disc while the ring shader draws it
 // (lookState.pickRadius, with this frame's ring visibility times presence
-// from the node frame). A ray that starts inside a sphere skips that sphere,
+// and the highlight dim from the node frame). A ray that starts inside a sphere skips that sphere,
 // exactly as the old FrontSide triangle test did (it only ever met the back
 // faces from in there). Called with `this` = the mesh.
 function pickSpheres(raycaster, intersects, centers, radii, groups, ringR) {
@@ -68,7 +68,8 @@ function pickSpheres(raycaster, intersects, centers, radii, groups, ringR) {
     centers[i * 3 + 2] = m[o + 14];
     const drawn = Math.sqrt(m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]);
     const vis = fd ? fd[(n + i) * 4 + 1] * fd[(n + i) * 4 + 2] : 0;
-    radii[i] = pickRadius(drawn, ringR[i], vis, groups[i]);
+    const dim = fd ? fd[(n + i) * 4 + 3] : 1;
+    radii[i] = pickRadius(drawn, ringR[i], vis, groups[i], dim);
   }
   // Into the mesh's own space, where the instance matrices live.
   _pickInv.copy(this.matrixWorld).invert();
@@ -348,7 +349,8 @@ export default function DiseaseNodes() {
   }), []);
 
   // The light from the galaxy's centre: where it sits and whether it is on
-  // (off only for ?light=0). Read by the shaders from a later task.
+  // (off only for ?light=0). The plasma shader reads both; the Pulse shader
+  // carries them but does not use the centre light in this stage.
   const centreUniforms = () => ({
     uCentre: { value: CENTRE.clone() },
     uCentreLight: { value: FLAGS.light === 0 ? 0.0 : 1.0 },
@@ -573,8 +575,9 @@ export default function DiseaseNodes() {
 
     // The node frame (row 0 centre + drawn radius, row 1 deaths / ring /
     // show / dim, row 2 colour). While the Time Machine owns radius there is
-    // no papers-to-deaths progress and no ring; the field's presence fades out
-    // over FIELD_FADE_S during the fly-in and the Time Machine, and back in.
+    // no papers-to-deaths progress and no ring; the field's presence, the
+    // deaths progress and the rings fade out over FIELD_FADE_S during the
+    // fly-in and the Time Machine, and back in.
     const tmOwns = !!(tm && (tm.active || tm.exit > 0));
     const fadeTarget = asmActive || tmOwns ? 0 : 1;
     const fadeStep = dt / FIELD_FADE_S;
@@ -602,14 +605,17 @@ export default function DiseaseNodes() {
       // eased progress `e` is kept: the same staggeredEase and the same blend,
       // so `r` is exactly morphRadiusAt(diseases[i], morphT, lag[i]).
       const e = staggeredEase(morphT, lag ? lag[i] : 1);
-      let r;
-      if (tm && tm.active) {
-        r = tm.radiusAt(i); // Task 12
-      } else {
-        r = rPap[i] * (1 - e) + rMort[i] * e;
-      }
-      const eNode = tmOwns ? 0 : e;
-      const ring = tmOwns ? 0 : ringVisibility(r, rPap[i]);
+      const rMorph = rPap[i] * (1 - e) + rMort[i] * e;
+      const r = tm && tm.active ? tm.radiusAt(i) : rMorph;
+      // Deaths progress and ring follow the field fade rather than cutting:
+      // fieldFade is 0 through the fly-in and while the Time Machine owns the
+      // radius, and ramps over FIELD_FADE_S either side. The ring comes from
+      // the morph radius, never the Time Machine's year radius. A dashed ring
+      // of a death figure that is not a global estimate is the mark that says
+      // so, and is never dropped for a sphere near its papers size.
+      const eNode = e * fieldFade;
+      const ringVis = ringVisibility(rMorph, rPap[i]);
+      const ring = (groups[i] === GROUP.NOT_GLOBAL ? Math.max(e, ringVis) : ringVis) * fieldFade;
       springStepInto(_spring, hoverScaleRef.current[i], hoverVelRef.current[i], i === hoverIdx ? HOVER_SCALE : 1, dt, HOVER_TC);
       hoverScaleRef.current[i] = _spring[0];
       hoverVelRef.current[i] = _spring[1];

@@ -116,8 +116,10 @@ export const sceneRefs = {
   // every frame: `near`/`far` in view depth, `on` false on the LOW tier, whose
   // spheres carry no fog term. Rings and particles take the same haze.
   haze: { near: 0, far: 1, on: false },
-  // The rings and the particles, assigned by their own components in later
-  // tasks.
+  // The rings and the particles: `{ mesh }` from Rings.jsx and the particle
+  // ref from DataParticles.jsx, each set while its component is mounted and
+  // null otherwise (the particles are not built on the LOW tier; at load
+  // level 2 they stay built and draw none, `drawn` 0).
   rings: null,
   particles: null,
 };

@@ -13,6 +13,7 @@ uniform float uAlphaSolid;
 uniform float uAlphaDashed;
 uniform float uHaloW;       // dark edge each side of the line, device px
 uniform float uHaloA;
+uniform float uLineMin;    // faintest line drawn (lookState RING_LINE_MIN)
 
 varying vec2 vLocal;
 varying float vRingR;
@@ -54,7 +55,7 @@ void main() {
   // (the particles) is hidden behind it, so a line too faint to see is not
   // drawn at all: a disease dimmed to 5 percent (its category switched off)
   // keeps no ring rather than an invisible one that cuts its particles.
-  if (lineA * fade < 0.035 || alpha < 0.01) discard;
+  if (lineA * fade < uLineMin || alpha < 0.01) discard;
   vec3 lineC = mix(uColor, uGround, vHaze);
   vec4 diffuseColor = vec4((lineC * aLine + uGround * aHalo) / alpha, alpha);
   vec3 outgoingLight = diffuseColor.rgb;

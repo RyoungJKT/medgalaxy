@@ -34,6 +34,15 @@
 //      over the stage rather than its own sphere, is measured the same way.
 //   k  --dpr 1 and --dpr 2: the same line width in CSS px within 0.5 px
 //   l  --mobile: (b) and (c) hold on the phone tier
+//   m  settled Mortality view: every disease whose death figure is not a
+//      global estimate (the group rule from src/utils/lookState.js, counted
+//      on the page) has a ring value of at least 0.99 in the node frame
+//   n  Depression's category switched off: a pointer at its centre does not
+//      hover it (the ring is not drawn, so it is not picked)
+//   o  Time Machine opened from the settled Mortality view: Breast Cancer's
+//      `deaths` in the node frame, sampled every frame for 0.6 s, falls from
+//      at least 0.99 to 0 with no step over 0.35 between frames, and it is 0
+//      with the rail up
 //
 // How a line is measured: two clipped screenshots of the same moment are
 // compared along rays from the disease's projected centre: only this
@@ -452,7 +461,7 @@ async function shot(S, name) {
 
 // ── Session 1: desktop, dpr 2 ───────────────────────────────────────────────
 let widthDpr2 = null;
-if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].some(want)) {
+if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n', 'o'].some(want)) {
   console.log('desktop 1440x900 @2');
   const S = await openSession({ dpr: 2 });
   const { page } = S;
@@ -483,6 +492,27 @@ if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].some(want)) {
     if (want('b')) check('b  Mortality +3 s: exactly one more draw call', mort.mode === papers.mode + 1 && drawsMort > 0,
       `papers ${papers.mode}, mortality ${mort.mode} (min ${mort.min}, max ${mort.max}), ring draws ${drawsMort}/30`);
     await shot(S, 'v-deaths');
+    // (m)
+    if (want('m')) {
+      const r = await page.evaluate(async () => {
+        const { GROUP, ringGroup } = await import('/src/utils/lookState.js');
+        const fr = window.__scene.nodeFrame;
+        const ds = window._store.getState().diseases;
+        const low = [];
+        let n = 0, min = 1;
+        ds.forEach((d, i) => {
+          if (ringGroup(d) !== GROUP.NOT_GLOBAL) return;
+          n++;
+          const ring = fr.data[(fr.count + i) * 4 + 1];
+          if (ring < min) min = ring;
+          if (ring < 0.99) low.push(`${d.id} ${ring.toFixed(3)}`);
+        });
+        const tbi = ds.findIndex((d) => d.id === 'traumatic-brain-injury');
+        return { n, min, low, tbi: tbi >= 0 ? fr.data[(fr.count + tbi) * 4 + 1] : null };
+      });
+      check('m  Mortality: every not-global disease keeps its dashed ring (ring >= 0.99)', r.n > 0 && r.low.length === 0,
+        `${r.n} diseases by the rule, lowest ${r.min.toFixed(3)}, Traumatic Brain Injury ${r.tbi == null ? '-' : r.tbi.toFixed(3)}${r.low.length ? `; under: ${r.low.join(', ')}` : ''}`);
+    }
     // (c)
     let bc = null;
     if (want('c') || want('g') || want('j') || want('k')) {
@@ -521,6 +551,29 @@ if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].some(want)) {
       await page.mouse.move(5, 450);
       await wait(800);
     }
+    // (n)
+    if (want('n')) {
+      await face(S, 'depression');
+      const pr = await page.evaluate(() => window.__rv.proj(window.__rv.idx('depression')));
+      const all = await page.evaluate(() => [...window._store.getState().activeCats]);
+      const cat = await page.evaluate(() => window._store.getState().diseases[window.__rv.idx('depression')].category);
+      await page.evaluate((c, k) => window._store.getState().setActiveCats(new Set(c.filter((x) => x !== k))), all, cat);
+      await wait(1500);
+      await page.mouse.move(pr.x + 1, pr.y + 1);
+      await page.mouse.move(pr.x, pr.y);
+      await wait(600);
+      const st = await page.evaluate(() => {
+        const h = window._store.getState().hoveredNode;
+        const fr = window.__scene.nodeFrame, i = window.__rv.idx('depression');
+        const o = (fr.count + i) * 4;
+        return { hov: h ? h.disease.id : null, ring: fr.data[o + 1], show: fr.data[o + 2], dim: fr.data[o + 3] };
+      });
+      await page.mouse.move(5, 450);
+      await page.evaluate((c) => window._store.getState().setActiveCats(new Set(c)), all);
+      await wait(1500);
+      check('n  Depression category off: its centre does not hover it', st.hov !== 'depression',
+        `hovered: ${st.hov}; ring ${st.ring.toFixed(3)}, show ${st.show.toFixed(3)}, dim ${st.dim.toFixed(3)}`);
+    }
     // (g)
     if (want('g')) {
       await face(S, 'breast-cancer');
@@ -540,9 +593,39 @@ if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].some(want)) {
         `${(ratio * 100).toFixed(1)} percent (linear peak mean ${off.peakMeanLin.toFixed(2)} vs ${bcNear.peakMeanLin.toFixed(2)}; sRGB ${(100 * off.peakMean / bcNear.peakMean).toFixed(1)} percent)`);
     }
     // (h)
+    if (want('h') || want('o')) {
+      // (o): Breast Cancer's deaths progress, every frame from the call that
+      // opens the Time Machine for 0.6 s.
+      const ser = await page.evaluate(() => new Promise((res) => {
+        const fr = window.__scene.nodeFrame, i = window.__rv.idx('breast-cancer');
+        const o = (fr.count + i) * 4;
+        const out = [fr.data[o]];
+        const t0 = performance.now();
+        window._store.getState().startTimeMachine(false);
+        const f = () => {
+          out.push(fr.data[o]);
+          if (performance.now() - t0 < 600) requestAnimationFrame(f); else res(out);
+        };
+        requestAnimationFrame(f);
+      }));
+      await wait(1900);
+      const upDeaths = await page.evaluate(() => {
+        const fr = window.__scene.nodeFrame, i = window.__rv.idx('breast-cancer');
+        return fr.data[(fr.count + i) * 4];
+      });
+      let maxStep = 0;
+      for (let k = 1; k < ser.length; k++) maxStep = Math.max(maxStep, Math.abs(ser[k] - ser[k - 1]));
+      if (want('o')) check('o  Time Machine opened from Mortality: deaths fades, no step over 0.35',
+        ser[0] >= 0.99 && ser[ser.length - 1] === 0 && maxStep <= 0.35 && upDeaths === 0,
+        `start ${ser[0].toFixed(3)}, end ${ser[ser.length - 1].toFixed(3)} after ${ser.length - 1} frames, largest step ${maxStep.toFixed(3)}, rail up ${upDeaths.toFixed(3)}`);
+    }
+    if (want('o') && !want('h')) {
+      await page.evaluate(() => window._store.getState().stopTimeMachine());
+      await page.waitForFunction('!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit)', { timeout: 20000, polling: 100 });
+      await settle(page);
+      await wait(2000);
+    }
     if (want('h')) {
-      await page.evaluate(() => window._store.getState().startTimeMachine(false));
-      await wait(2500);
       const tm = await measure(S, 'breast-cancer', ANG8, 'h1');
       const drawsTm = await ringDraws(page);
       await shot(S, 'v-tm');

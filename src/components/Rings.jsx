@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import useStore from '../store';
 import { nR } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
-import { ringGroup, ringDashed } from '../utils/lookState';
+import { ringGroup, ringDashed, RING_ALPHA_SOLID, RING_ALPHA_DASHED, RING_LINE_MIN } from '../utils/lookState';
 import ringVert from '../shaders/ring.vert.glsl?raw';
 import ringFrag from '../shaders/ring.frag.glsl?raw';
 
@@ -19,8 +19,8 @@ import ringFrag from '../shaders/ring.frag.glsl?raw';
 // Line colour (sRGB) and alpha. Every channel stays under 0.85 in linear, so
 // the blend never writes a bloom-reaching value into the scene buffer.
 const COLOR = 0xdbe2ea;
-const ALPHA_SOLID = 0.42;
-const ALPHA_DASHED = 0.36;
+const ALPHA_SOLID = RING_ALPHA_SOLID;
+const ALPHA_DASHED = RING_ALPHA_DASHED;
 const LINE_CSS = 1.5;    // line width, CSS px
 // A dark edge in the stage colour either side of the line, for a ring on a
 // bright sphere face.
@@ -66,6 +66,8 @@ export default function Rings() {
         uGround: { value: new THREE.Color(sceneRefs.fx.ground) },
         uAlphaSolid: { value: ALPHA_SOLID },
         uAlphaDashed: { value: ALPHA_DASHED },
+        // The faintest line drawn; the pick uses the same value (lookState).
+        uLineMin: { value: RING_LINE_MIN },
         uHaloW: { value: HALO_CSS },
         uHaloA: { value: HALO_ALPHA },
       },

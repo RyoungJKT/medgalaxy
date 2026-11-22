@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect, vi } from 'vitest';
+import { perParticle } from '../src/utils/lookState';
 
 // The legend root is a single non-wrapping flex row, and its trailing credit
 // span is over 100 characters, so it shrinks and wraps its own text before the
@@ -20,8 +21,13 @@ vi.mock('../src/store', () => ({
 
 const { default: Legend } = await import('../src/components/ui/Legend.jsx');
 
-function renderWith(state) {
-  mockState = {
+const NBSP = '\u00a0';
+// The key's items carry no-break spaces; read the copy with plain spaces.
+const plain = (h) => h.split(NBSP).join(' ');
+const n = (v) => v.toLocaleString('en-US');
+
+function stateWith(state) {
+  return {
     sizeMode: 'papers',
     uiRevealed: true,
     diseases: [{ id: 'a' }, { id: 'b' }],
@@ -33,7 +39,19 @@ function renderWith(state) {
     loadLevel: 0,
     ...state,
   };
-  return renderToStaticMarkup(React.createElement(Legend));
+}
+
+function renderWith(state, Component = Legend) {
+  mockState = stateWith(state);
+  return plain(renderToStaticMarkup(React.createElement(Component)));
+}
+
+// The text of each key item as rendered (the first item, then each
+// legend-key-more span without its leading separator).
+function keyItemsOf(raw) {
+  const first = raw.match(/<span>([^<]*)(?:<span class="legend-key-more">|<\/span>)/);
+  const more = [...raw.matchAll(/<span class="legend-key-more"> · ([^<]*)<\/span>/g)].map((x) => x[1]);
+  return [first ? first[1] : '', ...more];
 }
 
 describe('Legend Methodology link (gated on the Time Machine rail)', () => {
@@ -73,6 +91,52 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
 });
 
 describe('Legend key (changes with the view)', () => {
+  it('keeps each item whole: no-break spaces inside an item, breakable separators', () => {
+    mockState = stateWith({ sizeMode: 'mortality' });
+    const raw = renderToStaticMarkup(React.createElement(Legend));
+    const items = keyItemsOf(raw);
+    expect(items.length).toBe(3);
+    for (const it2 of items) {
+      expect(it2, it2).not.toContain(' ');
+      expect(it2, it2).toContain(NBSP);
+    }
+    // The separator before each later item keeps its ordinary spaces.
+    expect(raw).toContain('<span class="legend-key-more"> · ');
+  });
+
+  it('states the level 1 counts, computed from perParticle(1)', () => {
+    const p = perParticle(1);
+    expect(renderWith({ sizeMode: 'papers', loadLevel: 1 })).toContain(`1 mote = ${n(p.papers)} papers`);
+    expect(renderWith({ sizeMode: 'mortality', loadLevel: 1 })).toContain(`1 ember = ${n(p.deaths)} deaths a year`);
+  });
+
+  it('drops the mote and ember items at level 2', () => {
+    for (const sizeMode of ['papers', 'mortality']) {
+      const html = renderWith({ sizeMode, loadLevel: 2 });
+      expect(html, sizeMode).toContain('Sphere = ');
+      expect(html, sizeMode).not.toContain('1 mote =');
+      expect(html, sizeMode).not.toContain('1 ember =');
+    }
+  });
+
+  it('drops the mote and ember items on the phone tier, even in a wide window', async () => {
+    vi.resetModules();
+    vi.doMock('../src/utils/tiers', async (orig) => ({ ...(await orig()), TIER: 'LOW' }));
+    try {
+      const { default: LowLegend } = await import('../src/components/ui/Legend.jsx');
+      for (const sizeMode of ['papers', 'mortality']) {
+        const html = renderWith({ sizeMode, loadLevel: 0 }, LowLegend);
+        expect(html, sizeMode).toContain('Sphere = ');
+        expect(html, sizeMode).not.toContain('1 mote =');
+        expect(html, sizeMode).not.toContain('1 ember =');
+      }
+    } finally {
+      vi.doUnmock('../src/utils/tiers');
+      vi.resetModules();
+    }
+  });
+
+
   const papersKey = 'Sphere = papers on record';
   const deathsKey = 'Sphere = deaths a year';
 

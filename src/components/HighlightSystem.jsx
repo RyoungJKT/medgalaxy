@@ -58,6 +58,9 @@ export default function HighlightSystem() {
   const connFocusIdx = useStore(s => s.connFocusIdx);
   const activeMode = useStore(s => s.activeMode);
   const sizeMode = useStore(s => s.sizeMode);
+  const storyView = useStore(s => s.storyView);
+  const tmPhase = useStore(s => s.tmPhase);
+  const shaderMode = useStore(s => s.shaderMode);
   const roulettePhase = useStore(s => s.roulettePhase);
   const rouletteWinner = useStore(s => s.rouletteWinner);
   const rouletteEligible = useStore(s => s.rouletteEligible);
@@ -130,7 +133,10 @@ export default function HighlightSystem() {
         sceneRefs.nodeDim = new Float32Array(diseases.length).fill(1);
       }
       const nodeDim = sceneRefs.nodeDim;
-      const lowDeaths = TIER === 'LOW' && sizeMode === 'mortality';
+      // Sized by deaths: a story step's own sizing outranks the toggle, and
+      // with the Time Machine open the spheres are sized by that year's papers.
+      const lowDeaths = TIER === 'LOW' && tmPhase === 'idle' &&
+        (storyView ? storyView === 'deaths' : sizeMode === 'mortality');
 
       for (let i = 0; i < diseases.length; i++) {
         const d = diseases[i];
@@ -312,6 +318,11 @@ export default function HighlightSystem() {
     connFocusIdx,
     activeMode,
     sizeMode,
+    storyView,
+    tmPhase,
+    // A switch between Plasma and Pulse remounts the sphere mesh in its full
+    // category colours; repaint so the spheres and sceneRefs.nodeDim agree.
+    shaderMode,
     roulettePhase,
     rouletteWinner,
     rouletteEligible,

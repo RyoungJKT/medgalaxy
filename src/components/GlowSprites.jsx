@@ -7,6 +7,7 @@ import { CC } from '../utils/constants';
 import { CFG } from '../utils/tiers';
 import { sceneRefs } from '../sceneRefs';
 import { glowOpacity } from '../utils/glowOpacity';
+import { ringGroup, hasSphere } from '../utils/lookState';
 
 function makeGlowTexture() {
   const c = document.createElement('canvas');
@@ -81,7 +82,7 @@ export default function GlowSprites() {
   const glowOpacityRef = useRef(0);
   const groupRef = useRef();
 
-  const { glowIndices, slotOf, mesh } = useMemo(() => {
+  const { glowIndices, slotOf, mesh, ringOnly } = useMemo(() => {
     const topN = CFG.glowAll ? count : Math.min(40, count);
     const indices = [...diseases]
       .map((d, i) => ({ i, papers: d.papers }))
@@ -89,6 +90,11 @@ export default function GlowSprites() {
       .slice(0, topN)
       .map(x => x.i);
     const slots = new Map(indices.map((idx, k) => [idx, k]));
+    // Per slot: 1 for a disease drawn as a ring with no sphere in the
+    // Mortality view (no deaths, or no figure at all). Its halo is the papers
+    // sphere's halo, so it leaves with the sphere: opacity times 1 - deaths.
+    const only = new Uint8Array(indices.length);
+    indices.forEach((idx, k) => { only[k] = hasSphere(ringGroup(diseases[idx])) ? 0 : 1; });
 
     const n = indices.length;
     const geo = new THREE.PlaneGeometry(1, 1);
@@ -130,7 +136,7 @@ export default function GlowSprites() {
     // Positions move every frame; a bounding sphere would go stale.
     m.frustumCulled = false;
     m.renderOrder = -2;
-    return { glowIndices: indices, slotOf: slots, mesh: m };
+    return { glowIndices: indices, slotOf: slots, mesh: m, ringOnly: only };
   }, [diseases, count]);
 
   useEffect(() => () => {
@@ -182,6 +188,9 @@ export default function GlowSprites() {
     const geo = mesh.geometry;
     const cArr = geo.attributes.iCenter.array;
     const oArr = geo.attributes.iOpacity.array;
+    // Row 1 `deaths` of the node frame: this sphere's papers-to-deaths progress.
+    const frame = sceneRefs.nodeFrame;
+    const fd = frame && frame.count === count ? frame.data : null;
     for (let k = 0; k < glowIndices.length; k++) {
       const idx = glowIndices[k];
       if (flying) {
@@ -192,7 +201,8 @@ export default function GlowSprites() {
       }
       _args.bright = flying ? asm.bright[idx] : 1;
       _args.boost = k === boostSlot ? boostValue : 0;
-      oArr[k] = glowOpacity(_args);
+      const o = glowOpacity(_args);
+      oArr[k] = ringOnly[k] && fd ? o * (1 - fd[(count + idx) * 4]) : o;
     }
     geo.attributes.iCenter.needsUpdate = true;
     geo.attributes.iOpacity.needsUpdate = true;

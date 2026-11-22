@@ -44,10 +44,25 @@ export function ringVisibility(r, ringR) {
   return c * c * (3 - 2 * c);
 }
 
-// A ring with no sphere is pickable across its disc while it shows.
-export function pickRadius(drawnR, ringR, ringVis, group) {
+// The ring line's alpha, solid and dashed, and the faintest line the ring
+// shader draws: ring.frag.glsl discards a fragment whose line alpha times
+// ring * show * dim (before haze) is under RING_LINE_MIN. Rings.jsx hands all
+// three to the shader, so the pick below and the drawing share one copy.
+export const RING_ALPHA_SOLID = 0.42;
+export const RING_ALPHA_DASHED = 0.36;
+export const RING_LINE_MIN = 0.035;
+
+// Whether the ring shader draws a ring at this ring * show * dim.
+export function ringDrawn(a, group) {
+  return a * (ringDashed(group) ? RING_ALPHA_DASHED : RING_ALPHA_SOLID) >= RING_LINE_MIN;
+}
+
+// A ring with no sphere is pickable across its disc while it shows. `ringVis`
+// is ring * show; `dim` is the highlight factor. A ring the shader does not
+// draw (a category switched off dims it to 5 percent) is not picked.
+export function pickRadius(drawnR, ringR, ringVis, group, dim = 1) {
   if (hasSphere(group)) return drawnR;
-  const ring = ringR * ringVis;
+  const ring = ringDrawn(ringVis * dim, group) ? ringR * ringVis : 0;
   return drawnR > ring ? drawnR : ring;
 }
 

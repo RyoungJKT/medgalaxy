@@ -3,6 +3,7 @@ import useStore from '../../store';
 import { isMob } from '../../utils/helpers';
 import { TM_EXIT } from '../../utils/motion';
 import { legendKey } from '../../utils/legendKey';
+import { TIER } from '../../utils/tiers';
 import meta from '../../../data/meta.json';
 
 // How long after the exit begins the rail is off the frame, taken from the
@@ -10,6 +11,11 @@ import meta from '../../../data/meta.json';
 // 240ms slide. It also covers the fast (240ms) and reduced (300ms) exits, both
 // of which run with no delay.
 const RAIL_GONE_MS = TM_EXIT.rail.at + TM_EXIT.rail.dur;
+
+// Inside one key item every space is a no-break space, so an item moves to the
+// next line whole; the separators between items stay breakable.
+const NBSP = '\u00a0';
+const whole = (item) => item.replace(/ /g, NBSP);
 
 export default function Legend() {
   const sizeMode = useStore(s => s.sizeMode);
@@ -35,11 +41,14 @@ export default function Legend() {
   }, [tmExitAt]);
   const railUp = tmPhase !== 'idle' || railLeaving;
 
-  // The key follows the view: the rail's own meaning while it is up, else the
-  // story view when one is set, else the size toggle. Items after the first
-  // hide under 1280px (index.css) so the row keeps the height it was tuned at.
-  const view = tmPhase !== 'idle' ? 'tm' : (storyView || (sizeMode === 'papers' ? 'papers' : 'deaths'));
-  const keyItems = legendKey({ view, level: loadLevel });
+  // The key follows the view: the rail's own meaning while the rail is up
+  // (the same gate as the Methodology link), else the story view when one is
+  // set, else the size toggle. Items after the first hide under 1280px
+  // (index.css) so the row keeps the height it was tuned at. The phone tier
+  // mounts no particles from load, whatever the window is widened to later,
+  // so its key counts as level 2: no mote or ember item.
+  const view = railUp ? 'tm' : (storyView || (sizeMode === 'papers' ? 'papers' : 'deaths'));
+  const keyItems = legendKey({ view, level: TIER === 'LOW' ? 2 : loadLevel }).map(whole);
 
   return (
     <div data-legend style={{

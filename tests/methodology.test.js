@@ -13,13 +13,14 @@ import {
 } from '../src/utils/timeMachineData';
 import { isNoGlobalEstimate, isRegistryFigure } from '../src/utils/mortalityLabel';
 import { pubmedTermFor } from '../src/utils/pubmedTerms';
+import { perParticle } from '../src/utils/lookState';
 
 let mockState;
 vi.mock('../src/store', () => ({
   default: (selector) => selector(mockState),
 }));
 
-function panelHtml(extra = {}) {
+function panelHtml(extra = {}, Panel = MethodologyPanel) {
   mockState = {
     methodologyOpen: true,
     setMethodologyOpen: () => {},
@@ -28,23 +29,43 @@ function panelHtml(extra = {}) {
     loadLevel: 0,
     ...extra,
   };
-  return renderToStaticMarkup(React.createElement(MethodologyPanel));
+  return renderToStaticMarkup(React.createElement(Panel));
 }
 
 describe('methodology "Reading the picture" block', () => {
   it('carries the three verbatim lines and the scale line', () => {
     const html = panelHtml();
     expect(html).toContain('Reading the picture');
-    expect(html).toContain('Dashed ring: no global death estimate.');
-    expect(html).toContain('Ring with no sphere: no deaths attributed directly to this cause.');
+    expect(html).toContain('Dashed ring: no global death estimate. A sphere with a dashed ring is dimmed.');
+    expect(html).toContain('Solid ring with no sphere: no deaths attributed directly to this cause.');
+    // The old line claimed no deaths for every ring with no sphere, dashed ones
+    // included, which have no figure at all.
+    expect(html).not.toContain('>Ring with no sphere:');
     expect(html).toContain('Red rim: the lowest tenth by papers per death, among diseases with a death figure.');
     expect(html).toContain(`rings against the most papers (about ${fmt(MAX_PAPERS)}), spheres in the Mortality view against the most deaths (about ${fmt(MAX_MORT)}). A sphere larger than its ring does not mean more deaths than papers.`);
   });
 
   it('states the mote and ember counts from the load level, and drops them at level 2', () => {
     expect(panelHtml({ loadLevel: 0 })).toContain('1 mote = 1,000 papers. 1 ember = 10,000 deaths a year, for the diseases with a global death figure.');
-    expect(panelHtml({ loadLevel: 1 })).toContain('1 mote = 2,000 papers. 1 ember = 20,000 deaths a year');
+    const p = perParticle(1);
+    const n = (v) => v.toLocaleString('en-US');
+    expect(panelHtml({ loadLevel: 1 })).toContain(`1 mote = ${n(p.papers)} papers. 1 ember = ${n(p.deaths)} deaths a year`);
     expect(panelHtml({ loadLevel: 2 })).not.toContain('1 mote =');
+  });
+
+  it('states no mote or ember count on the phone tier, even in a wide window', async () => {
+    vi.resetModules();
+    vi.doMock('../src/utils/tiers', async (orig) => ({ ...(await orig()), TIER: 'LOW' }));
+    try {
+      const { default: LowPanel } = await import('../src/components/ui/MethodologyPanel');
+      const html = panelHtml({ loadLevel: 0 }, LowPanel);
+      expect(html).toContain('Reading the picture');
+      expect(html).not.toContain('1 mote =');
+      expect(html).not.toContain('1 ember =');
+    } finally {
+      vi.doUnmock('../src/utils/tiers');
+      vi.resetModules();
+    }
   });
 });
 

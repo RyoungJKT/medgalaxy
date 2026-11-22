@@ -6,7 +6,9 @@ import { computeLagFactors, morphRadiusAt } from '../src/components/DiseaseNodes
 import {
   PAPERS_PER_MOTE, DEATHS_PER_EMBER, GROUP, ringGroup, ringDashed, hasSphere,
   moteCount, emberCount, ringVisibility, pickRadius, perParticle,
+  RING_ALPHA_SOLID, RING_ALPHA_DASHED, RING_LINE_MIN, ringDrawn,
 } from '../src/utils/lookState';
+import ringFrag from '../src/shaders/ring.frag.glsl?raw';
 
 // The rule, restated here from the design so the test does not lean on the
 // module it checks.
@@ -23,13 +25,7 @@ const byId = (id) => {
 
 describe('lookState: the four ring groups', () => {
   it('partition every record of the data file by the rule', () => {
-    const counts = [0, 0, 0, 0];
-    for (const d of diseases) {
-      const g = ringGroup(d);
-      expect(g, d.id).toBe(expectedGroup(d));
-      counts[g]++;
-    }
-    expect(counts[0] + counts[1] + counts[2] + counts[3]).toBe(diseases.length);
+    for (const d of diseases) expect(ringGroup(d), d.id).toBe(expectedGroup(d));
   });
 
   it('names the groups and their dashed / sphere traits', () => {
@@ -91,6 +87,28 @@ describe('lookState: picking', () => {
     expect(d).toBeTruthy();
     expect(pickRadius(3, 40, 1, ringGroup(d))).toBe(40);
     expect(pickRadius(3, 40, 0, ringGroup(d))).toBe(3);
+  });
+  it('drops a ring the shader does not draw: the highlight dim counts', () => {
+    const solid = diseases.find((x) => expectedGroup(x) === 3);
+    const dashed = diseases.find((x) => expectedGroup(x) === 2);
+    expect(solid && dashed).toBeTruthy();
+    // A category switched off dims a disease to 5 percent: no line, no pick.
+    expect(pickRadius(3, 40, 1, ringGroup(solid), 0.05)).toBe(3);
+    expect(pickRadius(3, 40, 1, ringGroup(dashed), 0.05)).toBe(3);
+    // A hover dim (25 percent) still draws the line, and the disc stays whole.
+    expect(pickRadius(3, 40, 1, ringGroup(solid), 0.25)).toBe(40);
+    expect(pickRadius(3, 40, 1, ringGroup(dashed), 0.25)).toBe(40);
+    // Exactly at the drawing threshold, either side.
+    const aS = RING_LINE_MIN / RING_ALPHA_SOLID;
+    const aD = RING_LINE_MIN / RING_ALPHA_DASHED;
+    expect(ringDrawn(aS * 1.001, ringGroup(solid))).toBe(true);
+    expect(ringDrawn(aS * 0.999, ringGroup(solid))).toBe(false);
+    expect(ringDrawn(aD * 1.001, ringGroup(dashed))).toBe(true);
+    expect(ringDrawn(aD * 0.999, ringGroup(dashed))).toBe(false);
+  });
+  it('shares its threshold with the ring shader rather than a second copy', () => {
+    expect(ringFrag).toMatch(/lineA \* fade < uLineMin/);
+    expect(ringFrag).not.toMatch(/0\.035/);
   });
 });
 
