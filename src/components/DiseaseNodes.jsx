@@ -1,5 +1,5 @@
 import React, { useRef, useMemo, useEffect } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import useStore from '../store';
 import { nR, nRM } from '../utils/helpers';
@@ -11,6 +11,7 @@ import { igniteWeights } from '../utils/igniteWeights';
 import { lagFactor, staggeredEase, springStepInto, DUR, AMBIENT } from '../utils/motion';
 import { ASM, fogRangeAt } from '../utils/assembly';
 import { STAGE } from '../utils/stage';
+import { bakeCraterMap } from '../utils/craterMap';
 import plasmaVert from '../shaders/plasma.vert.glsl?raw';
 import plasmaFrag from '../shaders/plasma.frag.glsl?raw';
 import pulseVert from '../shaders/pulse.vert.glsl?raw';
@@ -248,15 +249,23 @@ export default function DiseaseNodes() {
     igniteContrast: { value: 1 },
   });
 
+  const gl = useThree(s => s.gl);
   const plasmaMat = useMemo(() => {
     if (mobDevice) return null;
+    // The crater pattern, baked once on the HIGH tier (src/utils/craterMap.js).
+    // null where the context cannot bake: uCrater 0 lights the spheres without
+    // craters, the MEDIUM look. uAnimate follows the load level every frame.
+    const craterMap = TIER === 'HIGH' ? bakeCraterMap(gl) : null;
     return new THREE.ShaderMaterial({
-      uniforms: { time: { value: 0 }, usePlasma: { value: TIER === 'HIGH' ? 1.0 : 0.0 }, ...fogUniforms, ...gradeUniforms() },
+      uniforms: {
+        time: { value: 0 }, usePlasma: { value: TIER === 'HIGH' ? 1.0 : 0.0 }, ...fogUniforms, ...gradeUniforms(),
+        uCraterMap: { value: craterMap }, uCrater: { value: craterMap ? 1.0 : 0.0 }, uAnimate: { value: 1.0 },
+      },
       vertexShader: plasmaVert,
       fragmentShader: plasmaFrag,
       transparent: true,
     });
-  }, [mobDevice, fogUniforms]);
+  }, [mobDevice, fogUniforms, gl]);
 
   const pulseMat = useMemo(() => {
     if (mobDevice) return null;
@@ -362,6 +371,8 @@ export default function DiseaseNodes() {
       // The fog is the stage: far nodes dissolve into the ground color, not
       // into black (Task 2, 2026-09-10 plan).
       if (mat.uniforms.fogColor.value.getHex() !== fx.ground) mat.uniforms.fogColor.value.setHex(fx.ground);
+      // The animated surface runs only at load level 0 (plasma material only).
+      if (mat.uniforms.uAnimate) mat.uniforms.uAnimate.value = sceneRefs.load.level === 0 ? 1 : 0;
     }
 
     // ── Beat 0 fly-in (ADDENDUM 1 section 3) ──────────────────────────────

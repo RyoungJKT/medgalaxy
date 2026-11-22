@@ -5,9 +5,15 @@ attribute float aEmber;    // 1.0 for the overlooked decile, else 0
 attribute float aFlight;   // beat 0 fly-in brightness: 0.35 launch -> 1.00 landing (1.0 outside beat 0)
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
 varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight;
+varying vec4 vCraterRot;
 
 void main(){
   vPhase = aPhase;
+  // This sphere's own orientation of the baked crater pattern: a turn of
+  // aPhase about Y after a turn of 2.399 * aPhase about X. Constant per
+  // instance, so interpolation hands the fragment the exact values.
+  float angA = aPhase, angB = aPhase * 2.399;
+  vCraterRot = vec4(cos(angA), sin(angA), cos(angB), sin(angB));
   vCatId = aCatId;
   vIgnite = aIgnite;
   vEmber = aEmber;

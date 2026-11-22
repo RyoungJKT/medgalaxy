@@ -7,9 +7,13 @@ uniform float igniteAmount;   // overture beat 2 stage two: 0 = cold, 1 = full b
 uniform float desatAmount;    // overture beat 2 stage one: 0 = category color, 1 = graphite
 uniform float emberAmount;    // beat 3 onward: standing scar on the overlooked decile
 uniform float igniteContrast; // exponent on each node's own ignite weight (1 = raw weights)
+uniform samplerCube uCraterMap; // baked crater pattern: rgb = bump gradient, a = nearest distance (src/utils/craterMap.js)
+uniform float uCrater;          // 1 when the map exists (HIGH tier), else 0: lit without craters
+uniform float uAnimate;         // 1 at load level 0, else 0: the animated surface holds still
 
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
 varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight;
+varying vec4 vCraterRot; // cos/sin of this sphere's two crater-pattern angles, from aPhase
 
 // ── Tuning constants ──
 const vec3  KEY_DIR    = normalize(vec3(0.6, 0.8, 0.5));
@@ -24,6 +28,7 @@ const float PLASMA_MIX  = 0.55;
 const float SSS_INT     = 0.12;
 const float CRATER_DEPTH = 0.35;                             // crater shadow depth
 const float CRATER_SCALE = 5.5;                              // crater density
+const float CRATER_LOD_BIAS = -1.0;                         // crater map mip bias (see section 1)
 
 // ── Noise ──
 float hash(vec3 p){ p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
@@ -31,6 +36,8 @@ float nse(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return 
 float fbm(vec3 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 2; i++){ v += a * nse(p); p *= 2.1; a *= 0.48; } return v; }
 
 // ── Voronoi for craters ──
+// Not called at run time: src/utils/craterMap.js bakes this exact function into
+// uCraterMap once at start-up, reading it from this file's text.
 vec2 voronoi(vec3 p) {
   vec3 b = floor(p);
   vec3 f = fract(p);
@@ -54,22 +61,25 @@ void main(){
   float NdotV = max(dot(vNormal, V), 0.0);
 
   // ── 1. Crater texture + bump normal (HIGH tier only) ──
+  // Sampled from the baked map: the crater floor value and the bump gradient
+  // the four Voronoi lookups used to produce, per fragment, every frame.
+  // Each sphere turns the pattern by its own aPhase rotation R: the map is
+  // read at R * objN and the gradient is turned back by R's transpose, so the
+  // bump normal stays in the same object axes the lighting always used.
   vec3 bumpN = N;
   float craterBowl = 1.0;
-  if (usePlasma > 0.5) {
+  if (usePlasma > 0.5 && uCrater > 0.5) {
     vec3 objN = normalize(vObjPos);
-    vec3 phaseOff = vec3(vPhase * 10.0);
-    vec3 cp1 = objN * CRATER_SCALE + phaseOff;
-    vec2 vor1 = voronoi(cp1);
-    craterBowl = smoothstep(0.0, 0.45, vor1.x);
-
-    // Bump-map normal from finite differences
-    float eps = 0.02;
-    float hC = vor1.x;
-    float hX = voronoi(cp1 + vec3(eps, 0.0, 0.0)).x;
-    float hY = voronoi(cp1 + vec3(0.0, eps, 0.0)).x;
-    float hZ = voronoi(cp1 + vec3(0.0, 0.0, eps)).x;
-    vec3 grad = vec3(hX - hC, hY - hC, hZ - hC) / eps;
+    float ca = vCraterRot.x, sa = vCraterRot.y, cb = vCraterRot.z, sb = vCraterRot.w;
+    mat3 R = mat3(ca, 0.0, -sa,  sa * sb, cb, ca * sb,  sa * cb, -sb, ca * cb);
+    // The -1 LOD bias: at the mip level the hardware picks on its own, the
+    // crater floors came out visibly softer and lower in contrast than the
+    // per-pixel pattern on mid-distance spheres (Heart Disease on the home
+    // view). One level finer matches it, and far spheres still read filtered
+    // mips, so they do not sparkle.
+    vec4 crater = textureCube(uCraterMap, R * objN, CRATER_LOD_BIAS);
+    craterBowl = smoothstep(0.0, 0.45, crater.a);
+    vec3 grad = crater.rgb * R;
     bumpN = normalize(N - grad * 0.35);
   }
 
@@ -103,8 +113,8 @@ void main(){
     col = col * (0.85 + bump * 0.35);
   }
 
-  // Animated plasma (HIGH tier). TO DISABLE: change `usePlasma > 0.5` to `false`
-  if (usePlasma > 0.5) {
+  // Animated plasma (HIGH tier, load level 0). TO DISABLE: change the condition to `false`
+  if (usePlasma > 0.5 && uAnimate > 0.5) {
     vec3 np = vWorldPos * 1.8 + vec3(time * 0.35 + vPhase);
     float plasma = fbm(np) + fbm(np * 1.5 + vec3(0.0, time * 0.25, 0.0));
     plasma = pow(plasma * 0.5, 0.7);
