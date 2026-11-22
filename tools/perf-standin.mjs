@@ -6,7 +6,7 @@
 //
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
 //     [--url U] [--standin] [--label L] [--seconds 80] [--start-tour] [--free] [--uncapped]
-//     [--select ID [--select-seconds 12]]
+//     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
@@ -21,12 +21,25 @@
 //             through the store and hold it; reported as an extra phase,
 //             `selected` (its first 2 s, the fly-to, are left out like rest's).
 // --select-seconds  how long to hold the selection (default 12).
+// --query     extra query parameters for the address, for example "level=1";
+//             they are added to the address (and override ?level=0 for a
+//             key given in both).
+// --deaths-seconds  after everything else (after the selected phase when
+//             --select was used, which is cleared first with deselect() and
+//             given time for the camera to settle), set the size mode to
+//             mortality through the store and measure N seconds with nothing
+//             selected; reported as an extra phase, `deaths` (its first 2 s are
+//             left out like rest's). The phase is cut from the app's own
+//             state: sizeMode 'mortality', film done, Time Machine idle,
+//             nothing selected. If --seconds ended before the tour did, the
+//             run waits (up to 3 minutes) for the tour to end first.
 //
 // Each row also reports the effect chain's render target, read directly from
 // window.__scene.composer.inputBuffer (the largest seen in the phase; "none"
 // where there is no composer, as on the LOW tier), beside the largest
 // gl.viewport. Every change of window.__scene.load.level is logged with its
-// time since the click and printed after the table.
+// time since the click and printed after the table. When window.__scene.particles
+// exists, its `drawn` count is printed too (nothing is printed when it does not).
 //
 // Exits 1 when the store was never hooked or no film phase (assembly, beat1,
 // beat2, beat3) recorded a frame: such a run measured nothing. Exits 3 when
@@ -52,6 +65,8 @@ const uncapped = args.includes('--uncapped');
 const seconds = Number(get('--seconds') || 80);
 const selectId = get('--select');
 const selectSeconds = Number(get('--select-seconds') || 12);
+const deathsSeconds = args.includes('--deaths-seconds') ? Number(get('--deaths-seconds')) : null;
+const queryArg = get('--query');
 const label = get('--label') || `${standin ? 'standin' : 'normal'}${uncapped ? '-uncapped' : ''}`;
 const base = get('--url') || process.env.MG_URL;
 if (!base) {
@@ -70,8 +85,17 @@ if (!Number.isFinite(selectSeconds) || selectSeconds <= 0) {
   console.error('--select-seconds expects a positive number');
   process.exit(2);
 }
+if (args.includes('--deaths-seconds') && !(Number.isFinite(deathsSeconds) && deathsSeconds > 0)) {
+  console.error('--deaths-seconds expects a positive number');
+  process.exit(2);
+}
+if (args.includes('--query') && !queryArg) {
+  console.error('--query expects "k=v&k=v"');
+  process.exit(2);
+}
 const target = new URL(base);
 if (!free) target.searchParams.set('level', '0');
+if (queryArg) for (const [k, v] of new URLSearchParams(queryArg)) target.searchParams.set(k, v);
 const VIEW = standin ? { width: 3055, height: 1909, deviceScaleFactor: 2 } : { width: 1440, height: 900, deviceScaleFactor: 2 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -79,7 +103,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // requestAnimationFrame and its first WebGL2 context.
 const PROBE = `(() => {
   if (window.__probe) return;
-  const KEYS = ['introStarted', 'introPhase', 'overtureActive', 'overtureBeat', 'overtureDone', 'tmPhase', 'selectedNode'];
+  const KEYS = ['introStarted', 'introPhase', 'overtureActive', 'overtureBeat', 'overtureDone', 'tmPhase', 'selectedNode', 'sizeMode'];
   const P = window.__probe = {
     t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
     cb: [],                                     // per frame: composer input buffer [w, h], or null
@@ -201,13 +225,42 @@ try {
   }
   await wait(seconds * 1000);
 
-  let tSelect = null;
+  let tSelect = null, tDeaths = null;
   if (selectId) {
     // The same call tools/shot.mjs makes for select:ID.
     const idx = await page.evaluate((id) => window._store.getState().idMap[id], selectId);
     if (idx == null) throw new Error(`no disease with id "${selectId}" in idMap`);
     tSelect = await page.evaluate((i) => { window._store.getState().selectDisease(i); return performance.now(); }, idx);
     await wait(selectSeconds * 1000);
+  }
+  if (deathsSeconds) {
+    if (selectId) {
+      // Nothing selected for this phase: clear it, then wait for the camera to
+      // come back to rest before the size mode changes.
+      await page.evaluate(() => window._store.getState().deselect());
+      await page.evaluate(() => new Promise((res) => {
+        let prev = null, calm = 0;
+        const t0 = performance.now();
+        const tick = () => {
+          const p = window.__scene.camera.position;
+          const cur = [p.x, p.y, p.z];
+          calm = prev && Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.05 ? calm + 1 : 0;
+          prev = cur;
+          if (calm >= 30 || performance.now() - t0 > 15000) res(); else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }));
+    }
+    // The phase needs the film done and the Time Machine idle: when --seconds
+    // ended inside the film or the tour, wait for the tour to finish by itself
+    // (no input is sent) and give the camera 2 s to settle.
+    const idleBefore = await page.evaluate(() => { const s = window._store.getState(); return s.overtureDone && s.tmPhase === 'idle'; });
+    if (!idleBefore) {
+      await page.waitForFunction('window._store.getState().overtureDone && window._store.getState().tmPhase === "idle"', { timeout: 180000, polling: 250 });
+      await wait(2000);
+    }
+    tDeaths = await page.evaluate(() => { window._store.getState().setSizeMode('mortality'); return performance.now(); });
+    await wait(deathsSeconds * 1000 + 2000);
   }
 
   raw = await page.evaluate(() => {
@@ -222,24 +275,29 @@ try {
       canvas: cv ? [cv.width, cv.height] : null,
       inner: [innerWidth, innerHeight], devicePixelRatio,
       dprState: plain(sc.dprState), load: plain(sc.load),
+      particles: sc.particles && sc.particles.drawn !== undefined ? sc.particles.drawn : undefined,
       end: performance.now(),
     };
   });
   raw.tClick = tClick;
   raw.tSelect = tSelect;
+  raw.tDeaths = tDeaths;
 } finally {
   await browser.close();
 }
 
 // ── phases, from the logged state ──────────────────────────────────────────
 // Replays the state log into segments. A frame belongs to the phase in force
-// at its start time. Rest (and selected) begin 2 s after the last logged change.
-const PHASES = ['assembly', 'beat1', 'beat2', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : [])];
+// at its start time. Rest (and selected, deaths) begin 2 s after the last logged change.
+const PHASES = ['assembly', 'beat1', 'beat2', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : [])];
 const classify = (s) => {
   if (s.tmPhase === 'tour') return 'tour';
   if (s.introStarted && s.introPhase < 5) return 'assembly';
   if (s.overtureActive && s.overtureBeat >= 1 && s.overtureBeat <= 3) return `beat${s.overtureBeat}`;
-  if (s.overtureDone && s.tmPhase === 'idle') return s.selectedNode != null ? 'selected' : 'rest';
+  if (s.overtureDone && s.tmPhase === 'idle') {
+    if (s.selectedNode != null) return 'selected';
+    return s.sizeMode === 'mortality' ? 'deaths' : 'rest';
+  }
   return null;
 };
 const segs = [];
@@ -252,7 +310,7 @@ const segs = [];
     while (i < log.length && log[i][0] === t) { s[log[i][1]] = log[i][2]; i++; }
     const t1 = i < log.length ? log[i][0] : raw.end;
     const ph = classify(s);
-    const t0 = ph === 'rest' || ph === 'selected' ? t + 2000 : t;
+    const t0 = ph === 'rest' || ph === 'selected' || ph === 'deaths' ? t + 2000 : t;
     if (ph && t1 > t0) segs.push([t0, t1, ph]);
   }
 }
@@ -324,6 +382,7 @@ console.log(`programs created in all: ${raw.programs.length}; multisample buffer
 console.log(`final canvas: ${raw.canvas ? raw.canvas.join('x') : 'n/a'}`);
 if (raw.dprState) console.log(`__scene.dprState: ${JSON.stringify(raw.dprState)}`);
 if (raw.load) console.log(`__scene.load: ${JSON.stringify(raw.load)}`);
+if (raw.particles !== undefined) console.log(`__scene.particles.drawn: ${raw.particles}`);
 if (!raw.hooked) console.log('WARNING: window._store never appeared; no phases could be cut.');
 if (errors.length) console.log(`page errors: ${errors.length}\n  ${errors.slice(0, 5).join('\n  ')}`);
 
@@ -332,7 +391,7 @@ mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
   label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
-  select: selectId, selectSeconds: selectId ? selectSeconds : null,
+  select: selectId, selectSeconds: selectId ? selectSeconds : null, deathsSeconds, query: queryArg,
   rows, levelSteps: steps, levelLog: levelSteps, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
 }));
 console.log(`raw result: ${out}`);

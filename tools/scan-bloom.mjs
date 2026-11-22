@@ -22,7 +22,8 @@
 //   on every frame: pointer hover over the two largest diseases, a search, one
 //   category filter, each header mode (Attention Map, Mortality, Pulse,
 //   Research Gap, Connections, Trends, Spotlight), each story chip, a selection
-//   with its compare card, a cancelled supernova left at 'complete', and the
+//   with its compare card, the Mortality view at rest for 4 s, a selection made
+//   in the Mortality view, a cancelled supernova left at 'complete', and the
 //   Time Machine opened by hand and scrubbed across 2019 to 2021 both ways
 //   (by the rail's own target year, then by the arrow keys). Store actions are
 //   used where a pointer path is awkward; each state's line says how it was
@@ -191,6 +192,12 @@ async function runStates() {
     await label('selection + compare card', "store selectDisease(sepsis)");
     await act((i) => window._store.getState().selectDisease(i), sepsis); await wait(3000);
     await act(() => window._store.getState().deselect()); await settle(2000);
+
+    await label('mortality rest', "store setSizeMode('mortality'), nothing touched for 4 s");
+    await act(() => window._store.getState().setSizeMode('mortality')); await wait(4000);
+    await label('mortality + selection', "store selectDisease(sepsis) with the size mode still on mortality");
+    await act((i) => window._store.getState().selectDisease(i), sepsis); await wait(3000);
+    await act(() => { const s = window._store.getState(); s.deselect(); s.setSizeMode('papers'); }); await settle(2000);
 
     await label('supernova live', 'store triggerSupernova(sepsis)');
     await act((i) => window._store.getState().triggerSupernova(i), sepsis); await wait(700);
