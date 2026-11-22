@@ -59,6 +59,19 @@ try {
   await page.setViewport(VIEW);
   await page.goto(base, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
+  // Fonts first, before the film starts, so no capture waits on them. The page
+  // asks for IBM Plex Mono 400 to 700 and the stylesheet is applied late
+  // (media swap on load), so wait for that, then load each weight.
+  await page.evaluate(async () => {
+    const t0 = performance.now();
+    while (performance.now() - t0 < 10000) {
+      const l = document.querySelector('link[href*="IBM+Plex+Mono"]');
+      if (!l || l.media !== 'print') break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await Promise.all([400, 500, 600, 700].map((w) => document.fonts.load(`${w} 16px "IBM Plex Mono"`)));
+    await document.fonts.ready;
+  });
   // Leave the title screen the way the other harness scripts do.
   await page.evaluate(() => {
     const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');

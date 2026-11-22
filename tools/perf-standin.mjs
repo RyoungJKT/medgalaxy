@@ -66,7 +66,9 @@ const PROBE = `(() => {
     log: [],                                    // [time, key, value] per state change
     maxSamples: null, hooked: false,
   };
-  let draws = 0, vpMax = [0, 0];
+  // A frame's viewport is the largest of the one in effect at its start (the
+  // last one set; GL state persists and three.js skips repeat calls) and any set in it.
+  let draws = 0, vpMax = [0, 0], vpCur = [0, 0];
   const arm = (gl) => {
     P.maxSamples = gl.getParameter(gl.MAX_SAMPLES);
     for (const name of ['clear', 'drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements']) {
@@ -75,7 +77,7 @@ const PROBE = `(() => {
       gl[name] = function () { draws++; return orig.apply(this, arguments); };
     }
     const ov = gl.viewport;
-    gl.viewport = function (x, y, w, h) { if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h]; return ov.call(this, x, y, w, h); };
+    gl.viewport = function (x, y, w, h) { vpCur = [w, h]; if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h]; return ov.call(this, x, y, w, h); };
     const orb = gl.renderbufferStorageMultisample;
     gl.renderbufferStorageMultisample = function (t, s, f, w, h) { P.rb.push([performance.now(), s, w, h]); return orb.call(this, t, s, f, w, h); };
     const ocp = gl.createProgram;
@@ -108,7 +110,7 @@ const PROBE = `(() => {
   window.requestAnimationFrame = (cb) => raf((t) => {
     if (t !== lastT) {
       if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); }
-      lastT = t; frameJs = 0; draws = 0; vpMax = [0, 0];
+      lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
       if (!P.hooked) hook();
     }
     const a = performance.now();

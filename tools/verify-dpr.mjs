@@ -58,10 +58,19 @@ const browser = await puppeteer.launch({
 const PROBE = `(() => {
   if (window.__probe) return;
   const P = window.__probe = { f: [], canvas: null, gl: null };
-  let vpMax = [0, 0];
+  // GL keeps the viewport between frames, and three.js skips the call when a
+  // pass asks for the size already set. So a frame's value is the largest of
+  // the viewport in effect at its start (vpCur, the last one set) and every
+  // viewport set during it.
+  let vpMax = [0, 0], vpCur = [0, 0];
+  P.vpCalls = 0;
   const arm = (gl) => {
     const ov = gl.viewport;
-    gl.viewport = function (x, y, w, h) { if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h]; return ov.call(this, x, y, w, h); };
+    gl.viewport = function (x, y, w, h) {
+      P.vpCalls++; vpCur = [w, h];
+      if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h];
+      return ov.call(this, x, y, w, h);
+    };
   };
   const origGet = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, ...a) {
@@ -80,7 +89,7 @@ const PROBE = `(() => {
           s ? !!s.introStarted : false, s ? s.tmPhase : null]);
         if (P.f.length > 20000) P.f.splice(0, 5000);
       }
-      lastT = t; vpMax = [0, 0];
+      lastT = t; vpMax = vpCur;
     }
     cb(t);
   });
@@ -127,6 +136,7 @@ const fail = [];
       canvases, noViewport, mismatchedCount: mismatched.length,
       mismatchedSample: mismatched.slice(0, 5).map((r) => `canvas ${r[1]}x${r[2]} viewport ${r[3]}x${r[4]}`),
       switches: window.__scene.dprState.switches, load: window.__scene.load,
+      vpCalls: window.__probe.vpCalls,
     };
   });
   console.log('film to end of tour:', JSON.stringify(run));
@@ -138,7 +148,10 @@ const fail = [];
   if (run.mismatchedCount) {
     fail.push(`${run.mismatchedCount} frames drew a largest viewport unlike the canvas (${run.mismatchedSample.join('; ')})`);
   }
-  if (run.noViewport > run.frames * 0.05) fail.push(`${run.noViewport} of ${run.frames} frames set no viewport at all`);
+  // The probe carries the last viewport forward, so a frame reads 0x0 only
+  // before any viewport call. Guard against an unarmed probe passing.
+  if (!run.vpCalls) fail.push('no gl.viewport call was seen in the whole run (the probe is not armed)');
+  if (run.noViewport > run.frames * 0.05) fail.push(`${run.noViewport} of ${run.frames} frames had no viewport in effect`);
   if (run.switches !== 0) fail.push(`${run.switches} pixel ratio switches across the film and tour (expected 0; load ${JSON.stringify(run.load)})`);
 }
 
