@@ -1,9 +1,8 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import useStore from '../../store';
 import { CC, CL } from '../../utils/constants';
 import { fmt, isMob, seriesExceedsTotal } from '../../utils/helpers';
 import Sparkline from './Sparkline';
-import insights from '../../../data/disease-insights.json';
 import { pubmedTermFor } from '../../utils/pubmedTerms';
 import { deathsStatLabel } from '../../utils/mortalityLabel';
 import { ratioStr } from '../../utils/captions';
@@ -29,6 +28,20 @@ function SB({ l, v, s, vc, span }) {
   );
 }
 
+// The per-disease insight text is a separate chunk, fetched the first time a
+// disease is selected on desktop and kept here for every later selection.
+// A failed load leaves the insight sections out and is not retried.
+let insightsCache = null;
+let insightsPromise = null;
+function loadInsights() {
+  if (!insightsPromise) {
+    insightsPromise = import('../../../data/disease-insights.json')
+      .then((m) => { insightsCache = m.default; return insightsCache; })
+      .catch(() => null);
+  }
+  return insightsPromise;
+}
+
 const SH = { fontSize: 11, color: '#3399ff', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 };
 const SP = { color: '#94a3b8', fontSize: 13, lineHeight: 1.55 };
 const SD = { padding: '0 16px 10px' };
@@ -48,6 +61,15 @@ export default function Sidebar() {
   const swipeRef = useRef({ startY: 0, curY: 0, swiping: false, startH: 60 });
 
   const onClose = useCallback(() => { deselect(); }, [deselect]);
+
+  const [insights, setInsights] = useState(insightsCache);
+  const wantsInsights = !!selectedNode && !mob;
+  useEffect(() => {
+    if (!wantsInsights || insights) return undefined;
+    let live = true;
+    loadInsights().then((d) => { if (live && d) setInsights(d); });
+    return () => { live = false; };
+  }, [wantsInsights, insights]);
 
   const onSwipeStart = useCallback((e) => {
     if (!mob) return;
@@ -213,7 +235,7 @@ export default function Sidebar() {
         </div>
         {/* Insights */}
         {(() => {
-          const ins = insights[disease.id];
+          const ins = insights && insights[disease.id];
           if (!ins) return null;
           return (
             <div style={sectionAnim(6)}>
