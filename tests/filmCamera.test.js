@@ -5,7 +5,7 @@ import { processData, nR, nRM } from '../src/utils/helpers';
 import { computeLayouts } from '../src/utils/layout';
 import {
   FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_BAND, HERO_Y, HERO_Y_PORTRAIT,
-  CLEAR_MIN, NEAR_CLEAR, RIVAL, seatDistance, fracAt, project, heroSeat, travelPath,
+  CLEAR_MIN, NEAR_CLEAR, RIVAL, seatDistance, screenBox, fracAt, project, heroSeat, travelPath,
 } from '../src/utils/filmCamera';
 
 // The wide seats, recomputed by the formula of seatPos in
@@ -75,18 +75,54 @@ function screenHeight(cam, target, centre, r) {
 const LANDSCAPE = 1.6;
 const PHONE_ASPECT = 390 / 844;
 
-// On-screen heights of the spheres at least partly inside the frame (1 frame
-// height tall, `aspect` wide) of a camera at `cam` looking at `target`.
+// Brute force: points spread evenly over a unit sphere (Fibonacci).
+function spherePoints(n) {
+  const pts = [];
+  const ga = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const yy = 1 - (2 * (i + 0.5)) / n;
+    const rr = Math.sqrt(1 - yy * yy);
+    pts.push([rr * Math.cos(ga * i), yy, rr * Math.sin(ga * i)]);
+  }
+  return pts;
+}
+const PTS_FINE = spherePoints(4000);
+const PTS_COARSE = spherePoints(800);
+
+// Projects surface points of the sphere that are in front of the camera.
+// inFrame: some point lands inside the frame (y 0..1, |x| under aspect / 2).
+// height: max minus min of the points' y (frame heights), null if none in
+// front.
+function bruteImage(cam, target, centre, r, aspect, pts = PTS_FINE) {
+  let any = false, lo = Infinity, hi = -Infinity, front = 0;
+  for (const u of pts) {
+    const p = project(cam, target, plus(centre, scale(u, r)));
+    if (!(p.depth > 1e-9)) continue;
+    front++;
+    lo = Math.min(lo, p.y); hi = Math.max(hi, p.y);
+    if (p.y >= 0 && p.y <= 1 && Math.abs(p.x) <= aspect / 2) any = true;
+  }
+  return { inFrame: any, height: front ? hi - lo : null };
+}
+
+// The spheres whose image (brute force) has a point inside the frame, with
+// their heights. A sphere wholly outside the cone around the view axis that
+// holds the frame's corners is skipped without sampling.
 function inFrame(cam, target, spheres, aspect) {
+  const fwd = unit(sub(target, cam));
+  const t = Math.tan((FOV_DEG * Math.PI) / 360);
+  const corner = Math.atan(t * Math.hypot(1, aspect));
   const out = [];
   spheres.forEach((o, i) => {
-    const c = project(cam, target, o.pos);
-    if (!(c.depth > 0)) return;
-    const h = screenHeight(cam, target, o.pos, o.rShown ?? o.r);
-    const rad = h / 2;
-    const dx = Math.max(Math.abs(c.x) - aspect / 2, 0);
-    const dy = Math.max(-c.y, c.y - 1, 0);
-    if (Math.hypot(dx, dy) < rad) out.push({ i, h });
+    const rr = o.rShown ?? o.r;
+    const rel = sub(o.pos, cam);
+    const d = len(rel);
+    if (d > rr) {
+      const ang = Math.acos(Math.max(-1, Math.min(1, dot(rel, fwd) / d)));
+      if (ang - Math.asin(rr / d) > corner) return;
+    }
+    const b = bruteImage(cam, target, o.pos, rr, aspect, PTS_COARSE);
+    if (b.inFrame) out.push({ i, h: b.height });
   });
   return out;
 }
@@ -134,14 +170,16 @@ function candidateSeats(hero, from, spheres, portrait, aspect) {
 function checkSeat(f, camDist, portrait, { strict = true, label = '' } = {}) {
   const from = seatPos(camDist, ATTENTION1);
   const aspect = portrait ? PHONE_ASPECT : LANDSCAPE;
-  const seat = heroSeat({ hero: f.hero, from, spheres: f.spheres, portrait, aspect });
+  const back = { to: seatPos(camDist, REST), toTarget: [0, 0, 0], arrive: restTurnDir(REST) };
+  const seat = heroSeat({ hero: f.hero, from, spheres: f.spheres, portrait, aspect, back });
   expect(seat.blockers).toEqual([]);
   // rivals measured here, not taken from the module
   const heroH = screenHeight(seat.pos, seat.target, f.hero.pos, f.hero.r);
   const seen = inFrame(seat.pos, seat.target, f.spheres, aspect);
   const largest = seen.reduce((m, s) => Math.max(m, s.h), 0);
   const myRivals = seen.filter((s) => s.h > RIVAL * heroH).map((s) => s.i);
-  expect(seat.rivals).toEqual(myRivals);
+  // the module's frame test is a box, so it may count more, never fewer
+  for (const i of myRivals) expect(seat.rivals).toContain(i);
   const cands = candidateSeats(f.hero, from, f.spheres, portrait, aspect).filter((c) => c.blockers === 0);
   const fewest = Math.min(...cands.map((c) => c.rivals));
   if (strict || fewest === 0) {
@@ -149,7 +187,7 @@ function checkSeat(f, camDist, portrait, { strict = true, label = '' } = {}) {
     expect(largest).toBeLessThanOrEqual(RIVAL * heroH);
   } else {
     console.log(`no rival-free seat: ${label} camDist ${camDist} portrait ${portrait}, fewest ${fewest}`);
-    expect(myRivals.length).toBe(fewest);
+    expect(seat.rivals.length).toBe(fewest);
   }
   const p = project(seat.pos, seat.target, f.hero.pos);
   expect(Math.abs(p.y - (portrait ? HERO_Y_PORTRAIT : HERO_Y))).toBeLessThan(0.01);
@@ -168,16 +206,18 @@ function checkSeat(f, camDist, portrait, { strict = true, label = '' } = {}) {
   return seat;
 }
 
+// The way back from the seat to the rest seat, as heroSeat returns it.
 function checkWayBack(f, camDist, seat) {
   const rest = seatPos(camDist, REST);
   const arrive = restTurnDir(REST);
-  const back = travelPath({
-    from: seat.pos, fromTarget: seat.target, to: rest, toTarget: [0, 0, 0], spheres: f.spheres, arrive,
-  });
-  expect(back.clearance).toBeGreaterThanOrEqual(CLEAR_MIN);
+  const back = seat.backPath;
+  expect(seat.backClearance).toBe(back.clearance);
+  expect(seat.backClearance).toBeGreaterThanOrEqual(CLEAR_MIN);
   const end = back.at(1);
   expect(end.pos).toEqual(rest);
   expect(end.target).toEqual([0, 0, 0]);
+  expect(back.at(0).pos).toEqual(seat.pos);
+  expect(back.at(0).target).toEqual(seat.target);
   const a = back.at(1 - 1 / 199).pos;
   const step = sub(end.pos, a);
   expect(dot(step, arrive) / len(step)).toBeGreaterThan(0.95);
@@ -270,6 +310,70 @@ describe('the seat survives a data refresh', () => {
     const label = 'deaths halved';
     checkWayBack(f, DESKTOP, checkSeat(f, DESKTOP, false, { strict: false, label }));
     checkWayBack(f, PHONE, checkSeat(f, PHONE, true, { strict: false, label }));
+  });
+});
+
+// View axes of a camera at `cam` looking at `target` (world up).
+function viewAxes(cam, target) {
+  const fwd = unit(sub(target, cam));
+  const right = unit(cross(fwd, [0, 1, 0]));
+  return { fwd, right, up: cross(right, fwd) };
+}
+const inView = (cam, ax, x, y, z) => plus(cam, plus(scale(ax.right, x), plus(scale(ax.up, y), scale(ax.fwd, z))));
+
+describe('screenBox against a brute-force projection of the surface', () => {
+  const hero = { pos: [0, 0, 0], r: 50 };
+  const base = candidateSeats(hero, [0, 0, 1000], [], false, LANDSCAPE)[0];
+  const cam = base.pos, target = base.target;
+  const ax = viewAxes(cam, target);
+  const t = Math.tan((FOV_DEG * Math.PI) / 360);
+
+  it('a sphere beside the camera, crossing its plane far above the frame, is not on screen', () => {
+    // the worked example: r 50 at camera + (0, 200, -30) in world terms,
+    // centre depth about 18 in front, projecting far above the top
+    const centre = plus(cam, [0, 200, -30]);
+    const z = dot(sub(centre, cam), ax.fwd);
+    expect(z).toBeGreaterThan(0);
+    expect(z).toBeLessThan(50);
+    expect(bruteImage(cam, target, centre, 50, LANDSCAPE).inFrame).toBe(false);
+    const b = screenBox(cam, target, centre, 50, LANDSCAPE);
+    expect(b.crossing).toBe(true);
+    expect(b.onScreen).toBe(false);
+    expect(b.height).toBeNull();
+    // and it is no rival of the base seat
+    const seat = heroSeat({ hero, from: [0, 0, 1000], spheres: [{ pos: centre, r: 50 }], aspect: LANDSCAPE });
+    expect(seat.rivals).toEqual([]);
+  });
+
+  it('a sphere partly inside the frame at a corner: on screen, height matches', () => {
+    const z = 400;
+    const centre = inView(cam, ax, 0.8 * 2 * t * z, 0.5 * 2 * t * z, z); // on the top right corner
+    const brute = bruteImage(cam, target, centre, 40, LANDSCAPE);
+    expect(brute.inFrame).toBe(true);
+    const b = screenBox(cam, target, centre, 40, LANDSCAPE);
+    expect(b.crossing).toBe(false);
+    expect(b.onScreen).toBe(true);
+    expect(Math.abs(b.height - brute.height) / brute.height).toBeLessThan(0.005);
+    // and off centre the height is larger than the centred formula's
+    expect(b.height).toBeGreaterThan(fracAt(40, len(sub(centre, cam))));
+    // the hero's own height, centred, matches too
+    const hb = screenBox(cam, target, hero.pos, hero.r, LANDSCAPE);
+    expect(Math.abs(hb.height - bruteImage(cam, target, hero.pos, hero.r, LANDSCAPE).height)).toBeLessThan(0.002);
+  });
+
+  it('a sphere wholly behind the camera is not on screen', () => {
+    const centre = inView(cam, ax, 0, 0, -300);
+    expect(bruteImage(cam, target, centre, 50, LANDSCAPE).height).toBeNull();
+    expect(screenBox(cam, target, centre, 50, LANDSCAPE).onScreen).toBe(false);
+  });
+
+  it('a sphere straddling the camera plane: on screen inside the frustum, not outside', () => {
+    const inside = inView(cam, ax, 0, 0, 10);
+    expect(bruteImage(cam, target, inside, 50, LANDSCAPE).inFrame).toBe(true);
+    expect(screenBox(cam, target, inside, 50, LANDSCAPE)).toMatchObject({ crossing: true, onScreen: true });
+    const outside = inView(cam, ax, 300, 0, 10);
+    expect(bruteImage(cam, target, outside, 50, LANDSCAPE).inFrame).toBe(false);
+    expect(screenBox(cam, target, outside, 50, LANDSCAPE)).toMatchObject({ crossing: true, onScreen: false });
   });
 });
 
@@ -377,6 +481,106 @@ describe('synthetic fields', () => {
     expect(plain.candidate.el).not.toBe(20);
     expect(grown.rivals).toEqual([]);
     expect(grown.candidate.el).toBe(20);
+  });
+
+  it('with back, the smaller of way in and way back decides', () => {
+    // A: the best way in but a worse way back; B: a slightly worse way in
+    // and a better minimum of the two. Without back A wins, with back B.
+    const hero = { pos: [0, 0, 0], r: 50 };
+    const from = [0, 0, 1000];
+    const back = { to: [-700, 250, 800], toTarget: [0, 0, 0], arrive: [-1, 0, 0.2] };
+    const sIn = { pos: [0, 0, 600], r: 20 };
+    // a second sphere on the way back of the seat that wins without back
+    const first = heroSeat({ hero, from, spheres: [sIn] });
+    const mid = travelPath({
+      from: first.pos, fromTarget: first.target, to: back.to, toTarget: back.toTarget, spheres: [sIn], arrive: back.arrive,
+    }).at(0.5).pos;
+    const spheres = [sIn, { pos: mid, r: 20 }];
+    const A = heroSeat({ hero, from, spheres });
+    const B = heroSeat({ hero, from, spheres, back });
+    expect(A.backPath).toBeUndefined();
+    expect(B.candidate).not.toEqual(A.candidate);
+    const aBack = travelPath({
+      from: A.pos, fromTarget: A.target, to: back.to, toTarget: back.toTarget, spheres, arrive: back.arrive,
+    }).clearance;
+    expect(A.clearance).toBeGreaterThan(B.clearance); // A has the better way in
+    expect(Math.min(B.clearance, B.backClearance)).toBeGreaterThan(Math.min(A.clearance, aBack));
+    expect(B.backClearance).toBe(B.backPath.clearance);
+    expect(B.backPath.at(0).pos).toEqual(B.pos);
+    expect(B.backPath.at(1).pos).toEqual(back.to);
+  });
+
+  it('blockers count before rivals', () => {
+    // The sphere above and behind the hero is a rival unless the seat looks
+    // down 20 degrees; a pebble in front of every +20 seat blocks those.
+    // Fewest blockers first gives a seat with a rival; rivals first would
+    // give a blocked +20 seat.
+    const hero = { pos: [0, 0, 0], r: 50 };
+    const from = [0, 0, 1000];
+    const dist = seatDistance(hero.r, HERO_FRAC);
+    const pebbles = AZS.map((az) => ({ pos: scale(candDir(az, 20), dist / 2), r: 2 }));
+    const spheres = [{ pos: [0, 250, -300], r: 80 }, ...pebbles];
+    const cands = candidateSeats(hero, from, spheres, false, LANDSCAPE);
+    const rivalFree = cands.filter((c) => c.rivals === 0);
+    expect(rivalFree.length).toBeGreaterThan(0);
+    expect(rivalFree.every((c) => c.blockers > 0)).toBe(true);
+    expect(cands.some((c) => c.blockers === 0)).toBe(true);
+    const seat = heroSeat({ hero, from, spheres, aspect: LANDSCAPE });
+    expect(seat.blockers).toEqual([]);
+    expect(seat.rivals).toEqual([0]);
+    expect(seat.candidate.el).not.toBe(20);
+  });
+
+  // Only the base seat is free of blockers (a pebble at every other seat of
+  // a big hero). Two big spheres far behind: sphere 0 on the right with its
+  // inner edge just inside a frame `aspect` wide, sphere 1 on the left with
+  // its inner edge just outside it. The base seat's rivals pin the aspect in
+  // use from both sides: [0] at `aspect`, [] narrower, [0, 1] wider.
+  function edgeField(portrait, aspect) {
+    const hero = { pos: [0, 0, 0], r: 500 };
+    const from = [0, 0, 20000];
+    const cands = candidateSeats(hero, from, [], portrait, aspect);
+    const base = cands[0];
+    const ax = viewAxes(base.pos, base.target);
+    const R = 1500, Z = 6000;
+    // inner edge (brute force) of a sphere centred at view x = sign * x
+    const innerEdge = (x, sign) => {
+      const c = inView(base.pos, ax, sign * x, 0, Z);
+      let m = Infinity;
+      for (const u of PTS_FINE) {
+        const p = project(base.pos, base.target, plus(c, scale(u, R)));
+        if (p.depth > 0) m = Math.min(m, sign * p.x);
+      }
+      return m;
+    };
+    const place = (want, sign) => {
+      let lo = 0, hi = 20000;
+      for (let k = 0; k < 60; k++) { const mid = (lo + hi) / 2; if (innerEdge(mid, sign) < want) lo = mid; else hi = mid; }
+      return { pos: inView(base.pos, ax, sign * lo, 0, Z), r: R };
+    };
+    const spheres = [place(aspect / 2 - 0.005, 1), place(aspect / 2 + 0.005, -1)];
+    for (const c of cands.slice(1)) spheres.push({ pos: c.pos, r: 5 });
+    return { hero, from, spheres };
+  }
+
+  it('the landscape default aspect is 1.6', () => {
+    const f = edgeField(false, 1.6);
+    const def = heroSeat({ ...f });
+    expect(def.candidate).toEqual({ az: 0, el: 0 });
+    expect(def.rivals).toEqual([0]);
+    expect(heroSeat({ ...f, aspect: 1.6 }).rivals).toEqual([0]);
+    expect(heroSeat({ ...f, aspect: 1.58 }).rivals).toEqual([]);
+    expect(heroSeat({ ...f, aspect: 1.62 }).rivals).toEqual([0, 1]);
+  });
+
+  it('the portrait default aspect is 0.46', () => {
+    const f = edgeField(true, 0.46);
+    const def = heroSeat({ ...f, portrait: true });
+    expect(def.candidate).toEqual({ az: 0, el: 0 });
+    expect(def.rivals).toEqual([0]);
+    expect(heroSeat({ ...f, portrait: true, aspect: 0.46 }).rivals).toEqual([0]);
+    expect(heroSeat({ ...f, portrait: true, aspect: 0.44 }).rivals).toEqual([]);
+    expect(heroSeat({ ...f, portrait: true, aspect: 0.48 }).rivals).toEqual([0, 1]);
   });
 
   it('a tie goes to the earliest candidate', () => {

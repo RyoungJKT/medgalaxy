@@ -178,62 +178,78 @@ function blockersAt(cam, heroPos, heroR, dist, spheres) {
   return out;
 }
 
-// Height on screen, in frame heights, of a sphere seen from `cam` looking at
-// `target`: the projected distance between its top and bottom silhouette
-// points (the tangent points in the plane of the line of sight to its centre
-// and the camera's up axis). Infinity when the camera is inside it or a
-// silhouette point is not in front of the camera.
-function screenHeight(cam, target, centre, r, cb) {
-  const toC = sub(centre, cam);
-  const d = len(toC);
-  if (d <= r) return Infinity;
-  const w = mul(toC, 1 / d);
-  let u = sub(cb.up, mul(w, dot(cb.up, w)));
-  if (len(u) < 1e-9) return Infinity;
-  u = norm(u);
-  const a = Math.asin(r / d);
-  const t = Math.sqrt(d * d - r * r);
-  const ca = Math.cos(a) * t, sa = Math.sin(a) * t;
-  const top = add(cam, add(mul(w, ca), mul(u, sa)));
-  const bottom = add(cam, add(mul(w, ca), mul(u, -sa)));
-  const pt = project(cam, target, top), pb = project(cam, target, bottom);
-  if (!(pt.depth > 0) || !(pb.depth > 0)) return Infinity;
-  return pb.y - pt.y;
+// Extent of a sphere's image along one view axis, for a sphere wholly in
+// front of the camera (z > r): the two tangent lines from the camera, in
+// tan units (offset over depth).
+function extent(c, z, r) {
+  const k = r * Math.sqrt(c * c + z * z - r * r);
+  const den = z * z - r * r;
+  return [(c * z - k) / den, (c * z + k) / den];
 }
 
-// Spheres at least partly inside the frame (1 frame height tall, `aspect`
-// frame heights wide) taller on screen than RIVAL times the hero. Each
-// sphere is measured at `rShown` (the radius drawn in the hold) when given,
-// else at `r`; the hero at its `r`.
+/**
+ * Where a sphere's image falls in the frame of a camera at `cam` looking at
+ * `target` (world up (0, 1, 0)), in frame heights from the frame centre.
+ *
+ * - Wholly in front of the camera (depth of the centre above r): the exact
+ *   bounds of the image along each axis. `box` is `{ x: [lo, hi], y: [lo,
+ *   hi] }` with y up, `height` is the vertical extent, and `onScreen` says
+ *   whether the box overlaps the frame (1 high, `aspect` wide).
+ * - Crossing the camera plane (depth in (-r, r]): `crossing` is true,
+ *   `height` and `box` are null, and `onScreen` says whether the sphere
+ *   meets the view frustum (its centre is no farther than r outside each of
+ *   the four side planes).
+ * - Wholly behind (depth at or below -r): not on screen.
+ */
+export function screenBox(cam, target, centre, r, aspect, fovDeg = FOV_DEG) {
+  const { fwd, right, up } = basis(cam, target);
+  const rel = sub(centre, cam);
+  const x = dot(rel, right), y = dot(rel, up), z = dot(rel, fwd);
+  const t = halfTan(fovDeg);
+  if (z <= -r) return { onScreen: false, crossing: false, height: null, box: null };
+  if (z <= r) {
+    const hv = Math.atan(t), hh = Math.atan(t * aspect);
+    const sv = Math.sin(hv), cv = Math.cos(hv), sh = Math.sin(hh), ch = Math.cos(hh);
+    const inside = z * sv - y * cv >= -r && z * sv + y * cv >= -r
+      && z * sh - x * ch >= -r && z * sh + x * ch >= -r;
+    return { onScreen: inside, crossing: true, height: null, box: null };
+  }
+  const s = 1 / (2 * t);
+  const [ylo, yhi] = extent(y, z, r).map((v) => v * s);
+  const [xlo, xhi] = extent(x, z, r).map((v) => v * s);
+  const half = aspect / 2;
+  const onScreen = ylo < 0.5 && yhi > -0.5 && xlo < half && xhi > -half;
+  return { onScreen, crossing: false, height: yhi - ylo, box: { x: [xlo, xhi], y: [ylo, yhi] } };
+}
+
+// Spheres on screen that are taller than RIVAL times the hero, or that cross
+// the camera plane inside the view. Each sphere is measured at `rShown` (the
+// radius drawn in the hold) when given, else at `r`; the hero at its `r`.
 function rivalsAt(cam, target, heroPos, heroR, spheres, aspect) {
-  const cb = basis(cam, target);
-  const heroH = screenHeight(cam, target, heroPos, heroR, cb);
+  const heroH = screenBox(cam, target, heroPos, heroR, aspect).height;
   const out = [];
   for (let i = 0; i < spheres.length; i++) {
     const o = spheres[i];
-    const c = project(cam, target, o.pos);
-    if (!(c.depth > 0)) continue;
-    const h = screenHeight(cam, target, o.pos, o.rShown ?? o.r, cb);
-    if (!(h > RIVAL * heroH)) continue;
-    const dx = Math.max(Math.abs(c.x) - aspect / 2, 0);
-    const dy = Math.max(-c.y, c.y - 1, 0);
-    if (Math.hypot(dx, dy) < h / 2) out.push(i);
+    const b = screenBox(cam, target, o.pos, o.rShown ?? o.r, aspect);
+    if (b.onScreen && (b.crossing || b.height > RIVAL * heroH)) out.push(i);
   }
   return out;
 }
 
-// Candidate a beats b: fewer blockers, then fewer rivals, then a way in that
-// reaches CLEAR_MIN, then more clearance. A full tie keeps the earlier one.
-function better(a, b) {
-  if (a.blockers.length !== b.blockers.length) return a.blockers.length < b.blockers.length;
-  if (a.rivals.length !== b.rivals.length) return a.rivals.length < b.rivals.length;
-  const ar = a.clearance >= CLEAR_MIN, br = b.clearance >= CLEAR_MIN;
-  if (ar !== br) return ar;
-  return a.clearance > b.clearance;
-}
+const fewer = (a, b) => (a.blockers.length !== b.blockers.length
+  ? a.blockers.length - b.blockers.length
+  : a.rivals.length - b.rivals.length);
 
 /**
  * The seat that frames the hero.
+ *
+ * Candidates are the base direction (from the hero towards `from`) turned by
+ * azimuth 0, +15, -15, +30, -30 degrees and, inside each, elevation 0, +10,
+ * -10, +20, -20. The choice: fewest blockers; then fewest rivals; then a
+ * clearance that reaches CLEAR_MIN; then the largest clearance; the earliest
+ * candidate wins a full tie. The clearance is the way in's, or, when `back`
+ * is given, the smaller of the way in's and the way back's. Paths are only
+ * computed for the candidates tied best on blockers and rivals.
  *
  * @param {object} o
  * @param {{pos: number[], r: number}} o.hero The hero's centre and radius.
@@ -244,18 +260,21 @@ function better(a, b) {
  * @param {number[]} [o.fromTarget=[0,0,0]] What it looks at there.
  * @param {{pos: number[], r: number, rShown?: number}[]} [o.spheres] Every
  *   other disease. `r` (the largest it is during the trip) is used for
- *   blockers, clearance and the path; `rShown` (the radius drawn in the
- *   hold), when given, is used instead of `r` for rivals only: their height
- *   on screen and whether their disc overlaps the frame.
+ *   blockers, clearance and the paths; `rShown` (the radius drawn in the
+ *   hold), when given, is used instead of `r` for rivals only.
+ * @param {{to: number[], toTarget: number[], arrive?: number[]}} [o.back] The
+ *   way back after the hold: where the camera goes, what it looks at there,
+ *   and the direction it arrives in (passed to travelPath).
  * @param {boolean} [o.portrait=false]
  * @param {number} [o.aspect] Frame width over height; 1.6 landscape, 0.46
  *   portrait when absent.
- * @returns {{pos, target, dist, blockers, rivals, clearance, path, candidate}}
- *   The chosen seat, its look-at target, its distance to the hero, the
- *   indices of its blockers and its rivals in `spheres`, the clearance of the
- *   way in, that path, and the candidate's offsets `{ az, el }` in degrees.
+ * @returns {{pos, target, dist, blockers, rivals, clearance, path, candidate,
+ *   backPath?, backClearance?}} The chosen seat, its look-at target, its
+ *   distance to the hero, the indices of its blockers and its rivals in
+ *   `spheres`, the way in's clearance and path, the candidate's offsets
+ *   `{ az, el }` in degrees, and with `back` the way back and its clearance.
  */
-export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarget = [0, 0, 0], aspect }) {
+export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarget = [0, 0, 0], aspect, back }) {
   const frameAspect = aspect > 0 ? aspect : portrait ? ASPECT_PORTRAIT : ASPECT_LANDSCAPE;
   const frac = portrait ? HERO_FRAC_PORTRAIT : HERO_FRAC;
   const yFrac = portrait ? HERO_Y_PORTRAIT : HERO_Y;
@@ -263,7 +282,8 @@ export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarge
   const base = norm(sub(from, hero.pos));
   const shift = (0.5 - yFrac) * 2 * halfTan(FOV_DEG) * dist;
 
-  let best = null;
+  // Blockers and rivals for every candidate (cheap).
+  const cands = [];
   for (const az of SEAT_AZ) {
     for (const el of SEAT_EL) {
       const dir = turn(base, az, el);
@@ -272,19 +292,58 @@ export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarge
       const { up } = basis(pos, hero.pos);
       const target = sub(hero.pos, mul(up, shift));
       const rivals = rivalsAt(pos, target, hero.pos, hero.r, spheres, frameAspect);
-      const path = travelPath({ from, fromTarget, to: pos, toTarget: target, spheres });
-      const cand = { pos, target, dist, blockers, rivals, az, el, path, clearance: path.clearance };
-      if (!best || better(cand, best)) best = cand;
+      cands.push({ pos, target, blockers, rivals, az, el });
     }
   }
-  return {
+  let top = cands[0];
+  for (const c of cands) if (fewer(c, top) < 0) top = c;
+
+  // Paths only for the candidates tied best on blockers and rivals.
+  const tied = [];
+  cands.forEach((c, idx) => {
+    if (fewer(c, top) !== 0) return;
+    c.idx = idx;
+    c.path = travelPath({ from, fromTarget, to: c.pos, toTarget: c.target, spheres });
+    c.score = c.path.clearance;
+    tied.push(c);
+  });
+  // a beats b: reaches CLEAR_MIN when b does not, else more clearance; an
+  // exact tie goes to the earlier candidate
+  const beats = (sa, ia, sb, ib) => {
+    const ra = sa >= CLEAR_MIN, rb = sb >= CLEAR_MIN;
+    if (ra !== rb) return ra;
+    return sa > sb || (sa === sb && ia < ib);
+  };
+  let best = null;
+  if (!back) {
+    for (const c of tied) if (!best || beats(c.score, c.idx, best.score, best.idx)) best = c;
+  } else {
+    // The score is min(way in, way back), never above the way in, so a
+    // candidate whose way in alone cannot beat the best so far is skipped
+    // without its way back. Best ways in first.
+    const order = [...tied].sort((a, b) => b.score - a.score || a.idx - b.idx);
+    for (const c of order) {
+      if (best && !beats(c.score, c.idx, best.score, best.idx)) continue;
+      c.backPath = travelPath({
+        from: c.pos, fromTarget: c.target, to: back.to, toTarget: back.toTarget, spheres, arrive: back.arrive,
+      });
+      c.score = Math.min(c.score, c.backPath.clearance);
+      if (!best || beats(c.score, c.idx, best.score, best.idx)) best = c;
+    }
+  }
+  const out = {
     pos: best.pos,
     target: best.target,
-    dist: best.dist,
+    dist,
     blockers: best.blockers,
     rivals: best.rivals,
-    clearance: best.clearance,
+    clearance: best.path.clearance,
     path: best.path,
     candidate: { az: best.az, el: best.el },
   };
+  if (back) {
+    out.backPath = best.backPath;
+    out.backClearance = best.backPath.clearance;
+  }
+  return out;
 }
