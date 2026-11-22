@@ -22,14 +22,32 @@ html, body, #root {
   .legend-key-more { display: none; }
 }
 
-/* The legend's "Replay the opening" link is left out where its extra item
-   would make the row taller than it is without it. Measured in task 6 from
-   768 to 1960px wide, edges to 2px: it grew up to 1028px, from 1626 to about
-   1720px in the Papers view and from about 1800 to 1910px in the Mortality
-   view. Each band below has 11 to 19px of margin. The edges follow the width
-   of the row's text (the data line, the counts), so a change to that text
-   needs them measured again. The Methodology panel's foot carries the link
-   at every width. */
-@media (max-width: 1039px), (min-width: 1610px) and (max-width: 1929px) {
+/* "Replay the opening" (legend bar and Methodology panel) is a button drawn
+   as the text link it reads as: no border, no background, the inherited
+   font, underlined, and an outline only on keyboard focus. */
+.mg-textlink {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mg-textlink:focus { outline: none; }
+.mg-textlink:focus-visible { outline: 1px solid #94a3b8; outline-offset: 2px; }
+
+/* The legend's replay button is left out at 1039px and narrower, where its
+   extra item would take the bar past 43px (measured in task 6: it grew there
+   up to 1028px, 43 to 56.5 or 56.5 to 70px). From 1040px up it shows at every
+   width: at 1610 to 1929px it takes the bar from one row (29.5px) to two
+   (43px), the height the bar already has at 1040 to 1608px, which the
+   controller allowed; the button is hidden while the rail is up, so the
+   bar the rail is tuned against never changes. The edge follows the width of
+   the row's text (the data line, the counts), so a change to that text needs
+   it measured again. The Methodology panel carries the link at every width. */
+@media (max-width: 1039px) {
   .legend-replay { display: none; }
 }

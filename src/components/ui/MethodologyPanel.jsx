@@ -351,10 +351,12 @@ export default function MethodologyPanel() {
 
           {/* 7. The opening film, played again (it is skipped once seen). */}
           <div style={{ marginTop: 20 }}>
-            <span
+            <button
+              type="button"
+              className="mg-textlink"
               onClick={replayOpening}
-              style={{ ...SP, marginBottom: 0, cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 }}
-            >Replay the opening</span>
+              style={{ color: SP.color, fontSize: SP.fontSize, lineHeight: SP.lineHeight }}
+            >Replay the opening</button>
           </div>
 
         </div>

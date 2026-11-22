@@ -103,15 +103,17 @@ export default function Legend() {
         >Methodology</span>
       )}
       {/* Same style and the same gate as Methodology. Where the extra item
-          would make the row taller than it was (measured in task 6), a width
-          rule in index.css (.legend-replay) leaves it out; the panel's foot
-          carries the same link at every width. */}
+          would take the bar past 43px (1039px and narrower, measured in task
+          6), a width rule in index.css (.legend-replay) leaves it out; the
+          panel's foot carries the same link at every width. A real button
+          (keyboard and role), styled as a text link by .mg-textlink. */}
       {!mob && !railUp && (
-        <span
-          className="legend-replay"
+        <button
+          type="button"
+          className="mg-textlink legend-replay"
           onClick={replayOpening}
-          style={{ pointerEvents: 'auto', cursor: 'pointer', color: '#94a3b8', textDecoration: 'underline', textUnderlineOffset: 2 }}
-        >Replay the opening</span>
+          style={{ pointerEvents: 'auto', color: '#94a3b8' }}
+        >Replay the opening</button>
       )}
       {/* The full desktop credit line (with the refresh date, both source
           names and the author credit) is well over 100 characters — even

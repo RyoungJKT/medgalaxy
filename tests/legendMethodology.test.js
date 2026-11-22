@@ -76,7 +76,7 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
     }
   });
 
-  it('adds exactly two items while the rail is down: Methodology and Replay the opening, both gated on the rail', () => {
+  it('adds exactly two items while the rail is down: Methodology (a span) and the Replay the opening button, both gated on the rail', () => {
     // The two states that matter: with the rail up the row is exactly what it
     // was before either link existed, and the two links (Methodology, then
     // Replay the opening) are the only difference when it is down.
@@ -85,8 +85,9 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
     // The key's inner legend-key-more spans depend on the view (the rail's own
     // key has one item, the others two or three), so they are left out of the
     // count; they are not row items.
-    const spans = (h) => (h.replace(/<span class="legend-key-more"/g, '').match(/<span/g) || []).length;
-    expect(spans(down) - spans(up)).toBe(2);
+    // The replay link is a <button>, so buttons count as row items too.
+    const items = (h) => (h.replace(/<span class="legend-key-more"/g, '').match(/<span|<button/g) || []).length;
+    expect(items(down) - items(up)).toBe(2);
     expect(down).toContain('Replay the opening');
     expect(up).not.toContain('Replay the opening');
   });

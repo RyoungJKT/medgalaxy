@@ -41,12 +41,20 @@ export default function LandingOverlay() {
   const [exiting, setExiting] = useState(false);
   const [gone, setGone] = useState(false);
   const pressed = useRef(false);
+  const rootRef = useRef(null);
+  // Set by the first key press on the title. The ring is drawn only then: the
+  // mount focus below would otherwise count as keyboard focus in Chrome and
+  // show the ring to a mouse visitor who has pressed nothing.
+  const [keyed, setKeyed] = useState(false);
   const mob = isMob();
 
   // Reduced motion: no title and no fly-in; the film starts at once (in its
   // own reduced form).
+  // Guarded by the same ref as the click, so a second effect run (React's
+  // development double mount) does not call them twice.
   useEffect(() => {
-    if (!reducedMotion()) return;
+    if (!reducedMotion() || pressed.current) return;
+    pressed.current = true;
     const s = useStore.getState();
     s.skipIntro();
     s.startFilm();
@@ -65,7 +73,15 @@ export default function LandingOverlay() {
 
   useEffect(() => {
     if (!up || leaving) return undefined;
+    // Only for a keyboard user who has focused nothing (focus on the body)
+    // or has focused the title itself: Enter and Space on any other control
+    // stay that control's.
     const onKey = (e) => {
+      const t = e.target;
+      const doc = typeof document !== 'undefined' ? document : null;
+      const free = !t || t === rootRef.current || t === window ||
+        (doc && (t === doc || t === doc.body || t === doc.documentElement));
+      if (!free) return;
       if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
         if (typeof e.preventDefault === 'function') e.preventDefault();
         begin();
@@ -74,6 +90,25 @@ export default function LandingOverlay() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [up, leaving, begin]);
+
+  // While the title is up it is the only control a visitor can see, so it
+  // takes the focus on mount: Enter or Space then starts the film at once.
+  // When it goes, focus is not moved by hand; the node unmounts and the
+  // browser puts focus back on the body.
+  useEffect(() => {
+    if (!up) return;
+    const el = rootRef.current;
+    if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+  }, [up]);
+
+  // Tab and Shift+Tab stay on the title, so focus cannot reach the header,
+  // filter or legend controls hidden behind it.
+  const onRootKey = useCallback((e) => {
+    setKeyed(true);
+    if (e.key === 'Tab' && !pressed.current) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+    }
+  }, []);
 
   // Unmount once the fade has run.
   useEffect(() => {
@@ -86,16 +121,23 @@ export default function LandingOverlay() {
 
   return (
     <div
+      ref={rootRef}
+      data-title-root=""
+      data-keyed={keyed ? '' : undefined}
+      onKeyDown={onRootKey}
+      role="button"
+      tabIndex={leaving ? -1 : 0}
+      aria-label="Begin: The Cartography of Human Disease"
       onClick={begin}
       style={{
-        position: 'absolute', inset: 0, zIndex: 200,
+        position: 'absolute', inset: 0, zIndex: 200, outline: 'none',
         cursor: leaving ? 'default' : 'pointer',
         transition: `opacity ${DUR.mid}ms ease`,
         opacity: leaving ? 0 : 1,
         pointerEvents: leaving ? 'none' : 'auto',
       }}
     >
-      <div style={{
+      <div data-title-block="" style={{
         position: 'absolute',
         left: mob ? '6vw' : '8vw',
         top: '50%',
@@ -137,7 +179,7 @@ export default function LandingOverlay() {
           fontFamily: "'IBM Plex Mono', monospace",
           fontSize: mob ? 12 : 15,
           fontWeight: 400,
-          color: 'rgba(148,163,184,0.85)',
+          color: '#94a3b8',
           letterSpacing: '0.04em',
           margin: 0,
           marginTop: mob ? 20 : 28,
@@ -147,14 +189,15 @@ export default function LandingOverlay() {
           Papers, deaths, and what the world overlooks
         </p>
 
-        {/* Prompt. Its pulse trough is set so the line holds 4.5 to 1 over
-            the scrim at the dimmest point. */}
+        {/* Prompt. The subtitle's colour, pulsing from full down to a trough
+            (0.82) that still holds 4.5 to 1 over the scrim, so it is never
+            brighter than the subtitle. */}
         <p style={{
           position: 'relative',
           fontFamily: "'IBM Plex Mono', monospace",
           fontSize: mob ? 10 : 12,
           fontWeight: 400,
-          color: 'rgb(176,188,204)',
+          color: '#94a3b8',
           letterSpacing: '0.06em',
           margin: 0,
           marginTop: mob ? 36 : 52,
@@ -172,7 +215,12 @@ export default function LandingOverlay() {
         }
         @keyframes landingPulse {
           0%, 100% { opacity: 1; }
-          50% { opacity: 0.8; }
+          50% { opacity: 0.82; }
+        }
+        [data-title-block] { outline: none; }
+        [data-title-root][data-keyed]:focus-visible [data-title-block] {
+          outline: 1px solid #94a3b8;
+          outline-offset: 16px;
         }
       `}</style>
     </div>
