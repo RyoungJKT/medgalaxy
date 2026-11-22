@@ -64,7 +64,7 @@ function UnitLabel({ unit }) {
     <span
       style={{
         position: 'relative', display: 'inline-block', marginLeft: 8,
-        whiteSpace: 'nowrap', fontSize: 11, fontWeight: 400, color: '#94a3b8',
+        whiteSpace: 'nowrap', fontSize: 'clamp(12px, 1.2vw, 15px)', fontWeight: 400, color: '#cbd5e1',
       }}
     >
       <span
@@ -103,7 +103,7 @@ export default function Odometer({ value, unit }) {
         fontFamily: "'IBM Plex Mono', monospace",
       }}
     >
-      <span style={{ display: 'inline-flex', fontWeight: 600, color: '#ffffff', fontSize: 'clamp(22px, 3.4vw, 36px)', lineHeight: 1 }}>
+      <span style={{ display: 'inline-flex', fontWeight: 600, color: '#ffffff', fontSize: 'clamp(26px, 3.6vw, 44px)', lineHeight: 1 }}>
         {digits.map((ch, i) => {
           // Key by distance-from-the-right (place value) so the low-order
           // columns keep their identity as the digit count grows or shrinks.

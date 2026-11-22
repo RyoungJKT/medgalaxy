@@ -85,13 +85,17 @@ export default function OvertureMicroLabels() {
     // the sentence at the one moment that matters. Cached until the node goes
     // away (the caption unmounts between beats).
     let capEl = null;
-    const captionTop = (rc) => {
+    let capRect = null;
+    // Returns the caption block's top edge in canvas coordinates, or null when
+    // no block is up (desktop). On a phone with no block yet, the fallback band.
+    const captionTop = (rc, phone) => {
+      capRect = null;
       if (!capEl || !capEl.isConnected) capEl = document.querySelector('[data-mg-overture-caption]');
       if (capEl) {
         const r = capEl.getBoundingClientRect();
-        if (r.height > 0) return r.top;
+        if (r.height > 0) { capRect = r; return r.top - rc.top; }
       }
-      return rc.height - MOB_CAPTION_BAND;
+      return phone ? rc.height - MOB_CAPTION_BAND : null;
     };
 
     function update() {
@@ -148,7 +152,14 @@ export default function OvertureMicroLabels() {
 
         const sx = (pv.x * 0.5 + 0.5) * rc.width;
         const sy = (-pv.y * 0.5 + 0.5) * rc.height;
-        const screenR = nR(diseases[i].papers) * rc.height / (2 * nodeDist * tanHalfFov);
+        // The radius the sphere is drawn with this frame (nodeFrame row 0), so
+        // the label clears a sphere that has grown to its deaths size. The
+        // papers radius is only the fallback before the sphere pass has
+        // written a frame.
+        const nf = sceneRefs.nodeFrame;
+        const drawn = nf && nf.data ? nf.data[i * 4 + 3] : 0;
+        const worldR = drawn > 0 ? drawn : nR(diseases[i].papers);
+        const screenR = worldR * rc.height / (2 * nodeDist * tanHalfFov);
         const w = el.offsetWidth || 200;
 
         // Sit beside the giant, reading outward from the middle of the frame:
@@ -174,11 +185,21 @@ export default function OvertureMicroLabels() {
           left = Math.max(12, Math.min(rc.width - 12 - w, outward[0]));
           while (placed.some((p) => hits(p, left, top, w))) top += ROW;
         }
-        // The phone's one rule: never on the sentence. A label whose node sits
-        // low in the frame rides up to the sheet's edge rather than over it.
-        if (mob) {
-          const ceilTop = captionTop(rc) - CAPTION_GAP - ROW;
-          if (top > ceilTop) top = ceilTop;
+        // Never on the words: where the label would touch the caption block
+        // (the sentence or the counter), it moves above its sphere, and if the
+        // sphere itself sits behind the words, up to the block's top edge.
+        const capTop = captionTop(rc, mob);
+        if (capTop !== null) {
+          const cr = capRect;
+          const clash = (t, l) => cr
+            ? (l < cr.right - rc.left + GAP && l + w > cr.left - rc.left - GAP
+              && t + ROW > cr.top - rc.top - CAPTION_GAP && t < cr.bottom - rc.top)
+            : t + ROW > capTop - CAPTION_GAP;
+          if (clash(top, left)) {
+            top = sy - screenR - GAP - ROW;
+            left = Math.max(12, Math.min(rc.width - 12 - w, sx - w / 2));
+            if (clash(top, left)) top = capTop - CAPTION_GAP - ROW;
+          }
         }
 
         if (on) placed.push({ x: left, y: top, w });

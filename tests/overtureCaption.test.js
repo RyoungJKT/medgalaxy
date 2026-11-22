@@ -1,0 +1,149 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, it, expect, vi } from 'vitest';
+import Reconciler from 'react-reconciler';
+
+// The film's captions: no box, a shade behind them, two sentence lines and one
+// data line at most, a surviving line keeps its DOM node.
+let mockState;
+vi.mock('../src/store', () => ({
+  default: (selector) => selector(mockState),
+}));
+
+const { default: OvertureCaption } = await import('../src/components/ui/OvertureCaption.jsx');
+
+const HERO = 'Sepsis kills 11 million people a year.';
+const EVERY = 'That is one person every 3 seconds.';
+const DIES = 'But this is who actually dies.';
+const odometer = { from: 1000, fromUnit: 'papers', to: 2000000, toUnit: 'deaths every year' };
+
+function html(caption, active = true) {
+  mockState = { overtureActive: active, overtureCaption: caption };
+  return renderToStaticMarkup(React.createElement(OvertureCaption));
+}
+// The opening tag of the element carrying a marker attribute.
+function tagOf(markup, attr) {
+  const m = markup.match(new RegExp(`<div[^>]*${attr}[^>]*>`));
+  return m ? m[0] : null;
+}
+const lineCount = (markup) => (markup.match(/class="mg-overture-line"/g) || []).length;
+
+describe('OvertureCaption', () => {
+  it('two lines and a counter: two sentences, one counter, no data line', () => {
+    const out = html({ lines: [DIES, HERO], data: 'ignored data line', odometer, heroLine: 1 });
+    expect(out).toContain(DIES);
+    expect(out).toContain(HERO);
+    expect(out).not.toContain('ignored data line');
+    expect(out).toContain('papers');                 // the counter's unit label
+    expect(lineCount(out)).toBe(2);
+  });
+
+  it('three lines: the last two are drawn', () => {
+    const out = html({ lines: [DIES, HERO, EVERY], odometer });
+    expect(out).not.toContain(DIES);
+    expect(out).toContain(HERO);
+    expect(out).toContain(EVERY);
+    expect(lineCount(out)).toBe(2);
+  });
+
+  it('a data line and no counter draws the data line, never more than one', () => {
+    const out = html({ lines: ['A', 'B', 'C'], data: '153 diseases, sized by research papers on record.' });
+    expect(out).toContain('153 diseases');
+    expect(lineCount(out)).toBe(3);                   // two sentences plus the data line
+  });
+
+  it('the last line leads (large) and the earlier one is small', () => {
+    const out = html({ lines: [HERO, EVERY] });
+    const earlier = out.match(new RegExp(`<div[^>]*>${HERO}</div>`))[0];
+    const lead = out.match(new RegExp(`<div[^>]*>${EVERY}</div>`))[0];
+    expect(lead).toContain('font-size:clamp(22px, 3vw, 40px)');
+    expect(lead).toContain('font-weight:500');
+    expect(lead).toContain('color:#f1f5f9');
+    expect(earlier).toContain('font-size:clamp(16px, 2vw, 24px)');
+    expect(earlier).toContain('font-weight:400');
+    expect(earlier).toContain('color:#cbd5e1');
+  });
+
+  it('the caption element has no box', () => {
+    const tag = tagOf(html({ lines: [HERO], odometer }), 'data-mg-overture-caption');
+    expect(tag).not.toBeNull();
+    expect(tag).not.toMatch(/background|border|box-shadow|backdrop-filter/i);
+    expect(tag).toContain('width:max-content');
+    expect(tag).toContain('z-index:46');
+  });
+
+  it('the shade is present with a caption, absent without, and sits under the words', () => {
+    const on = html({ lines: [HERO] });
+    const shade = tagOf(on, 'data-mg-overture-shade');
+    expect(shade).not.toBeNull();
+    expect(shade).toContain('z-index:45');
+    expect(shade).toContain('height:42%');
+    expect(shade).toContain('pointer-events:none');
+    expect(shade).toContain('rgba(3, 4, 9, 0.82)');
+    expect(html(null)).toBe('');
+    expect(html(null, false)).not.toContain('data-mg-overture-shade');
+  });
+
+  it('reduced motion drops the rise and keeps the fade', () => {
+    const out = html({ lines: [HERO] });
+    expect(out).toContain('prefers-reduced-motion: reduce');
+    expect(out).toContain('overtureLineFade');
+  });
+});
+
+// A bare host so one component can be re-rendered and its nodes compared by reference.
+function mount(element) {
+  const host = {
+    supportsMutation: true, isPrimaryRenderer: false,
+    now: Date.now, scheduleTimeout: setTimeout, cancelTimeout: clearTimeout, noTimeout: -1,
+    createInstance: (type, props) => ({ type, props, children: [] }),
+    createTextInstance: (text) => ({ text }),
+    appendInitialChild: (p, c) => p.children.push(c),
+    finalizeInitialChildren: () => false,
+    prepareUpdate: () => true,
+    shouldSetTextContent: () => false,
+    getRootHostContext: () => ({}), getChildHostContext: (c) => c,
+    getPublicInstance: (i) => i,
+    prepareForCommit: () => null, resetAfterCommit: () => {},
+    preparePortalMount: () => {}, clearContainer: (c) => { c.children = []; },
+    appendChild: (p, c) => { p.children = p.children.filter((x) => x !== c); p.children.push(c); },
+    appendChildToContainer: (p, c) => { p.children = p.children.filter((x) => x !== c); p.children.push(c); },
+    insertBefore: (p, c, b) => { p.children = p.children.filter((x) => x !== c); p.children.splice(p.children.indexOf(b), 0, c); },
+    insertInContainerBefore: (p, c, b) => { p.children = p.children.filter((x) => x !== c); p.children.splice(p.children.indexOf(b), 0, c); },
+    removeChild: (p, c) => { p.children = p.children.filter((x) => x !== c); },
+    removeChildFromContainer: (p, c) => { p.children = p.children.filter((x) => x !== c); },
+    commitUpdate: (inst, _p, _t, _o, np) => { inst.props = np; },
+    commitTextUpdate: (t, _o, n) => { t.text = n; },
+    resetTextContent: () => {},
+    getCurrentEventPriority: () => 16, detachDeletedInstance: () => {},
+  };
+  const r = Reconciler(host);
+  const container = { children: [] };
+  const root = r.createContainer(container, 0, null, false, null, '', () => {}, null);
+  const render = (el) => r.updateContainer(el, root, null, () => {});
+  render(element);
+  return { container, render };
+}
+
+function find(node, pred, out = []) {
+  if (!node || node.text !== undefined) return out;
+  if (pred(node)) out.push(node);
+  node.children.forEach((c) => find(c, pred, out));
+  return out;
+}
+
+describe('OvertureCaption node identity', () => {
+  it('keeps the hero line node when the caption moves from [dies, hero] to [hero, every]', () => {
+    mockState = { overtureActive: true, overtureCaption: { lines: [DIES, HERO], odometer } };
+    const m = mount(React.createElement(OvertureCaption));
+    const heroNode = () => find({ children: m.container.children, type: 'root' }, (n) => n.type === 'div' && n.children.length === 1 && n.children[0].text === HERO)[0];
+    const before = heroNode();
+    expect(before).toBeTruthy();
+    mockState = { overtureActive: true, overtureCaption: { lines: [HERO, EVERY], odometer } };
+    m.render(React.createElement(OvertureCaption, { tick: 1 }));
+    const after = heroNode();
+    expect(after).toBe(before);
+    // and it stepped down to the earlier-line size on the same node
+    expect(after.props.style.fontSize).toBe('clamp(16px, 2vw, 24px)');
+  });
+});

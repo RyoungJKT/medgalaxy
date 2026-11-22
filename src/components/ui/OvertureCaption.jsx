@@ -2,8 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import useStore from '../../store';
 import { isMob } from '../../utils/helpers';
 import Odometer from './Odometer';
+import { DUR } from '../../utils/motion';
 
 const EXIT_MS = 200;
+const IN_MS = 300;               // entrances
+const SHADE_STOP = 'rgba(3, 4, 9, 0.82)';
+const LEAD_SIZE = 'clamp(22px, 3vw, 40px)';
+const EARLIER_SIZE = 'clamp(16px, 2vw, 24px)';
+const DATA_SIZE = 'clamp(12px, 1.2vw, 15px)';
 
 // Drives Odometer through overtureCaption.odometer's from -> to values once,
 // on mount. Remounted per caption by the parent's key={captionKey}, so a new
@@ -21,109 +27,137 @@ function OdometerAnimated({ odometer }) {
   return <Odometer value={state.value} unit={state.unit} />;
 }
 
-// Follows the SpotlightCaption glass-card pattern (see docs/superpowers/plans/
-// reference/uiShell.md section 6) but centered lower-third with no kicker.
-// Renders from overtureActive / overtureCaption only; no beat logic lives
-// here, that belongs to the FSM that drives these store fields.
+// The film's words. No box: the sentence sits straight on the frame, over a
+// soft shade at the bottom edge (one full-width element, a vertical gradient,
+// no edge) that carries the contrast. Renders from overtureActive /
+// overtureCaption only; no beat logic lives here, that belongs to the FSM that
+// drives these store fields.
+// At most two sentence lines and one data line (the counter or the data line,
+// never both) are drawn, whatever the caption object holds.
 export default function OvertureCaption() {
   const overtureActive = useStore((s) => s.overtureActive ?? false);
   const overtureCaption = useStore((s) => s.overtureCaption ?? null);
   const active = overtureActive && !!overtureCaption;
 
   // Hold the last caption briefly after it goes inactive so the exit can
-  // play a plain fade instead of an instant unmount (typography spec: exit
-  // is a 200ms fade, no rise).
-  const [rendered, setRendered] = useState(active ? overtureCaption : null);
-  const [visible, setVisible] = useState(active);
+  // play a plain fade instead of an instant unmount (exit is a 200 ms fade,
+  // no rise). While active the caption is read straight from the store, so a
+  // changed caption is on screen in the same render.
+  const lastRef = useRef(null);
+  const [held, setHeld] = useState(null);
   const timerRef = useRef(null);
+  if (active) lastRef.current = overtureCaption;
 
   useEffect(() => {
     clearTimeout(timerRef.current);
     if (active) {
-      setRendered(overtureCaption);
-      setVisible(true);
-    } else if (rendered) {
-      setVisible(false);
-      timerRef.current = setTimeout(() => setRendered(null), EXIT_MS);
+      setHeld(null);
+    } else if (lastRef.current) {
+      setHeld(lastRef.current);
+      timerRef.current = setTimeout(() => { lastRef.current = null; setHeld(null); }, EXIT_MS);
     }
     return () => clearTimeout(timerRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, overtureCaption]);
 
+  const rendered = active ? overtureCaption : held;
   if (!rendered) return null;
+  const visible = active;
   const mob = isMob();
-  const { lines = [], data, odometer, heroLine = 0 } = rendered;
-  const captionKey = lines.join('\n');
+  const { lines: allLines = [], data, odometer } = rendered;
+  const lines = allLines.slice(-2);
+  const captionKey = allLines.join('\n');
+  const fade = visible ? 'none' : `opacity ${EXIT_MS}ms ease`;
 
   return (
-    <div
-      // Marked so the in-world micro-labels can measure the sheet and stay
-      // clear of it on a phone, where the caption owns the lower frame
-      // (OvertureMicroLabels, review gate round 2, P1 #6).
-      data-mg-overture-caption=""
-      style={{
-        position: 'absolute', bottom: mob ? 90 : 110, left: '50%', transform: 'translateX(-50%)',
-        zIndex: 46, background: 'rgba(10,16,30,0.95)', backdropFilter: 'blur(16px)',
-        border: '1px solid rgba(255,255,255,0.15)', borderRadius: 12,
-        padding: mob ? '14px 20px' : '18px 32px',
-        // Chromium's shrink-to-fit width for an absolutely positioned,
-        // auto-width box anchored by `left:50%` resolves to roughly half its
-        // containing block, not the content's natural width — invisible at
-        // 1440px (half is still wider than any caption line) but at 375px
-        // half is 187.5px, well under a line's own 85vw allowance, so the
-        // card clamped itself and wrapped short sentences to three lines
-        // (Task 17 mobile sweep, mob-film-caption: "Where the world's
-        // attention goes." wrapped 1 word per line). max-content sizes the
-        // card to its content; the lines' own maxWidth below still caps
-        // genuinely long captions.
-        width: 'max-content',
-        fontFamily: "'IBM Plex Mono', monospace", textAlign: 'center',
-        boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-        opacity: visible ? 1 : 0,
-        transition: visible ? 'none' : `opacity ${EXIT_MS}ms ease`,
-      }}
-    >
-      {lines.map((line, i) => (
-        // Keyed by text, not index: a line that survives a caption change (the
-        // thesis frame keeps "But this is who actually dies." while the hero
-        // line joins beneath it) keeps its DOM node, so it does not replay its
-        // entrance. It steps down to the lead style instead, on a sanctioned
-        // 240 ms, which is what gives the hero line the frame.
-        <div
-          key={line}
-          style={{
-            fontSize: i === heroLine ? 'clamp(20px, 3.2vw, 34px)' : 'clamp(14px, 1.9vw, 20px)',
-            fontWeight: i === heroLine ? 500 : 400,
-            color: i === heroLine ? '#e2e8f0' : '#94a3b8',
-            lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
-            marginBottom: i === heroLine ? 0 : 4,
-            transition: 'font-size 240ms ease, color 240ms ease',
-            animation: visible ? `overtureLineIn 300ms ease ${i * 90}ms forwards` : 'none',
-          }}
-        >
-          {line}
-        </div>
-      ))}
-      {odometer ? (
-        <div style={{ marginTop: 10 }}>
-          <OdometerAnimated key={captionKey} odometer={odometer} />
-        </div>
-      ) : data ? (
-        <div
-          style={{
-            fontSize: 11, color: '#94a3b8', marginTop: 8,
-            animation: visible ? `overtureLineIn 300ms ease ${lines.length * 90}ms forwards` : 'none',
-          }}
-        >
-          {data}
-        </div>
-      ) : null}
-      <style>{`
-        @keyframes overtureLineIn {
-          from { opacity: 0; transform: translateY(8px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-      `}</style>
-    </div>
+    <>
+      {/* The shade: no edge, clear at its top, fading in and out with the caption. */}
+      <div
+        data-mg-overture-shade=""
+        aria-hidden="true"
+        className="mg-overture-shade"
+        style={{
+          position: 'absolute', left: 0, right: 0, bottom: 0, height: '42%',
+          zIndex: 45, pointerEvents: 'none',
+          background: `linear-gradient(to top, ${SHADE_STOP} 0%, rgba(3, 4, 9, 0) 100%)`,
+          opacity: visible ? 1 : 0,
+          transition: fade,
+        }}
+      />
+      <div
+        // Marked so the in-world micro-labels can measure the words and stay
+        // clear of them (OvertureMicroLabels).
+        data-mg-overture-caption=""
+        style={{
+          position: 'absolute', bottom: mob ? 90 : 110, left: '50%', transform: 'translateX(-50%)',
+          zIndex: 46,
+          // Chromium's shrink-to-fit width for an absolutely positioned,
+          // auto-width box anchored by `left:50%` resolves to roughly half its
+          // containing block, not the content's natural width: invisible at
+          // 1440px (half is still wider than any caption line) but at 375px
+          // half is 187.5px, well under a line's own 85vw allowance, so the
+          // block clamped itself and wrapped short sentences to three lines
+          // (mobile sweep, mob-film-caption: "Where the world's attention
+          // goes." wrapped 1 word per line). max-content sizes the block to
+          // its content; the lines' own maxWidth below still caps genuinely
+          // long captions.
+          width: 'max-content',
+          fontFamily: "'IBM Plex Mono', monospace", textAlign: 'center',
+          opacity: visible ? 1 : 0,
+          transition: fade,
+        }}
+      >
+        {lines.map((line, i) => {
+          // The newest sentence (the last line) leads. Keyed by text, not
+          // index: a line that survives a caption change keeps its DOM node,
+          // so it does not replay its entrance; it changes size and colour over
+          // DUR.ui instead.
+          const lead = i === lines.length - 1;
+          return (
+            <div
+              key={line}
+              className="mg-overture-line"
+              style={{
+                fontSize: lead ? LEAD_SIZE : EARLIER_SIZE,
+                fontWeight: lead ? 500 : 400,
+                color: lead ? '#f1f5f9' : '#cbd5e1',
+                lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
+                marginBottom: lead ? 0 : 6,
+                transition: `font-size ${DUR.ui}ms ease, color ${DUR.ui}ms ease`,
+                animation: visible ? `overtureLineIn ${IN_MS}ms ease ${i * 90}ms both` : 'none',
+              }}
+            >
+              {line}
+            </div>
+          );
+        })}
+        {odometer ? (
+          <div style={{ marginTop: 12 }}>
+            <OdometerAnimated key={captionKey} odometer={odometer} />
+          </div>
+        ) : data ? (
+          <div
+            className="mg-overture-line"
+            style={{
+              fontSize: DATA_SIZE, color: '#cbd5e1', marginTop: 10,
+              animation: visible ? `overtureLineIn ${IN_MS}ms ease ${lines.length * 90}ms both` : 'none',
+            }}
+          >
+            {data}
+          </div>
+        ) : null}
+        <style>{`
+          @keyframes overtureLineIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to   { opacity: 1; transform: translateY(0); }
+          }
+          @keyframes overtureLineFade { from { opacity: 0; } to { opacity: 1; } }
+          @keyframes overtureShadeIn  { from { opacity: 0; } to { opacity: 1; } }
+          .mg-overture-shade { animation: overtureShadeIn ${IN_MS}ms ease both; }
+          @media (prefers-reduced-motion: reduce) {
+            .mg-overture-line { animation-name: overtureLineFade !important; }
+          }
+        `}</style>
+      </div>
+    </>
   );
 }
