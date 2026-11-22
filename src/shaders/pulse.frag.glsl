@@ -25,9 +25,20 @@ const float SSS_INT     = 0.12;
 const float DIM_TOWARD = 0.65;
 const float DIM_ALPHA  = 0.35;
 const float OUT_CAP    = 16.0;
-// The pulse gain on the ignited hero: its emitted colour is multiplied by
-// 1 + PULSE_GAIN * pulse * ig, at most 1.6 with both inputs held to 0..1.
-const float PULSE_GAIN = 0.6;
+// The ignited hero rests at an effective ignition of IG_REST (coral body, the
+// surface still showing, a bright core) and each pulse lifts it toward the full
+// white-hot burn: igEff = ig * (IG_REST + (1 - IG_REST) * pulse). 0.74 is
+// the burn of the film's 12.0 s frame before the hold existed; measured on the
+// close-up (2026-11-23): at rest 3 percent of the disc clipped, surface
+// contrast 1.05 (the old 12.0 frame: 1.07), glow 4 of 255 at 1.5 radii.
+const float IG_REST = 0.74;
+// Emissive gain of the white-hot core over the black-body ramp.
+const float CORE_GAIN = 5.0;
+// Brightness gain of a pulse on top of the lift: the emitted colour is
+// multiplied by 1 + PULSE_GAIN * pulse * ig, at most 1.15 with both inputs held
+// to 0..1. 0.15 keeps a pulse peak's clipped share of the disc at 43 percent
+// (0.3 gave 46, 0.6 gave 50) and its mean 1.40 times the resting mean.
+const float PULSE_GAIN = 0.15;
 
 // normalize() that never divides by zero.
 vec3 safeNormalize(vec3 v, vec3 fallback){ float l = length(v); return l > 1e-6 ? v / l : fallback; }
@@ -108,20 +119,25 @@ void main(){
   float heroMask = step(0.999, vIgnite);
   float ig = heroMask * clamp(igniteAmount, 0.0, 1.0);
   if (ig > 0.001) {
+    // Resting ignition below full, lifted toward full by each pulse. The first
+    // rise (igniteAmount 0 to 1, pulse 0) climbs straight to IG_REST and stops
+    // there: it never passes the resting look.
+    float pulseK = clamp(heroPulse, 0.0, 1.0);
+    float igEff = ig * (IG_REST + (1.0 - IG_REST) * pulseK);
     float core = pow(NdotV, 2.2);                       // radial: rim 0, core 1
     // Temperature is radial position times the hero's ignition (see plasma.frag).
-    float temp = core * ig;
+    float temp = core * igEff;
     vec3 ramp = mix(vec3(0.17, 0.03, 0.02),             // smolder #2b0806
                 mix(vec3(0.79, 0.08, 0.03),             // ignition #c92a0d
                     vec3(1.0, 0.95, 0.88), temp * temp * temp), // white-hot core #fff3e0
                 temp);
-    col = mix(col, ramp * (1.0 + 5.0 * temp * ig), ig);
+    col = mix(col, ramp * (1.0 + CORE_GAIN * temp * igEff), igEff);
 
-    // The hold's soft pulse: the ignited hero brightens by up to PULSE_GAIN.
-    // Both factors are held to 0..1, so the multiplier lies in 1.0..1.6: it
-    // cannot turn a channel negative or infinite, and the OUT_CAP clamp at the
-    // end still bounds the result. It is 1.0 whenever ig is 0. No radius change.
-    float pulseK = clamp(heroPulse, 0.0, 1.0);
+    // The hold's soft pulse: on top of the lift in igEff, the ignited hero
+    // brightens by up to PULSE_GAIN. Both factors are held to 0..1, so the
+    // multiplier lies in 1.0..1.15: it cannot turn a channel negative or
+    // infinite, and the OUT_CAP clamp at the end still bounds the result. It is
+    // 1.0 whenever ig is 0. No radius change.
     col *= 1.0 + PULSE_GAIN * pulseK * ig;
   }
 

@@ -6,16 +6,24 @@
 // same rule both fragment shaders use (step(0.999, vIgnite)). Every other node
 // returns its colour unchanged at any ignite amount.
 //
-// The hero lerps toward ember red by the ignite amount, then toward the
-// shader's white-hot core on its temp^3 curve (core = 1: a flat colour has no
-// rim). Phones have no bloom, so the pulse is carried by brightness alone:
-// at full ignite the hero sits at HERO_REST of its ignited colour between
-// pulses and rises to the full colour at pulse = 1. At ignite 0 nothing moves.
+// The hero rests at an effective burn of IG_REST (the coral of the film's
+// 12.0 s frame, the same IG_REST the shaders rest at) and each pulse lifts it
+// toward the full burn: igEff = ig * (IG_REST + (1 - IG_REST) * pulse). With
+// igEff it lerps toward ember red, then toward the shader's white-hot core on
+// its temp^3 curve (core = 1: a flat colour has no rim). Phones have no bloom,
+// so the pulse also carries brightness: at full ignite the hero sits at
+// HERO_REST of that colour between pulses and at the full colour at pulse 1.
+// At ignite 0 nothing moves, and the first rise (pulse 0) climbs straight to
+// the resting colour without passing it.
 
 export const HERO_W = 0.999; // ignite weights are normalized: the hero alone hits 1.0
-// 0.6: the first of 0.8, 0.7, 0.6 at which the hero disc's mean on-screen
-// luminance at pulse 0 is at most 0.88 of its value at pulse 1 (measured 0.844).
-export const HERO_REST = 0.6;
+export const IG_REST = 0.74;
+// 0.7: with IG_REST 0.74 the resting hero is the 12.0 s frame's colour
+// (ignite 0.742 at the old 0.6 rest gave a scale of 0.70). Measured on the
+// phone close-up (2026-11-23): the disc's mean screen luminance between pulses
+// is 0.725 of its value at a pulse peak (145.5 against 200.7; the rule: at
+// most 0.88).
+export const HERO_REST = 0.7;
 export const EMBER_RED = '#ff4d1a';
 export const WHITE_HOT = '#fff3e0';
 
@@ -48,11 +56,13 @@ export function igniteColor(c, weight, ignite, pulse, out = { r: 0, g: 0, b: 0 }
     out.r = c.r; out.g = c.g; out.b = c.b;
     return out;
   }
-  const w = ig * ig * ig;
+  const p = unit(pulse);
+  const igEff = ig * (IG_REST + (1 - IG_REST) * p);
+  const w = igEff * igEff * igEff;
   // Between pulses the ignited hero rests at HERO_REST; the scale is 1 at ignite 0.
-  const k = 1 - (1 - HERO_REST) * (1 - unit(pulse)) * ig;
+  const k = 1 - (1 - HERO_REST) * (1 - p) * ig;
   for (const ch of ['r', 'g', 'b']) {
-    const ember = lerp(unit(c[ch]), EMBER[ch], ig);
+    const ember = lerp(unit(c[ch]), EMBER[ch], igEff);
     out[ch] = lerp(ember, WHITE[ch], w) * k;
   }
   return out;

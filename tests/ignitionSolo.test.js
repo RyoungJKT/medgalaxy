@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { igniteColor, HERO_W, HERO_REST } from '../src/utils/igniteColor';
+import { igniteColor, HERO_W, HERO_REST, IG_REST } from '../src/utils/igniteColor';
 
 // IGNITION_SHADER_DIR points the shader checks at a scratch copy (used to show
 // each check failing on a mutated shader); unset, they read the real sources.
@@ -39,8 +39,22 @@ describe('only the hero takes the ignition (shaders)', () => {
         expect(c).not.toMatch(/underBloom/);
       });
 
-      it('brightens the ignited hero by 1 + 0.6 * pulse * ignite, with the pulse clamped', () => {
-        expect(c).toMatch(/const\s+float\s+PULSE_GAIN\s*=\s*0\.6\s*;/);
+      it('rests at IG_REST below full and each pulse lifts it toward full', () => {
+        const rest = c.match(/const\s+float\s+IG_REST\s*=\s*([\d.]+)\s*;/);
+        expect(rest, 'an IG_REST constant').toBeTruthy();
+        expect(+rest[1]).toBeGreaterThan(0);
+        expect(+rest[1]).toBeLessThan(1);
+        expect(+rest[1]).toBe(IG_REST); // the phone tier rests at the same burn
+        const m = c.match(/float\s+(\w+)\s*=\s*clamp\(\s*heroPulse\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
+        expect(m, 'a variable assigned from clamp(heroPulse, 0.0, 1.0)').toBeTruthy();
+        expect(c).toMatch(new RegExp(`float\\s+igEff\\s*=\\s*ig\\s*\\*\\s*\\(\\s*IG_REST\\s*\\+\\s*\\(\\s*1\\.0\\s*-\\s*IG_REST\\s*\\)\\s*\\*\\s*${m[1]}\\s*\\)\\s*;`));
+        // The black-body temperature, the emissive gain and the mix all ride igEff.
+        expect(c).toMatch(/float\s+temp\s*=\s*core\s*\*\s*igEff\s*;/);
+        expect(c).toMatch(/col\s*=\s*mix\(\s*col\s*,\s*ramp\s*\*\s*\(\s*1\.0\s*\+\s*CORE_GAIN\s*\*\s*temp\s*\*\s*igEff\s*\)\s*,\s*igEff\s*\)\s*;/);
+      });
+
+      it('brightens the ignited hero by 1 + 0.15 * pulse * ignite, with the pulse clamped', () => {
+        expect(c).toMatch(/const\s+float\s+PULSE_GAIN\s*=\s*0\.15\s*;/);
         const m = c.match(/float\s+(\w+)\s*=\s*clamp\(\s*heroPulse\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
         expect(m, 'a variable assigned from clamp(heroPulse, 0.0, 1.0)').toBeTruthy();
         const mul = new RegExp(`col\\s*\\*=\\s*1\\.0\\s*\\+\\s*PULSE_GAIN\\s*\\*\\s*${m[1]}\\s*\\*\\s*ig\\s*;`);
@@ -71,42 +85,63 @@ describe('phone tier colour (igniteColor)', () => {
   const base = { r: 0.3, g: 0.4, b: 0.5 };
   const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
-  it('uses the shared hero rule and rest level', () => {
+  // The rule, written out independently of the code under test.
+  const ref = (c, ig, p) => {
+    const e = linearHex('#ff4d1a'), wh = linearHex('#fff3e0');
+    const igEff = ig * (IG_REST + (1 - IG_REST) * p), w = igEff ** 3;
+    const k = 1 - (1 - HERO_REST) * (1 - p) * ig;
+    const out = {};
+    for (const ch of ['r', 'g', 'b']) {
+      const ember = c[ch] + (e[ch] - c[ch]) * igEff;
+      out[ch] = (ember + (wh[ch] - ember) * w) * k;
+    }
+    return out;
+  };
+  const close = (a, b, d = 6) => { for (const k of ['r', 'g', 'b']) expect(a[k], k).toBeCloseTo(b[k], d); };
+
+  it('uses the shared hero rule, resting burn and rest level', () => {
     expect(HERO_W).toBe(0.999);
-    // 0.60: the first of 0.80, 0.70, 0.60 at which the hero disc's mean screen
-    // luminance at pulse 0 is at most 0.88 of its value at pulse 1 on a phone
-    // (measured 2026-11-23, film held at 9.6, ignite 1: 0.80 gave 0.936,
-    // 0.70 gave 0.895, 0.60 gave 0.844).
-    expect(HERO_REST).toBe(0.6);
+    // 0.74: the burn of the film's 12.0 s frame (ignite 0.742), shared with
+    // the shaders. HERO_REST: see src/utils/igniteColor.js for the measurement.
+    expect(IG_REST).toBe(0.74);
+    expect(HERO_REST).toBe(0.7);
   });
 
-  it('a non-hero (weight 0.95) keeps its colour at ignite 1', () => {
-    for (const pulse of [0, 1]) {
-      const c = igniteColor(base, 0.95, 1, pulse);
+  it('a non-hero (weight 0.95) keeps its colour at every ignite and pulse', () => {
+    for (const ig of [0.25, 0.5, 0.74, 1]) for (const pulse of [0, 0.5, 1]) {
+      const c = igniteColor(base, 0.95, ig, pulse);
       expect(c.r).toBeCloseTo(base.r, 10);
       expect(c.g).toBeCloseTo(base.g, 10);
       expect(c.b).toBeCloseTo(base.b, 10);
     }
   });
 
-  it('the hero (weight 1) takes the ignited colour at ignite 1, in linear space', () => {
-    const c = igniteColor(base, 1, 1, 1);
-    // Full ignite: ember then white-hot at t^3 = 1, so the white-hot core
-    // #fff3e0, converted to linear like the instance colour it replaces.
-    const want = linearHex('#fff3e0');
-    expect(c.r).toBeCloseTo(want.r, 5);
-    expect(c.g).toBeCloseTo(want.g, 5);
-    expect(c.b).toBeCloseTo(want.b, 5);
+  it('at a full pulse the hero reaches the linear white-hot core', () => {
+    close(igniteColor(base, 1, 1, 1), linearHex('#fff3e0'), 5);
   });
 
-  it('half way, the hero lerps toward the linear ember red, then the linear white-hot', () => {
-    const ig = 0.5, w = ig * ig * ig, rest = 1 - (1 - HERO_REST) * ig; // pulse 0
-    const e = linearHex('#ff4d1a'), wh = linearHex('#fff3e0');
-    const c = igniteColor(base, 1, ig, 0);
-    for (const k of ['r', 'g', 'b']) {
-      const ember = base[k] + (e[k] - base[k]) * ig;
-      expect(c[k], k).toBeCloseTo((ember + (wh[k] - ember) * w) * rest, 6);
+  it('follows the rule at rest, at a pulse and on the way up', () => {
+    for (const [ig, p] of [[1, 0], [1, 0.5], [0.5, 0], [0.742, 0], [0.3, 1]]) close(igniteColor(base, 1, ig, p), ref(base, ig, p));
+  });
+
+  it('rests coral, not cream, and a pulse lifts it toward the cream', () => {
+    const rest = igniteColor(base, 1, 1, 0), full = igniteColor(base, 1, 1, 1);
+    expect(rest.r / rest.g).toBeGreaterThan(1.5);   // coral: red well above green
+    expect(full.r / full.g).toBeLessThan(1.2);      // cream
+    let prev = -1;
+    for (let p = 0; p <= 1.0001; p += 0.1) { const l = lum(igniteColor(base, 1, 1, p)); expect(l).toBeGreaterThan(prev); prev = l; }
+  });
+
+  it('the first rise arrives at the resting look without passing it', () => {
+    const rest = igniteColor(base, 1, 1, 0);
+    const dist = (c) => Math.hypot(c.r - rest.r, c.g - rest.g, c.b - rest.b);
+    let prev = Infinity;
+    for (let ig = 0; ig <= 1.0001; ig += 0.05) {
+      const d = dist(igniteColor(base, 1, Math.min(1, ig), 0));
+      expect(d).toBeLessThanOrEqual(prev + 1e-12);
+      prev = d;
     }
+    expect(prev).toBeCloseTo(0, 10);
   });
 
   it('the hero is unchanged at ignite 0, whatever the pulse', () => {
@@ -114,13 +149,6 @@ describe('phone tier colour (igniteColor)', () => {
       const c = igniteColor(base, 1, 0, pulse);
       expect(c).toEqual(base);
     }
-  });
-
-  it('the hero at ignite 1 sits at 0.60 of its full colour between pulses', () => {
-    const lo = igniteColor(base, 1, 1, 0);
-    const hi = igniteColor(base, 1, 1, 1);
-    expect(lum(lo) / lum(hi)).toBeCloseTo(0.6, 6);
-    expect(lo.r / hi.r).toBeCloseTo(0.6, 6);
   });
 
   it('never goes negative or above 1 for out-of-range inputs', () => {
