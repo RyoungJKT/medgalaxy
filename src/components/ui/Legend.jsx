@@ -4,6 +4,7 @@ import { isMob } from '../../utils/helpers';
 import { TM_EXIT } from '../../utils/motion';
 import { legendKey } from '../../utils/legendKey';
 import { TIER } from '../../utils/tiers';
+import { replayOpening } from '../../utils/replay';
 import meta from '../../../data/meta.json';
 
 // How long after the exit begins the rail is off the frame, taken from the
@@ -100,6 +101,17 @@ export default function Legend() {
           onClick={() => setMethodologyOpen(true)}
           style={{ pointerEvents: 'auto', cursor: 'pointer', color: '#94a3b8', textDecoration: 'underline', textUnderlineOffset: 2 }}
         >Methodology</span>
+      )}
+      {/* Same style and the same gate as Methodology. Where the extra item
+          would make the row taller than it was (measured in task 6), a width
+          rule in index.css (.legend-replay) leaves it out; the panel's foot
+          carries the same link at every width. */}
+      {!mob && !railUp && (
+        <span
+          className="legend-replay"
+          onClick={replayOpening}
+          style={{ pointerEvents: 'auto', cursor: 'pointer', color: '#94a3b8', textDecoration: 'underline', textUnderlineOffset: 2 }}
+        >Replay the opening</span>
       )}
       {/* The full desktop credit line (with the refresh date, both source
           names and the author credit) is well over 100 characters — even

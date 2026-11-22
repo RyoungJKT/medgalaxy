@@ -18,11 +18,14 @@ const OUT_MS = 400;
 export default function SkipPill() {
   const overtureActive = useStore((s) => s.overtureActive ?? false);
   const overtureBeat = useStore((s) => s.overtureBeat ?? 0);
+  const filmStarted = useStore((s) => s.filmStarted ?? false);
   const skipOverture = useStore((s) => s.skipOverture);
   const tmPhase = useStore((s) => s.tmPhase);
   const requestTmTourSkip = useStore((s) => s.requestTmTourSkip);
 
-  const mode = overtureActive ? 'film' : tmPhase === 'tour' ? 'tour' : null;
+  // overtureActive is true from the start of the fly-in, which plays behind
+  // the title before the click; "skip intro" waits for the film itself.
+  const mode = overtureActive && filmStarted ? 'film' : tmPhase === 'tour' ? 'tour' : null;
 
   // `shown` is the mode the button renders as, and it lags `mode` on the way
   // out: when the phase ends, the same DOM node stays mounted for OUT_MS in

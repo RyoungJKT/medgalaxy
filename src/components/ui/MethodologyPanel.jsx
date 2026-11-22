@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import useStore from '../../store';
+import { replayOpening } from '../../utils/replay';
 import { sceneRefs } from '../../sceneRefs';
 import { isMob, fmt, seriesExceedsTotal } from '../../utils/helpers';
 import { fmtFull } from '../../utils/captions';
@@ -346,6 +347,14 @@ export default function MethodologyPanel() {
             <div style={SP}>
               All audio is synthesized in the browser at runtime; no recordings are used.
             </div>
+          </div>
+
+          {/* 7. The opening film, played again (it is skipped once seen). */}
+          <div style={{ marginTop: 20 }}>
+            <span
+              onClick={replayOpening}
+              style={{ ...SP, marginBottom: 0, cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 }}
+            >Replay the opening</span>
           </div>
 
         </div>

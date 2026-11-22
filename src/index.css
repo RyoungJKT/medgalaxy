@@ -21,3 +21,15 @@ html, body, #root {
 @media (max-width: 1279px) {
   .legend-key-more { display: none; }
 }
+
+/* The legend's "Replay the opening" link is left out where its extra item
+   would make the row taller than it is without it. Measured in task 6 from
+   768 to 1960px wide, edges to 2px: it grew up to 1028px, from 1626 to about
+   1720px in the Papers view and from about 1800 to 1910px in the Mortality
+   view. Each band below has 11 to 19px of margin. The edges follow the width
+   of the row's text (the data line, the counts), so a change to that text
+   needs them measured again. The Methodology panel's foot carries the link
+   at every width. */
+@media (max-width: 1039px), (min-width: 1610px) and (max-width: 1929px) {
+  .legend-replay { display: none; }
+}
