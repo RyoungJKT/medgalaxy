@@ -8,7 +8,7 @@ import { FILM, FILM_SKIP, everyLine, pulseTimes } from '../src/utils/filmTimelin
 import {
   filmCaptions, filmCues, filmFx, reducedFx, skipChoice, dueCues, dipAt,
   compressedCues, compressedPreFired, beginOverture, finishCamera, frameCamera,
-  validSeat, pickSeat, buildNormal, SEAT, seatPos, shapeChanged,
+  validSeat, pickSeat, buildNormal, SEAT, seatPos, shapeChanged, cancelAfterFrame, glideCentre,
 } from '../src/components/OvertureSequence';
 import { sceneRefs } from '../src/sceneRefs';
 
@@ -291,5 +291,59 @@ describe('the seat fallback', () => {
     expect(shapeChanged(land, { portrait: false, aspect: 1.6 * 1.06 })).toBe(true);
     expect(shapeChanged(land, { portrait: false, aspect: 600 / 900 })).toBe(true);
     expect(shapeChanged(land, { portrait: true, aspect: 1.6 })).toBe(true);
+  });
+});
+
+describe('a hand on the controls counts only when it has the camera (R2-1)', () => {
+  it('click at 8, drag inside the compressed hold, key during the compressed pull-back: the pull-back carries on', () => {
+    const S = FILM_SKIP;
+    const pullT0 = S.HOLD_END, pullT1 = S.HOLD_END + (FILM.PULL1 - FILM.PULL0);
+    let cancelled = false;
+    // Click at 8: OrbitControls' onStart cancels, the skip compresses (the
+    // compressed build clears it) and the film writes its curve.
+    cancelled = true;
+    expect(skipChoice(8, 'normal')).toBe('compressed-seat');
+    cancelled = false;
+    // A drag inside the hold: the skip is ignored and onStart cancels again.
+    cancelled = true;
+    expect(skipChoice(1.0, 'compressed')).toBe('ignore');
+    // That frame (and every frame of the hold and the pull-back) the film
+    // writes its pose, so the hand never had the camera.
+    cancelled = cancelAfterFrame(cancelled, true);
+    expect(cancelled).toBe(false);
+    // A key during the compressed pull-back finishes the film.
+    const tKey = pullT0 + 1.0;
+    expect(skipChoice(tKey, 'compressed')).toBe('finish');
+    expect(finishCamera({ tNow: tKey, prevT: tKey - 0.016, pullT1, cancelled, reduced: false, lastDipPlaced: true }))
+      .toEqual({ pose: 'curve', tail: true });
+  });
+  it('a drag that itself skips is still fresh on its own frame', () => {
+    // No pose has been written since the drag arrived.
+    const cancelled = true;
+    expect(finishCamera({ tNow: 21, prevT: 20.98, pullT1: FILM.PULL1, cancelled, reduced: false, lastDipPlaced: true }))
+      .toEqual({ pose: null, tail: false });
+    expect(cancelAfterFrame(true, false)).toBe(true);
+  });
+});
+
+describe('the orbit centre after a hand takes the camera mid-pull (R2-4)', () => {
+  const ctx = { camDist: 1120 };
+  const tl = buildNormal(CAP, sepsis, ctx, seatPos(1120, SEAT.attention0), false);
+  // A hand-made pull-back stands in for the seat search (no store here).
+  tl.seat = { pos: [100, 50, -250], target: [130, -90, -510], dist: 290, path: null };
+  const out = [0, 0, 0];
+  it('follows the pull-back\'s own centre, moving toward the origin', () => {
+    const c0 = [...glideCentre(tl, FILM.PULL0, out)];
+    expect(c0).toEqual(tl.seat.target);
+    let prev = Math.hypot(...c0);
+    for (let t = FILM.PULL0 + 0.1; t < FILM.PULL1; t += 0.1) {
+      const r = Math.hypot(...glideCentre(tl, t, out));
+      expect(r).toBeLessThanOrEqual(prev + 1e-9);
+      prev = r;
+    }
+  });
+  it('ends exactly on the origin when the pull-back would have ended', () => {
+    expect(glideCentre(tl, FILM.PULL1, out)).toEqual([0, 0, 0]);
+    expect(glideCentre(tl, FILM.PULL1 + 2, out)).toEqual([0, 0, 0]);
   });
 });

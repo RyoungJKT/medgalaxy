@@ -264,6 +264,26 @@ export function frameCamera(t, prevT, pullT1, end, cancelled) {
   return t >= end || cancelled ? 'rest' : 'turned';
 }
 
+// A hand on the controls counts only when the hand really has the camera. On
+// any frame the film writes the camera's pose, the film has overridden that
+// input (a drag inside the skip's grace, a second input the thesis hold
+// ignores), so the cancel is spent. A cancel read on the frame it arrives (a
+// drag that skips) is still fresh.
+export function cancelAfterFrame(cancelled, wrotePose) {
+  return wrotePose ? false : cancelled;
+}
+
+// Where the orbit centre is at film time t once a hand has taken the camera
+// during the pull-back: the pull-back's own centre, ending exactly on the
+// origin when the pull-back would have ended.
+export function glideCentre(tl, t, out) {
+  if (t >= tl.pullT1) { out[0] = 0; out[1] = 0; out[2] = 0; return out; }
+  const p = tl.pose(Math.max(t, tl.pullT0), _glidePose);
+  out[0] = p.target[0]; out[1] = p.target[1]; out[2] = p.target[2];
+  return out;
+}
+const _glidePose = { pos: [0, 0, 0], target: [0, 0, 0] };
+
 // A usable seat: no blockers and every number finite.
 export function validSeat(s) {
   if (!s || !s.pos || !s.target) return false;
@@ -428,10 +448,15 @@ function restArrive() {
 // finite pose, the hold uses the wide seat, so a bad seat never reaches the
 // camera.
 // The frame's shape the seat is chosen for.
-function frameShape() {
+// `out` defaults to a fresh object (a seat keeps its own); the frame loop
+// passes one it reuses.
+function frameShape(out = {}) {
   const ok = typeof window !== 'undefined' && window.innerHeight > 0;
-  return { portrait: isPortrait(), aspect: ok ? window.innerWidth / window.innerHeight : undefined };
+  out.portrait = isPortrait();
+  out.aspect = ok ? window.innerWidth / window.innerHeight : undefined;
+  return out;
 }
+const _shape = {};
 
 // The seat was chosen for another frame shape: portrait flipped, or the
 // aspect moved by more than 5 percent.
@@ -696,6 +721,8 @@ function cameraClaimed(store, tail) {
   return false;
 }
 
+const _centre = [0, 0, 0];
+
 // A fresh normal (or reduced) timeline, written into the film's state `r`.
 function freshNormal(r, ctx, startPose) {
   const { diseases, idMap } = useStore.getState();
@@ -749,6 +776,7 @@ export default function OvertureSequence({ camDist }) {
     hArmed: false,
     hBase: 0,
     tail: null,
+    glide: null,
     dipFall: null,
     seatMs: null,
     reduced: false,
@@ -844,9 +872,15 @@ export default function OvertureSequence({ camDist }) {
     if (r.tail) {
       const tail = r.tail;
       const t = clock - tail.startedAt;
-      if (sceneRefs.handover.cancelled || cameraClaimed(store, tail)) {
+      const claimed = cameraClaimed(store, tail);
+      if (claimed || sceneRefs.handover.cancelled) {
         r.tail = null;
         sceneRefs.handover.speed = null;
+        // A claim inside the lead or decay would leave the pull-back's turn
+        // rate on the controls for the session.
+        if (claimed && sceneRefs.controls) sceneRefs.controls.autoRotateSpeed = REST_ROTATE_SPEED;
+        // The hand took it during the pull-back: the centre carries on home.
+        if (!claimed && t < tail.tl.pullT1) r.glide = { tl: tail.tl, startedAt: tail.startedAt, fly: tail.fly };
       } else {
         if (t < tail.tl.pullT1) writePose(tail.tl.pose(t, r.pose));
         else if (tail.lastT < tail.tl.pullT1) writePose(turnedRest(tail.tl, ctx, t - tail.tl.pullT1, tail.base, r.pose));
@@ -859,6 +893,23 @@ export default function OvertureSequence({ camDist }) {
           sceneRefs.handover.speed = null;
           r.tail = null;
         }
+      }
+    }
+
+    // ── The hand took the camera during the pull-back: the film no longer
+    // writes the position, but the orbit centre finishes its own curve to the
+    // origin, ending when the pull-back would have. Anything else that claims
+    // the camera sets its own centre, so the glide stops at once.
+    if (r.glide) {
+      const g = r.glide;
+      const ctl = sceneRefs.controls, cam = sceneRefs.camera;
+      if (!ctl || cameraClaimed(store, g)) r.glide = null;
+      else {
+        const t = clock - g.startedAt;
+        glideCentre(g.tl, t, _centre);
+        ctl.target.set(_centre[0], _centre[1], _centre[2]);
+        if (cam) cam.lookAt(ctl.target);
+        if (t >= g.tl.pullT1) r.glide = null;
       }
     }
 
@@ -947,6 +998,8 @@ export default function OvertureSequence({ camDist }) {
           else if (cam.pose === 'curve') writePose(tl.pose(tNow, r.pose));
           if (cam.tail) {
             r.tail = { tl, startedAt: r.startedAt, lastT: Math.max(tNow, cam.pose === 'rest' ? tl.pullT1 : tNow), base, fly: useStore.getState().flyTarget };
+          } else if (cam.pose === null && !tl.reduced && cancelled && tNow >= tl.pullT0 && tNow < tl.pullT1) {
+            r.glide = { tl, startedAt: r.startedAt, fly: useStore.getState().flyTarget };
           }
           if (dipNow > 0) { r.dipFall = { a0: dipNow, c0: clock }; sceneRefs.filmDip.a = dipNow; }
           r.tl = null;
@@ -1009,7 +1062,7 @@ export default function OvertureSequence({ camDist }) {
     // 1's landing seat, where the camera is when the travel starts. Rebuilt
     // if the frame changes shape before the travel.
     if (tl === r.normal) {
-      const stale = tl.seat && t < FILM.TRAVEL0 && shapeChanged(tl.seat.shape, frameShape());
+      const stale = tl.seat && t < FILM.TRAVEL0 && shapeChanged(tl.seat.shape, frameShape(_shape));
       if (!tl.seat || stale) {
         if (stale) { tl.seat = null; tl.pull = null; }
         const t0 = performance.now();
@@ -1034,6 +1087,7 @@ export default function OvertureSequence({ camDist }) {
         sceneRefs.filmDip.a = 0;
       }
       writePose(P);
+      sceneRefs.handover.cancelled = cancelAfterFrame(sceneRefs.handover.cancelled, true);
       return;
     }
 
@@ -1051,6 +1105,7 @@ export default function OvertureSequence({ camDist }) {
             const p = d.pose();
             setPose(r.pose, p.pos, p.target);
             writePose(r.pose);
+            sceneRefs.handover.cancelled = cancelAfterFrame(sceneRefs.handover.cancelled, true);
             if (k === 0 && tl === r.normal) r.placedSeat = true;
             if (prevT >= d.at - DIP) a = 1;
           }
@@ -1065,6 +1120,7 @@ export default function OvertureSequence({ camDist }) {
       // no stall. A clock that jumps to the end lands on the rest seat itself.
       else if (c === 'rest') writePose(tl.pose(tl.pullT1, r.pose));
       else if (c === 'turned') writePose(turnedRest(tl, ctx, t - tl.pullT1, r.hArmed ? r.hBase : pullEndSpeed(tl, ctx), r.pose));
+      sceneRefs.handover.cancelled = cancelAfterFrame(sceneRefs.handover.cancelled, c !== 'none');
       if (r.dipFall) sceneRefs.filmDip.a = dipFallAt(r, clock);
     }
 
