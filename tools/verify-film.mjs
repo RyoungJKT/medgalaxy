@@ -61,7 +61,7 @@
 import puppeteer from 'puppeteer-core';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { FILM, FILM_SKIP, everyLine } from '../src/utils/filmTimeline.js';
+import { FILM, FILM_SKIP, PULSE, everyLine } from '../src/utils/filmTimeline.js';
 import { HERO_BAND, FOV_DEG } from '../src/utils/filmCamera.js';
 import { fmtWord } from '../src/utils/captions.js';
 
@@ -102,15 +102,38 @@ const DISEASES = JSON.parse(SRC('data/diseases.json'));
 const N = DISEASES.length;
 const HERO = DISEASES.find((d) => d.id === 'sepsis');
 // The film's strings, rebuilt by the rule of filmCaptions(nDiseases, hero) in
-// src/components/OvertureSequence.jsx (a JSX file, so not importable here).
-const S = {
-  ATT: "Where the world's attention goes.",
-  DATA: `${N} diseases, sized by research papers on record.`,
-  DIES: 'But this is who actually dies.',
-  HERO: HERO ? `${HERO.label} kills ${fmtWord(HERO.mortality)} people a year.` : null,
-  EVERY: HERO ? everyLine(HERO.mortality) : null,
-  EXPLORE: 'Explore the gap.',
+// src/components/OvertureSequence.jsx (a JSX file, so not importable here):
+// the literal words are parsed from that function's source, the numbers come
+// from the data by the same rule.
+const OVS = SRC('src/components/OvertureSequence.jsx');
+const fcStart = OVS.indexOf('export function filmCaptions(');
+const FC = fcStart >= 0 ? OVS.slice(fcStart, OVS.indexOf('\n}\n', fcStart)) : '';
+const unq = (q) => (q == null ? null : q.slice(1, -1).replace(/\\(.)/g, '$1'));
+const STR = `("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')`;
+const parsed = {
+  att: unq((new RegExp(`attention\\s*=\\s*\\{\\s*lines:\\s*\\[\\s*${STR}`).exec(FC) || [])[1]),
+  data: (/data:\s*`\$\{nDiseases\}([^`]*)`/.exec(FC) || [])[1],
+  dies: unq((new RegExp(`const DIES\\s*=\\s*${STR}`).exec(OVS) || [])[1]),
+  diesUsed: /dies\s*=\s*\{\s*lines:\s*\[\s*DIES\s*\]/.test(FC),
+  hero: /heroText\s*=\s*`\$\{hero\.label\}([^`$]*)\$\{fmtWord\(hero\.mortality\)\}([^`]*)`/.exec(FC),
+  explore: unq((new RegExp(`explore\\s*=\\s*\\{\\s*lines:\\s*\\[\\s*${STR}`).exec(FC) || [])[1]),
 };
+{
+  const missing = Object.entries(parsed).filter(([, v]) => !v).map(([k]) => k);
+  if (!FC || missing.length) {
+    console.error(`verify-film: could not parse filmCaptions in src/components/OvertureSequence.jsx (${FC ? `missing: ${missing.join(', ')}` : 'function not found'}); update the parser with the function`);
+    process.exit(2);
+  }
+}
+const S0 = {
+  ATT: parsed.att,
+  DATA: `${N}${parsed.data}`,
+  DIES: parsed.dies,
+  HERO: HERO ? `${HERO.label}${parsed.hero[1]}${fmtWord(HERO.mortality)}${parsed.hero[2]}` : null,
+  EVERY: HERO ? everyLine(HERO.mortality) : null,
+  EXPLORE: parsed.explore,
+};
+const S = Object.fromEntries(Object.entries(S0).map(([k, v]) => [k, v == null ? v : v.replace(/\u00a0/g, ' ')]));
 const EXPECT_SEQ = HERO
   ? (S.EVERY ? ['attention', 'dies', 'hero', 'every', 'explore'] : ['attention', 'dies', 'hero', 'explore'])
   : ['attention', 'dies', 'explore'];
@@ -181,6 +204,9 @@ function RECORDER(opts) {
     try { void window.localStorage; window.__lsThrows = false; } catch (e) { window.__lsThrows = true; }
   }
   window.__titleSeen = false;
+  // The real clicks: a capture-phase pointerdown stamp, before any app handler.
+  window.__downs = [];
+  window.addEventListener('pointerdown', () => window.__downs.push(performance.now()), true);
   const mo = new MutationObserver(() => { if (!window.__titleSeen && document.querySelector('[data-title-root]')) window.__titleSeen = true; });
   mo.observe(document, { childList: true, subtree: true });
   const rec = [];
@@ -193,7 +219,7 @@ function RECORDER(opts) {
     return { vis: cap.style.opacity !== '0', items, odo: !!cap.querySelector('.mg-odometer-col') };
   };
   let subscribed = false;
-  const tick = () => {
+  const tick = (ts) => {
     const st = window._store, sc = window.__scene;
     if (st && sc && sc.camera && sc.controls) {
       const s = st.getState();
@@ -211,6 +237,7 @@ function RECORDER(opts) {
       const c = sc.camera, ct = sc.controls;
       const fr = {
         w: performance.now(),
+        ts,
         title: !!document.querySelector('[data-title-root]'),
         skip: !!document.querySelector('[data-mg-skip]'),
         is: s.introStarted, ip: s.introPhase, fs: s.filmStarted, fsa: s.filmStartedAt,
@@ -256,7 +283,9 @@ async function openPage({ seen = false, throwStorage = false, reduced = false, q
   });
   const page = own ? (await b.pages())[0] : await b.newPage();
   const errors = [];
+  const consoleErrors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
   await page.setViewport(view);
   if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.evaluateOnNewDocument(RECORDER, { seen, seenKey: SEEN_KEY, throwStorage, skipAt, marker });
@@ -264,18 +293,21 @@ async function openPage({ seen = false, throwStorage = false, reduced = false, q
   if (query) for (const [k, v] of new URLSearchParams(query)) u.searchParams.set(k, v);
   await page.goto(u.href, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined && window.__scene && window.__scene.camera', { timeout: 30000 });
-  return { browser: b, page, errors, close: () => (own ? b.close() : page.close()) };
+  return { browser: b, page, errors, consoleErrors, close: () => (own ? b.close() : page.close()) };
 }
 
 const getRec = (page) => page.evaluate(() => window.__rec);
-const stamps = (page) => page.evaluate(() => ({ introAt: window.__introAt ?? null, doneAt: window.__doneAt ?? null, skipAtW: window.__skipAtW ?? null, titleSeen: window.__titleSeen, lsThrows: window.__lsThrows ?? null }));
+const stamps = (page) => page.evaluate(() => ({ downs: window.__downs || [], introAt: window.__introAt ?? null, doneAt: window.__doneAt ?? null, skipAtW: window.__skipAtW ?? null, titleSeen: window.__titleSeen, lsThrows: window.__lsThrows ?? null }));
 const camDistOf = (page) => page.evaluate(() => window.__scene.controls.maxDistance / 4);
 const waitDone = (page, ms = 60000) => page.waitForFunction('window._store.getState().overtureDone', { timeout: ms, polling: 50 });
 const waitClock = (page, t, ms = 60000) => page.waitForFunction((t) => { const o = window.__overture && window.__overture.state(); return o && o.kind === 'normal' && o.clock != null && o.clock >= t; }, { timeout: ms, polling: 16 }, t);
+// Clicks the title with a real mouse click; returns the capture-phase
+// pointerdown stamp of that click (the real click, before any app handler).
 async function clickTitle(page) {
   await page.waitForSelector('[data-title-root]', { timeout: 30000 });
+  const n0 = await page.evaluate(() => window.__downs.length);
   await page.click('[data-title-root]');
-  return page.evaluate(() => window._store.getState().filmStartedAt);
+  return page.evaluate((n0) => window.__downs[n0] ?? null, n0);
 }
 async function loadFonts(page) {
   await page.evaluate(async () => {
@@ -291,8 +323,12 @@ async function loadFonts(page) {
 }
 
 // ── Caption analysis ──
-function classify(cap) {
-  if (!cap || !cap.vis || !cap.items.length) return { state: null };
+// On-screen text and the film's strings are compared with U+00A0 (the
+// no-break space that joins a number and its unit word) read as a space.
+const nb = (t) => (t == null ? t : String(t).replace(/\u00a0/g, ' '));
+function classify(cap0) {
+  if (!cap0 || !cap0.vis || !cap0.items.length) return { state: null };
+  const cap = { ...cap0, items: cap0.items.map(nb) };
   const data = cap.items.filter((t) => t === S.DATA).length;
   const lines = cap.items.filter((t) => t !== S.DATA);
   const extra = data + (cap.odo ? 1 : 0);
@@ -394,29 +430,31 @@ const SHOW_DOM = () => {
   }
 };
 
-// Sepsis's disc measured in the screenshot: from its projected centre, walk
-// up, down, left and right while the largest channel stays above half of the
-// disc centre's (the ignited sphere is far brighter than the stage).
+// Sepsis's disc measured in the screenshot, relative to the frame: along the
+// row and the column through its projected centre, the silhouette is where
+// the brightness (largest channel, smoothed over a few pixels) falls most
+// steeply, searched from 0.6 to 1.4 of the projected radius. That finds the
+// edge of a white-hot disc and of a dimmer lit sphere alike; the projected
+// radius only bounds the search.
 function measureDisc(img, scale, cx, cy, Rguess) {
   const X = Math.round(cx * scale), Y = Math.round(cy * scale);
-  const core = [];
-  const rc = Math.max(2, Math.round(Rguess * 0.3 * scale));
-  for (let y = Y - rc; y <= Y + rc; y++) for (let x = X - rc; x <= X + rc; x++) {
-    if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
-    core.push(Math.max(...px(img, x, y)));
-  }
-  core.sort((a, b) => a - b);
-  const thr = 0.5 * core[Math.floor(core.length / 2)];
-  const walk = (dx, dy) => {
-    let x = X, y = Y, n = 0, miss = 0;
-    while (x >= 0 && y >= 0 && x < img.width && y < img.height) {
-      if (Math.max(...px(img, x, y)) >= thr) { n += 1 + miss; miss = 0; } else if (++miss > 3 * scale) break;
-      x += dx; y += dy;
+  const R = Rguess * scale;
+  const k = Math.max(2, Math.round(2 * scale));
+  const val = (x, y) => (x < 0 || y < 0 || x >= img.width || y >= img.height ? 0 : Math.max(...px(img, x, y)));
+  const edge = (dx, dy) => {
+    const prof = [];
+    const n = Math.ceil(1.4 * R) + 2 * k + 2;
+    for (let r = 0; r <= n; r++) prof.push(val(X + dx * r, Y + dy * r));
+    const sm = prof.map((_, r) => { let a = 0, c = 0; for (let j = r - 1; j <= r + 1; j++) if (j >= 0 && j < prof.length) { a += prof[j]; c++; } return a / c; });
+    let best = { r: Math.round(R), drop: -Infinity };
+    for (let r = Math.max(k, Math.floor(0.6 * R)); r <= Math.min(sm.length - 1 - k, Math.ceil(1.4 * R)); r++) {
+      const drop = sm[r - k] - sm[r + k];
+      if (drop > best.drop) best = { r, drop };
     }
-    return n;
+    return best;
   };
-  const up = walk(0, -1), down = walk(0, 1), left = walk(-1, 0), right = walk(1, 0);
-  return { thr, top: (Y - up) / scale, bottom: (Y + down) / scale, left: (X - left) / scale, right: (X + right) / scale, cy: (Y + (down - up) / 2) / scale };
+  const up = edge(0, -1), down = edge(0, 1), left = edge(-1, 0), right = edge(1, 0);
+  return { drop: Math.min(up.drop, down.drop, left.drop, right.drop), top: (Y - up.r) / scale, bottom: (Y + down.r) / scale, left: (X - left.r) / scale, right: (X + right.r) / scale };
 }
 
 // ── Runs (each opens its own browser, so every first visit is a fresh one) ──
@@ -610,7 +648,7 @@ async function runReturning() {
         done = await waitDone(page, 15000).then(() => true, () => false);
         await wait(500);
       }
-      out.throwing = { lsThrows: st0.lsThrows, title, started, caption, done, errors: [...s3.errors] };
+      out.throwing = { lsThrows: st0.lsThrows, title, started, caption, done, errors: [...s3.errors], consoleErrors: [...s3.consoleErrors] };
     } finally { await s3.close(); }
   }
   return out;
@@ -648,13 +686,14 @@ async function get(name, fn) { if (!runs[name]) runs[name] = await fn(); return 
 
 // ── Checks ──
 console.log(`verify-film (${DEV}) on ${BASE}`);
+console.log(`  film strings (filmCaptions source + data): ${[S.ATT, S.DATA, S.DIES, S.HERO, S.EVERY, S.EXPLORE].map((x) => JSON.stringify(x)).join(' / ')}`);
 const filmFrames = (rec, fromW) => rec.filter((x) => x.w >= fromW);
 
 async function checkGroupFull() {
   if (!['title', 'length', 'captions', 'still', 'no-tour', 'seen'].some(want)) return;
   console.log('run: first visit, watched to the end');
   let R;
-  try { R = await get('full', runFull); } catch (e) { for (const n of ['title', 'length', 'captions', 'still', 'no-tour'].filter(want)) check(n, false, `run failed: ${e.message}`); return; }
+  try { R = await get('full', runFull); } catch (e) { for (const n of ['title', 'length', 'captions', 'still', 'no-tour', 'seen'].filter(want)) check(n === 'seen' ? 'seen (watched, then reload)' : n, false, `run failed: ${e.message}`); return; }
   const { rec, st, camDist, ASM, landedAt, clickW } = R;
   if (want('title')) {
     const introAt = st.introAt;
@@ -679,10 +718,19 @@ async function checkGroupFull() {
       `fly-in began ${f(introAt / 1000, 2)} s after load (max 4); ${ASM.total + 0.5} s later ${landed ? 'all landed' : `not all landed (phase ${landFr && landFr.ip}, asm ${JSON.stringify(landFr && landFr.asm)})`}; phase 5 at ${f((ip5.w - introAt) / 1000, 2)} s; beat ${beat0 ? 'stayed 0' : 'left 0'}; skip pill ${noPill ? 'never shown' : 'SHOWN'}; title ${titleUp ? 'up throughout' : 'NOT up throughout'}; azimuth over 6 s within ${f(maxDev, 2)} deg of the end seat (max 8.5), camera moved up to ${f(moved, 1)} units`);
   }
   if (want('length')) {
+    // Timed from the real click (pointerdown, capture phase); the gap to the
+    // app's own stamp (filmStartedAt) must stay under 0.1 s.
     const wall = (st.doneAt - clickW) / 1000;
+    const fsa = (rec.find((x) => x.fs) || {}).fsa;
+    const gap = fsa != null && clickW != null ? (fsa - clickW) / 1000 : NaN;
     const compressed = rec.some((x) => x.kind === 'compressed');
-    check('length', Math.abs(wall - FILM.END) <= 0.4 && wall <= FILM.END + 0.4 && !compressed,
-      `click to overtureDone ${f(wall)} s (FILM.END ${FILM.END} within 0.4)${compressed ? '; the compressed path ran' : ''}`);
+    check('length', clickW != null && Math.abs(wall - FILM.END) <= 0.4 && wall <= FILM.END + 0.4 && !compressed && gap >= 0 && gap <= 0.1,
+      `real click to overtureDone ${f(wall)} s (FILM.END ${FILM.END} within 0.4); real click to filmStartedAt ${f(gap * 1000, 1)} ms (max 100)${compressed ? '; the compressed path ran' : ''}`);
+    // The film is meant to end at or just before FILM.END from the real click:
+    // over it is a warning, over FILM.END + 0.05 a failure.
+    if (wall <= FILM.END) check('length-cap', true, `real click to overtureDone ${f(wall)} s, at or under FILM.END ${FILM.END}`);
+    else if (wall <= FILM.END + 0.05) console.log(`  WARN  length-cap  real click to overtureDone ${f(wall)} s, over FILM.END ${FILM.END} by ${f((wall - FILM.END) * 1000, 0)} ms (fails above ${FILM.END + 0.05})`);
+    else check('length-cap', false, `real click to overtureDone ${f(wall)} s, over FILM.END + 0.05 (${f(FILM.END + 0.05, 2)})`);
   }
   if (want('captions')) captionCheck('captions', captionReport(rec, clickW, st.doneAt));
   if (want('still')) {
@@ -724,19 +772,33 @@ async function checkClickMid() {
   const inflight = at && at.asm && at.asm.active ? at.asm.inFlight : 0;
   const clickAge = (clickW - st.introAt) / 1000;
   const rep = captionReport(rec, clickW, st.doneAt);
-  // Jump: the largest frame step in the 0.6 s after the click against the
-  // largest in the 0.3 s before it (steps under 0.5 world units ignored).
-  let before = 0, after = 0, afterAt = null, afterDt = null;
+  // Jump: camera speed per frame (the frame's step over its duration, from
+  // the rAF timestamps, so one long frame cannot fake a jump). A frame jumps
+  // when its speed is more than 2.5 times the frame before's AND the frame
+  // after's AND the camera's steady speed over the following 0.5 s (median).
+  // Frames from 0.3 s before the click to 0.6 s after; steps under 0.5 world
+  // units are not candidates.
+  const sp = [];
   for (let i = 1; i < rec.length; i++) {
     const a = rec[i - 1], b = rec[i];
-    const d = len(sub(a.pos, b.pos));
-    if (b.w >= clickW - 300 && b.w < clickW) before = Math.max(before, d);
-    if (b.w >= clickW && b.w <= clickW + 600 && d > after) { after = d; afterAt = (b.w - clickW) / 1000; afterDt = b.w - a.w; }
+    const dt = (b.ts - a.ts) / 1000;
+    const step = len(sub(a.pos, b.pos));
+    sp.push({ w: b.w, ts: b.ts, step, dt, v: dt > 0 ? step / dt : NaN, ft: b.ft });
   }
-  const noJump = after <= Math.max(0.5, 3 * before);
+  const median = (a) => { const s2 = a.filter(Number.isFinite).sort((x, y) => x - y); return s2.length ? s2[Math.floor(s2.length / 2)] : NaN; };
+  let worst = null;
+  for (let i = 1; i + 1 < sp.length; i++) {
+    const c = sp[i];
+    if (c.w < clickW - 300 || c.w > clickW + 600 || c.step < 0.5 || !Number.isFinite(c.v)) continue;
+    const steady = median(sp.filter((x) => x.ts > c.ts && x.ts <= c.ts + 500).map((x) => x.v));
+    const ratio = Math.min(c.v / sp[i - 1].v, c.v / sp[i + 1].v, c.v / steady);
+    if (!worst || ratio > worst.ratio) worst = { ratio, c, prev: sp[i - 1], next: sp[i + 1], steady };
+  }
+  const noJump = !!worst && worst.ratio <= 2.5;
+  const jt = worst ? `worst frame +${f((worst.c.w - clickW) / 1000, 3)} s: ${f(worst.c.step, 1)} units in ${f(worst.c.dt * 1000, 1)} ms = ${f(worst.c.v, 0)} u/s against ${f(worst.prev.v, 0)} before (${f(worst.prev.step, 1)} in ${f(worst.prev.dt * 1000, 1)} ms), ${f(worst.next.v, 0)} after (${f(worst.next.step, 1)} in ${f(worst.next.dt * 1000, 1)} ms) and ${f(worst.steady, 0)} steady; ratio ${f(worst.ratio, 2)} (jump above 2.5)` : 'no frames';
   const okSeq = rep.seq.join(',') === EXPECT_SEQ.join(',') && !rep.bad.length && !rep.over;
   check('click-mid-flight', clickAge >= 1.9 && clickAge <= 2.3 && inflight === 0 && okSeq && noJump,
-    `clicked ${f(clickAge, 2)} s into the fly-in; in flight 0.6 s later: ${inflight} (phase ${at && at.ip}); captions ${rep.seq.join(' > ')}${okSeq ? '' : ` (expected ${EXPECT_SEQ.join(' > ')}${rep.bad.length ? `; ${rep.bad.join(' || ')}` : ''})`}; largest camera step after the click ${f(after, 2)} at +${f(afterAt, 3)} s (a ${f(afterDt, 1)} ms frame) vs ${f(before, 2)} before (limit 3x, floor 0.5)`);
+    `clicked ${f(clickAge, 2)} s into the fly-in; in flight 0.6 s later: ${inflight} (phase ${at && at.ip}); captions ${rep.seq.join(' > ')}${okSeq ? '' : ` (expected ${EXPECT_SEQ.join(' > ')}${rep.bad.length ? `; ${rep.bad.join(' || ')}` : ''})`}; ${jt}`);
 }
 
 async function checkDouble() {
@@ -744,10 +806,21 @@ async function checkDouble() {
   console.log('run: double click on the title');
   let R;
   try { R = await get('double', runDouble); } catch (e) { check('double-click', false, `run failed: ${e.message}`); return; }
-  const first = R.rec.find((x) => x.fs);
-  const wall = (R.st.doneAt - first.fsa) / 1000;
+  // From the first real click (pointerdown). The film must start once: one
+  // filmStartedAt value through the whole run, filmStarted never falling back,
+  // and the film clock never stepping back.
+  const click1 = R.st.downs[R.st.downs.length - 2];
+  const wall = (R.st.doneAt - click1) / 1000;
+  const fsas = [...new Set(R.rec.filter((x) => x.fs).map((x) => x.fsa))];
+  let starts = 0, back = 0;
+  for (let i = 1; i < R.rec.length; i++) {
+    const a = R.rec[i - 1], b = R.rec[i];
+    if (!a.fs && b.fs) starts++;
+    if (a.kind === 'normal' && b.kind === 'normal' && a.ft != null && b.ft != null && b.ft < a.ft - 1e-6) back++;
+  }
   const compressed = R.rec.some((x) => x.kind === 'compressed');
-  check('double-click', Math.abs(wall - FILM.END) <= 0.4 && !compressed, `click to overtureDone ${f(wall)} s (FILM.END ${FILM.END} within 0.4); compressed path ${compressed ? 'RAN' : 'never ran'}`);
+  check('double-click', R.st.downs.length >= 2 && Math.abs(wall - FILM.END) <= 0.4 && !compressed && fsas.length === 1 && starts === 1 && back === 0,
+    `clicks ${R.st.downs.length} (${R.st.downs.length >= 2 ? f(R.st.downs[R.st.downs.length - 1] - click1, 0) + ' ms apart' : ''}); first click to overtureDone ${f(wall)} s (FILM.END ${FILM.END} within 0.4); filmStartedAt values ${fsas.length} (first click + ${fsas.length ? f(fsas[0] - click1, 1) : 'n/a'} ms); film started ${starts} time(s); clock stepped back ${back} time(s); compressed path ${compressed ? 'RAN' : 'never ran'}`);
 }
 
 async function checkHeld() {
@@ -767,14 +840,36 @@ async function checkHeld() {
       const c = h.capRect;
       const overlap = c && !(c.r < m.left || c.l > m.right || c.b < m.top || c.t > m.bottom);
       check(`seat ${t}`, h.held === t && span >= HERO_BAND[0] && span <= HERO_BAND[1] && centreY < h.geo.H / 2 && !overlap && !pulseNear,
-        `disc ${f(m.top, 1)} to ${f(m.bottom, 1)} px of ${h.geo.H}: ${f(span * 100, 1)} percent of the frame height (band ${HERO_BAND[0] * 100} to ${HERO_BAND[1] * 100}; projected ${f(g.frac * 100, 1)}); centre at ${f((centreY / h.geo.H) * 100, 1)} percent from the top; width ${f(m.right - m.left, 1)} px; caption box ${c ? `top ${f(c.t, 1)}` : 'none'}${overlap ? ' OVERLAPS the disc' : ', clear'}${pulseNear ? '; a pulse peak lands here' : ''}; threshold ${f(m.thr, 0)}`);
+        `disc ${f(m.top, 1)} to ${f(m.bottom, 1)} px of ${h.geo.H}: ${f(span * 100, 1)} percent of the frame height (band ${HERO_BAND[0] * 100} to ${HERO_BAND[1] * 100}; projected ${f(g.frac * 100, 1)}); centre at ${f((centreY / h.geo.H) * 100, 1)} percent from the top; width ${f(m.right - m.left, 1)} px; caption box ${c ? `top ${f(c.t, 1)}` : 'none'}${overlap ? ' OVERLAPS the disc' : ', clear'}${pulseNear ? '; a pulse peak lands here' : ''}; weakest edge drop ${f(m.drop, 0)} of 255`);
     }
   }
   if (want('alone')) {
+    // The controller's rule: for every other disc on screen, the change of
+    // its mean colour from 10.9 to 15.0 against the change of the empty
+    // ground just outside it (1.3 to 1.8 disc radii, leaving out pixels inside
+    // any other disc or a caption box). Per channel the disc's change must be
+    // at least -2 and at most max(0, ground change) + 2: a disc that ignited
+    // rises far more than its ground; one lit by Sepsis's glow rises with it.
     const A = H[10.9], B = H[15.0];
     const hero = B.geo.hero;
     const list = B.geo.all;
-    let n = 0, worst = { d: -1 }; const over = [];
+    const caps = [A.capRect, B.capRect].filter(Boolean);
+    const groundMean = (img, p) => {
+      const r0 = 1.3 * p.R * scale, r1 = 1.8 * p.R * scale, X = p.sx * scale, Y = p.sy * scale;
+      const sum = [0, 0, 0]; let n = 0;
+      for (let y = Math.max(0, Math.floor(Y - r1)); y <= Math.min(img.height - 1, Math.ceil(Y + r1)); y++) {
+        for (let x = Math.max(0, Math.floor(X - r1)); x <= Math.min(img.width - 1, Math.ceil(X + r1)); x++) {
+          const d2 = (x - X) ** 2 + (y - Y) ** 2;
+          if (d2 < r0 * r0 || d2 > r1 * r1) continue;
+          const cx = x / scale, cy = y / scale;
+          if (list.some((q) => q.i !== p.i && q.depth > 0 && (cx - q.sx) ** 2 + (cy - q.sy) ** 2 <= q.R * q.R)) continue;
+          if (caps.some((c) => cx >= c.l && cx <= c.r && cy >= c.t && cy <= c.b)) continue;
+          const c = px(img, x, y); sum[0] += c[0]; sum[1] += c[1]; sum[2] += c[2]; n++;
+        }
+      }
+      return n ? { mean: sum.map((v) => v / n), n } : null;
+    };
+    const rows = []; let bad = 0;
     for (const p of list) {
       if (p.i === hero.i || !(p.depth > 0) || p.R < 3) continue;
       if (p.sx - p.R < 0 || p.sy - p.R < 0 || p.sx + p.R > B.geo.W || p.sy + p.R > B.geo.H) continue;
@@ -783,25 +878,18 @@ async function checkHeld() {
       const pa = A.geo.all[p.i];
       if (Math.hypot(pa.sx - p.sx, pa.sy - p.sy) > 0.5 || Math.abs(pa.R - p.R) > 0.5) continue; // moved between the frames: not comparable
       const ca = discMean(A.bare, scale, p.sx, p.sy, p.R), cb = discMean(B.bare, scale, p.sx, p.sy, p.R);
-      if (!ca || !cb) continue;
-      n++;
-      const d = Math.max(...[0, 1, 2].map((k) => Math.abs(ca.mean[k] - cb.mean[k])));
-      if (d > worst.d) worst = { d, i: p.i, a: ca.mean, b: cb.mean, R: p.R, p };
-      if (d > 2) over.push(`${DISEASES[p.i] ? DISEASES[p.i].id : p.i} ${f(d, 1)}`);
+      const ga = groundMean(A.bare, p), gb = groundMean(B.bare, p);
+      if (!ca || !cb || !ga || !gb || ga.n < 20) continue;
+      const dd = [0, 1, 2].map((k) => cb.mean[k] - ca.mean[k]);
+      const dg = [0, 1, 2].map((k) => gb.mean[k] - ga.mean[k]);
+      const ok = dd.every((v, k) => v >= -2 && v <= Math.max(0, dg[k]) + 2);
+      if (!ok) bad++;
+      const name = DISEASES[p.i] ? DISEASES[p.i].id : String(p.i);
+      rows.push(`${name} disc ${dd.map((v) => f(v, 1)).join('/')} ground ${dg.map((v) => f(v, 1)).join('/')}${ok ? '' : ' OVER'}`);
     }
     const bloomOk = MOBILE ? true : B.bloom === true;
-    // Diagnostic only: the stage just outside the worst disc (1.4 to 1.8 of
-    // its radius), so a report can tell Sepsis's bloom halo spreading over a
-    // neighbour from the neighbour itself changing.
-    let halo = '';
-    if (worst.p) {
-      const ring = (img) => { const a = discMean(img, scale, worst.p.sx, worst.p.sy, worst.p.R, 1.8), b = discMean(img, scale, worst.p.sx, worst.p.sy, worst.p.R, 1.4);
-        return a.mean.map((v, k) => (v * a.n - b.mean[k] * b.n) / (a.n - b.n)); };
-      const ra = ring(A.bare), rb = ring(B.bare);
-      halo = `; the stage around it went ${ra.map((v) => f(v, 1)).join('/')} to ${rb.map((v) => f(v, 1)).join('/')}, ${f(Math.hypot(worst.p.sx - hero.sx, worst.p.sy - hero.sy) / hero.R, 2)} Sepsis radii from Sepsis's centre`;
-    }
-    check('alone', n > 0 && !over.length && bloomOk,
-      `${n} other discs on screen and unobstructed; largest channel change ${f(worst.d, 2)} of 255${worst.i != null ? ` (${DISEASES[worst.i] ? DISEASES[worst.i].id : worst.i}, radius ${f(worst.R, 1)} px, ${worst.a.map((v) => f(v, 1)).join('/')} to ${worst.b.map((v) => f(v, 1)).join('/')})` : ''}${halo}${over.length ? `; over 2: ${over.slice(0, 8).join(', ')}${over.length > 8 ? ` and ${over.length - 8} more` : ''}` : ''}; bloom at 15.0 ${B.bloom === null ? 'n/a' : B.bloom ? 'on' : 'off'}${MOBILE ? ' (phone tier: no post-processing, not required)' : ''}`);
+    check('alone', !bad && bloomOk,
+      `${rows.length} other discs measured${rows.length < 2 ? ' (fewer than 2: the seat keeps neighbours out of the frame; not a failure)' : ''}; change 10.9 to 15.0 per channel (R/G/B of 255): ${rows.join('; ') || 'none'}; bloom at 15.0 ${B.bloom === null ? 'n/a' : B.bloom ? 'on' : 'off'}${MOBILE ? ' (phone tier: no post-processing, not required)' : ''}`);
   }
 }
 
@@ -832,13 +920,17 @@ async function checkPulse() {
     series.push({ t: best.ft, L: luma(m.mean), lag: wCap - best.w });
   }
   series.sort((a, b) => a.t - b.t);
+  // Every 50 ms, interpolated between the two samples around each time.
   const grid = [];
-  for (let k = 0; k <= Math.round((20.0 - 13.5) / 0.05); k++) {
+  for (let k = 0, j = 0; k <= Math.round((20.0 - 13.5) / 0.05); k++) {
     const t = Math.round((13.5 + k * 0.05) * 1000) / 1000;
-    let best = null;
-    for (const s of series) if (s.t <= t + 1e-9) best = s; else break;
-    if (best) grid.push({ t, L: best.L });
+    while (j + 1 < series.length && series[j + 1].t <= t) j++;
+    const a = series[j], b = series[j + 1];
+    if (!a || a.t > t) continue;
+    grid.push({ t, L: b && b.t > a.t ? a.L + ((t - a.t) / (b.t - a.t)) * (b.L - a.L) : a.L });
   }
+  const inWin = series.filter((x) => x.t >= 13.5 && x.t <= 20.0);
+  const rate = inWin.length / 6.5;
   const Ls = grid.map((x) => x.L);
   const lo = Math.min(...Ls), hi = Math.max(...Ls);
   const prom = Math.max(1.0, 0.3 * (hi - lo));
@@ -860,12 +952,16 @@ async function checkPulse() {
     }
     peaks.push(tp);
   }
-  const expect = (P.pulses || []).filter((p) => p >= 13.5 && p <= 20.0);
+  // The envelope peaks PULSE.rise after each pulse (filmTimeline.js), so a
+  // peak is expected at pulse time + PULSE.rise, within 0.25 s.
+  const expect = (P.pulses || []).filter((p) => p >= 13.5 && p <= 20.0).map((p) => p + PULSE.rise);
   const matched = expect.map((p) => peaks.find((q) => Math.abs(q - p) <= 0.25));
-  const ok = series.length > 40 && peaks.length === expect.length && matched.every((m) => m != null);
+  const offs = expect.map((p, i) => (matched[i] != null ? matched[i] - p : null));
+  const fastEnough = rate >= 15;
+  const ok = fastEnough && peaks.length === expect.length && matched.every((m) => m != null);
   writeFileSync(`${OUT}/${DEV}-pulse-series.json`, JSON.stringify({ series, grid, peaks, expect }));
   const lags = series.map((x) => x.lag).sort((a, b) => a - b);
-  check('pulse', ok, `${series.length} screencast frames (${unread} without a readable marker; capture ran ${f(lags[Math.floor(lags.length / 2)], 0)} ms behind the frame shown, median); disc luminance ${f(lo, 1)} to ${f(hi, 1)}; peaks at ${peaks.map((p) => f(p, 2)).join(', ') || 'none'}; pulses at ${expect.map((p) => f(p, 2)).join(', ') || 'none'}${ok ? '' : ` (matched ${matched.filter((m) => m != null).length} of ${expect.length})`}`);
+  check('pulse', ok, `${fastEnough ? '' : 'SAMPLING TOO SLOW: '}${f(rate, 1)} samples a second (min 15); ${series.length} screencast frames (${unread} without a readable marker; capture ran ${f(lags[Math.floor(lags.length / 2)], 0)} ms behind the frame shown, median); disc luminance ${f(lo, 1)} to ${f(hi, 1)}; peaks at ${peaks.map((p) => f(p, 2)).join(', ') || 'none'}; expected (pulse + PULSE.rise ${PULSE.rise}) at ${expect.map((p) => f(p, 2)).join(', ') || 'none'}; offsets ${offs.map((o) => (o == null ? 'unmatched' : `${o >= 0 ? '+' : ''}${f(o, 3)}`)).join(', ')} s (bound 0.25)${ok ? '' : ` (matched ${matched.filter((m) => m != null).length} of ${expect.length})`}`);
 }
 
 async function checkSkip() {
@@ -886,7 +982,7 @@ async function checkSkip() {
     let heroS = 0;
     for (let i = 1; i < rec.length; i++) {
       const c = rec[i - 1].cap;
-      if (c && c.vis && S.HERO && c.items.includes(S.HERO)) heroS += (rec[i].w - rec[i - 1].w) / 1000;
+      if (c && c.vis && S.HERO && c.items.map(nb).includes(nb(S.HERO))) heroS += (rec[i].w - rec[i - 1].w) / 1000;
     }
     const endFr = rec.find((x) => x.w >= st.doneAt) || rec[rec.length - 1];
     const seat = restSeat(endFr, camDist);
@@ -935,8 +1031,8 @@ async function checkReturning() {
       `first frame overtureDone ${first.done}; title ${R.st.titleSeen ? 'APPEARED' : 'never'} over ${f((last.w - first.w) / 1000, 2)} s; ${seat.text}${R.errors.length ? `; page errors: ${R.errors.join(' | ')}` : ''}`);
     check('returning (?film=1)', R.film1Title === true, `title ${R.film1Title ? 'up' : 'NOT up'} with the seen mark and film=1`);
     const T = R.throwing;
-    check('returning (throwing storage)', T.lsThrows === true && T.title && T.started && T.caption && T.done && !T.errors.length,
-      `localStorage ${T.lsThrows ? 'throws' : 'DOES NOT throw (override failed)'}; title ${T.title ? 'up' : 'NOT up'}; click started the film ${T.started}; caption ${T.caption ? 'shown' : 'NOT shown'}; skip finished it ${T.done}; page errors ${T.errors.length ? T.errors.join(' | ') : 'none'}`);
+    check('returning (throwing storage)', T.lsThrows === true && T.title && T.started && T.caption && T.done && !T.errors.length && !T.consoleErrors.length,
+      `localStorage ${T.lsThrows ? 'throws' : 'DOES NOT throw (override failed)'}; title ${T.title ? 'up' : 'NOT up'}; click started the film ${T.started}; caption ${T.caption ? 'shown' : 'NOT shown'}; skip finished it ${T.done}; page errors ${T.errors.length ? T.errors.join(' | ') : 'none'}; console errors ${T.consoleErrors.length ? T.consoleErrors.join(' | ') : 'none'}`);
   }
   if (want('replay') && !MOBILE) {
     const r = R.replay;
@@ -961,9 +1057,8 @@ async function checkResize() {
   try { R = await runResize(); } catch (e) { check('resize', false, `run failed: ${e.message}`); return; }
   const { hero: g, W, H } = R.geo;
   const inside = g.sx - g.R >= 0 && g.sy - g.R >= 0 && g.sx + g.R <= W && g.sy + g.R <= H && g.depth > 0;
-  // The projected size is computed exactly (FOV_DEG); 0.003 of tolerance for
-  // float rounding, since the portrait target sits on the band's lower edge.
-  const inBand = g.frac >= HERO_BAND[0] - 0.003 && g.frac <= HERO_BAND[1] + 0.003;
+  // The projected size is computed exactly (FOV_DEG); 1e-6 for float error.
+  const inBand = g.frac >= HERO_BAND[0] - 1e-6 && g.frac <= HERO_BAND[1] + 1e-6;
   check('resize', inside && inBand,
     `frame ${W}x${H}; Sepsis centre (${f(g.sx, 1)}, ${f(g.sy, 1)}), radius ${f(g.R, 1)} px: ${inside ? 'wholly inside' : 'NOT wholly inside'}; height ${f(g.frac * 100, 2)} percent of the frame (band ${HERO_BAND[0] * 100} to ${HERO_BAND[1] * 100}, ${FOV_DEG} degree field); centre ${f((g.sy / H) * 100, 1)} percent from the top`);
 }

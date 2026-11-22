@@ -87,6 +87,9 @@ try {
   // Stamps on the page clock: the fly-in's start, the film's end, and the
   // skip (asked for once the film clock reaches --skip-at).
   await page.evaluateOnNewDocument((skipAt) => {
+    // The real click: a capture-phase pointerdown stamp, before any app handler.
+    window.__recDowns = [];
+    window.addEventListener('pointerdown', () => window.__recDowns.push(performance.now()), true);
     let sub = false;
     const tick = () => {
       const st = window._store;
@@ -143,7 +146,15 @@ try {
   await cdp.send('Page.stopScreencast');
   const wallRec = (Date.now() - wall0) / 1000;
   if (frames.length < 2) throw new Error(`only ${frames.length} screencast frame(s)`);
-  const st = await page.evaluate(() => ({ fsa: window._store.getState().filmStartedAt, done: window.__recDoneAt, skip: window.__recSkipAt ?? null }));
+  const st = await page.evaluate(() => ({ fsa: window._store.getState().filmStartedAt, done: window.__recDoneAt, skip: window.__recSkipAt ?? null, down: window.__recDowns[0] ?? null }));
+  // The largest gap between two screencast frames (and from the last frame to
+  // the stop): Chrome only sends a frame when the page changes, and the film
+  // never stands still for long, so a long gap means lost frames.
+  let gap = { s: 0, at: 0 };
+  for (let i = 0; i < frames.length; i++) {
+    const next = i + 1 < frames.length ? frames[i + 1].ts : tStop;
+    if (next - frames[i].ts > gap.s) gap = { s: next - frames[i].ts, at: frames[i].ts - wall0 / 1000 };
+  }
 
   // Each frame lasts until the next one's capture time; the last one until
   // the capture stopped.
@@ -162,14 +173,18 @@ try {
   const probe = JSON.parse(execFileSync(FFPROBE, ['-v', 'error', '-count_frames', '-select_streams', 'v:0',
     '-show_entries', 'stream=codec_name,pix_fmt,width,height,r_frame_rate,nb_read_frames:format=duration', '-of', 'json', out]).toString());
   const s0 = probe.streams[0];
-  if (clicked || reduced) {
-    console.log(`film: click to overtureDone ${((st.done - st.fsa) / 1000).toFixed(3)} s (page clock)${reduced && !clicked ? ' (reduced motion: from the film\'s own start)' : ''}`);
+  if (clicked) {
+    console.log(`film: real click (pointerdown) to overtureDone ${((st.done - st.down) / 1000).toFixed(3)} s (page clock); real click to filmStartedAt ${(st.fsa - st.down).toFixed(1)} ms`);
+  } else if (reduced) {
+    console.log(`film: filmStartedAt to overtureDone ${((st.done - st.fsa) / 1000).toFixed(3)} s (page clock; reduced motion starts the film by itself, no click)`);
   } else {
     console.log('film: not played (returning visitor)');
   }
   if (st.skip != null) console.log(`skip asked ${((st.skip - st.fsa) / 1000).toFixed(3)} s after the click; overtureDone ${((st.done - st.skip) / 1000).toFixed(3)} s after the skip`);
   console.log(`recording: ${Number(probe.format.duration).toFixed(3)} s, ${s0.nb_read_frames} frames, ${s0.width}x${s0.height} ${s0.codec_name} ${s0.pix_fmt} ${s0.r_frame_rate} fps (wall time recorded ${wallRec.toFixed(2)} s; ${frames.length} screencast frames, first ${(frames[0].ts - wall0 / 1000).toFixed(2)} s after the load began)`);
+  console.log(`largest gap between screencast frames: ${gap.s.toFixed(3)} s, ${gap.at.toFixed(2)} s after the load began (max 0.5)`);
   console.log(`saved ${out}${errors.length ? `; page errors: ${errors.join(' | ')}` : ''}`);
+  if (gap.s > 0.5) { console.error('record-opening: a gap of more than 0.5 s between screencast frames (frames lost)'); code = 1; }
 } catch (e) {
   console.error(`record-opening: ${e.message}`);
   code = 1;

@@ -16,13 +16,23 @@
 // then 3 s and 12 s into the sway after the fly-in, nothing clicked.
 // Film: every caption line, the data line, the counter's digits and its unit
 // at film times 1.0, 3.0, 7.0, 9.0, 12.0, 15.0, 19.0, 21.0 and 23.0, held
-// with window.__overture.seek. A time with no words on screen is reported.
+// with window.__overture.seek. A listed time with no words on screen fails,
+// unless the film's cue list (filmCues in src/components/OvertureSequence.jsx,
+// times from FILM) has no caption up then: captions are up from
+// FILM.ATTENTION_IN to FILM.ATTENTION_OUT, from FILM.DIES_IN to FILM.B3 and
+// from FILM.EXPLORE_IN to FILM.EXPLORE_OUT. With today's FILM none of the
+// nine listed times falls outside those spans, so every one must have words.
+//
+// Text opacity is the opacity as drawn: one-shot animations are finished
+// (Web Animations API) before the computed opacity is read; a repeating one
+// (the prompt's pulse) counts at its keyframes' lowest opacity.
 //
 // Prints one line per measurement and PASS or FAIL per moment; exit 1 when
 // any ratio is under 4.5.
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
+import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
@@ -101,14 +111,20 @@ const ITEMS = (sel) => {
       if (ops.length) kf[r.name] = Math.min(...ops);
     }
   }
+  // Finish every one-shot animation under the root (and on its ancestors),
+  // so the computed opacity read below is the animation's end state.
+  for (const a of document.getAnimations()) {
+    const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+    const target = a.effect && a.effect.target;
+    if (!t || t.iterations === Infinity || !target) continue;
+    if (root.contains(target) || target.contains(root)) a.finish();
+  }
   const settled = (e) => {
     const cs = getComputedStyle(e);
     const names = cs.animationName.split(',').map((s) => s.trim());
     const counts = cs.animationIterationCount.split(',').map((s) => s.trim());
     let op = Number(cs.opacity);
     names.forEach((n, i) => { if ((counts[i] || counts[0]) === 'infinite' && kf[n] != null) op = kf[n]; });
-    // A one-shot entrance that has not ended still reads as its end value.
-    if (op < 0.99 && names.some((n, i) => (counts[i] || counts[0]) !== 'infinite' && n !== 'none') && !names.some((n, i) => (counts[i] || counts[0]) === 'infinite')) op = 1;
     let p = e.parentElement, anc = 1;
     while (p && p !== document.body) { anc *= Number(getComputedStyle(p).opacity); p = p.parentElement; }
     return op * anc;
@@ -137,9 +153,14 @@ const browserArgs = [`--window-size=${VIEW.width},${VIEW.height}`, '--use-gl=ang
 const rows = [];
 let failures = 0;
 
-async function measure(page, label, sel, offCss) {
+async function measure(page, label, sel, offCss, wordsExpected = true) {
   const items = await page.evaluate(ITEMS, sel);
-  if (!items.length) { console.log(`  ${label}: no words on screen`); rows.push({ label, none: true }); return; }
+  if (!items.length) {
+    if (wordsExpected) failures++;
+    console.log(`  ${wordsExpected ? 'FAIL' : 'PASS'}  ${label}  no words on screen${wordsExpected ? ' (the cue list has a caption up here)' : ' (none expected by the cue list)'}`);
+    rows.push({ label, none: true });
+    return;
+  }
   const drawn = await page.screenshot({ type: 'png' });
   const tag = await page.addStyleTag({ content: offCss });
   await wait(120);
@@ -227,7 +248,8 @@ console.log(`verify-film-contrast (${DEV}) on ${BASE}`);
       await wait(1800); // entrances 300 ms, the counter's roll, size and colour changes
       const held = await page.evaluate(() => window.__overture.state().t);
       if (held !== t) { console.log(`  film ${t}: not held (state t ${held})`); failures++; continue; }
-      await measure(page, `film ${t.toFixed(1)}`, '[data-mg-overture-caption]', OFF);
+      const up = (t >= FILM.ATTENTION_IN && t < FILM.ATTENTION_OUT) || (t >= FILM.DIES_IN && t < FILM.B3) || (t >= FILM.EXPLORE_IN && t < FILM.EXPLORE_OUT);
+      await measure(page, `film ${t.toFixed(1)}`, '[data-mg-overture-caption]', OFF, up);
     }
   } finally { await browser.close(); }
 }
