@@ -9,6 +9,13 @@
 //
 //   node tools/with-server.mjs --port 5292 -- tools/scan-bloom.mjs [--always | --states] [--url U] [--rest 10]
 //
+// The hands-off run: load, the fly-in lands behind the title by itself, 3 s on
+//   the title, the click, the film, then 3 s after the film this script starts
+//   the tour itself (startTimeMachine(true); nothing starts a tour by itself
+//   any more), the tour and its exit, then rest. Phases: title (scene loading,
+//   and the wait on the title after the fly-in), assembly (the fly-in), beat1,
+//   beat2, hold (beat 2 while a caption carrying heroLine is up), beat3,
+//   pre-tour (the 3 s between the film and the tour), tour, tour-exit, rest.
 // Default: the gate is live. Frames where bloom rested hold a stale buffer and
 //   are counted apart; peaks are taken over frames bloom rendered. Prints the
 //   peak at the tour's 2020 moment.
@@ -33,8 +40,10 @@
 // Each sample reads the buffer and the gate flags at the same moment, between
 // two rendered frames, so both describe the same frame.
 // The run sends exactly one input, the click on the title screen at 14 percent
-// across and 87 percent down, because any later input skips the film.
-// Exits 1 when the film or the tour never played, 3 when the page navigated
+// across and 87 percent down (the title covers the frame), because any later
+// input skips the film.
+// Exits 1 when the fly-in, the title wait, any beat of the film, the hold, the
+// tour or rest has no sample, 3 when the page navigated
 // again after its first load.
 import puppeteer from 'puppeteer-core';
 
@@ -53,10 +62,13 @@ const HIDDEN = 0.1;
 const SAMPLER = `(() => {
   const S = window.__bloomScan = { samples: [], tourSeen: false, tourEndAt: null, error: null };
   const phase = (s, sc) => {
-    if (!s.introStarted) return 'title';
     if (s.tmPhase === 'tour') { S.tourSeen = true; return 'tour'; }
-    if (s.introPhase < 5) return 'assembly';
-    if (s.overtureActive) return 'beat' + s.overtureBeat;
+    if (s.introStarted && s.introPhase < 5) return 'assembly';
+    if (!s.filmStarted && !s.overtureDone) return 'title';
+    if (s.overtureActive) {
+      if (s.overtureBeat === 2 && s.overtureCaption && s.overtureCaption.heroLine != null) return 'hold';
+      return 'beat' + s.overtureBeat;
+    }
     if (s.overtureDone && s.tmPhase === 'idle') {
       if (sc.tmExitLive || (sc.tm && (sc.tm.active || sc.tm.exit))) return 'tour-exit';
       if (!S.tourSeen) return 'pre-tour';
@@ -120,11 +132,12 @@ async function runStates() {
     await page.setViewport(VIEW);
     await page.goto(base, { waitUntil: 'networkidle2', timeout: 60000 });
     await page.waitForFunction('window._store !== undefined && window.__scene && window.__scene.postfx && typeof window.__scene.postfx.bloomPeak === "function"', { timeout: 30000 });
-    // Home, as tools/shot.mjs reaches it: skip and finish the film, stop the tour.
-    await page.evaluate(() => window._store.getState().setIntroStarted());
-    await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
-    await page.evaluate(() => { const s = window._store.getState(); if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); } });
-    await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+    // Home: startFilm() (the title click; it lands the fly-in), then
+    // finishOverture(). Nothing starts a tour by itself, so there is none to
+    // stop; the guard stays for safety.
+    await page.waitForFunction('window._store.getState().sceneReady', { timeout: 30000, polling: 50 });
+    await page.evaluate(() => { const s = window._store.getState(); if (!s.overtureDone) { s.startFilm(); window._store.getState().finishOverture(); } });
+    await page.waitForFunction('window._store.getState().overtureDone && window._store.getState().introPhase >= 5', { timeout: 10000, polling: 50 });
     await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
     await page.waitForFunction('window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))', { timeout: 20000, polling: 100 });
     await wait(2500);
@@ -288,12 +301,28 @@ try {
   await page.waitForFunction('window._store !== undefined && window.__scene && window.__scene.postfx && typeof window.__scene.postfx.bloomPeak === "function"', { timeout: 30000 });
   if (always) await page.evaluate(() => { window.__scene.postfx.forceBloom = true; });
   await page.evaluate(SAMPLER);
+  // The fly-in plays behind the title by itself; let it land, then 3 s on the title.
+  await page.waitForFunction('window._store.getState().sceneReady && window._store.getState().introPhase >= 5', { timeout: 60000, polling: 100 });
   await wait(3000);
+  if (!(await page.evaluate(() => !!document.querySelector('[data-title-root]')))) {
+    throw new Error('no title ([data-title-root]) on screen after the fly-in landed');
+  }
   await page.mouse.click(Math.round(VIEW.width * 0.14), Math.round(VIEW.height * 0.87));
-  // Film, then the tour (it arms itself 1.5 s after the film), then rest.
+  // Film; 3 s after it ends this script starts the tour (no input is sent),
+  // then the tour, its exit and rest.
+  await page.evaluate(() => {
+    const st = window._store;
+    let fired = false;
+    const go = () => {
+      if (fired) return; fired = true;
+      setTimeout(() => { const s = st.getState(); if (s.tmPhase === 'idle') s.startTimeMachine(true); }, 3000);
+    };
+    if (st.getState().overtureDone) go();
+    else st.subscribe((s) => { if (s.overtureDone) go(); });
+  });
   await page.waitForFunction('window._store.getState().overtureDone', { timeout: 120000, polling: 250 });
   await page.waitForFunction('window.__bloomScan.tourSeen', { timeout: 15000, polling: 100 })
-    .catch(() => { throw new Error('the tour never started by itself within 15 s of the film ending'); });
+    .catch(() => { throw new Error('the tour did not start within 15 s of the film ending (this script starts it 3 s after)'); });
   await page.waitForFunction('window.__bloomScan.tourEndAt != null', { timeout: 240000, polling: 250 });
   await wait(restSec * 1000 + 500);
   scan = await page.evaluate(() => window.__bloomScan);
@@ -307,7 +336,7 @@ try {
 const e3 = (n) => n.toExponential(3);
 if (scan) {
   if (scan.error) console.log(`sampler error: ${scan.error}`);
-  const ORDER = ['title', 'assembly', 'beat0', 'beat1', 'beat2', 'beat3', 'pre-tour', 'tour', 'tour-exit', 'rest', 'other'];
+  const ORDER = ['title', 'assembly', 'beat0', 'beat1', 'beat2', 'hold', 'beat3', 'pre-tour', 'tour', 'tour-exit', 'rest', 'other'];
   const restEnd = scan.tourEndAt != null ? scan.tourEndAt + restSec * 1000 : Infinity;
   const samples = scan.samples.filter((s) => !(s.phase === 'rest' && s.t > restEnd));
   const rows = new Map();
@@ -363,7 +392,7 @@ if (scan) {
       console.log(`\ngate check passed: no frame the gate rests has a peak of ${HIDDEN} or more`);
     }
   }
-  const must = ['assembly', 'beat1', 'tour', 'rest'];
+  const must = ['title', 'assembly', 'beat1', 'beat2', 'hold', 'beat3', 'tour', 'rest'];
   const missing = must.filter((ph) => !rows.has(ph));
   if (missing.length) { console.error(`no samples in: ${missing.join(', ')}`); code = code || 1; }
 }

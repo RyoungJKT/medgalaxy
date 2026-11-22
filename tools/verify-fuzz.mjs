@@ -5,16 +5,24 @@
 //    breathing, exit blend) has a defined terminal state and a defined
 //    fast-forward, and no input at any moment can leave the piece in a half
 //    state. Acceptance: a fuzz pass that fires a click at 40 evenly spaced
-//    times from 0.0 s to 56.1 s; after each, wait 3 s and assert the invariant
+//    times from 0.0 s to SPAN; after each, wait 3 s and assert the invariant
 //    set (no node in flight, all quaternions identity, tm.exit in {0, 1}, no
 //    orphan ghost instance visible, chrome up, thesis caption seen at least
 //    once). This is the test that protects the whole addendum from itself."
 //
 //   node tools/verify-fuzz.mjs [--conc N] [--points N] [--mobile] [--reduced]
 //
-// 56.1 s is the whole unattended piece: 5.2 s assembly + 16.5 s film + 1.5 s
-// arm + 30.3 s tour + 2.6 s exit. The clock starts when the landing overlay is
-// dismissed, which is where the piece's own clock starts.
+// SPAN is computed, never typed: ASM.total (the fly-in, src/utils/assembly.js)
+// + FILM.END (the film, src/utils/filmTimeline.js) + a 4 s tail at home. The
+// film no longer starts a tour, so the unattended piece ends at home. The
+// clock starts at the title click, which is the first click of each run: a
+// real mouse click on the title ([data-title-root], it covers the frame) as
+// soon as it is up, so the fly-in is usually still in flight and the click
+// lands it (startFilm). With reduced motion there is no title and the film
+// starts by itself; the clock then starts when filmStarted is set.
+// Every load adds ?film=1, because a lane reuses one browser profile and the
+// film ending writes medgalaxy.opening.seen, which would send the next load
+// straight to home.
 //
 // Two assertion groups, because the invariant set contains two kinds of claim:
 //
@@ -35,14 +43,29 @@
 // Concurrency uses separate browsers, not tabs: a background tab's rAF is
 // throttled by Chrome and every timing in here is wall-clock.
 import puppeteer from 'puppeteer-core';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { FILM } from '../src/utils/filmTimeline.js';
+
+// ASM lives in a module Node cannot import as is (extensionless imports), so
+// ASM.total is read from its source text; a failed read stops the run.
+const ASM_TOTAL = (() => {
+  const src = readFileSync(fileURLToPath(new globalThis.URL('../src/utils/assembly.js', import.meta.url)), 'utf8');
+  const m = /export const ASM = \{[^}]*?\btotal:\s*([0-9.]+)/s.exec(src);
+  const v = m ? Number(m[1]) : NaN;
+  if (!(v > 0)) { console.error('verify-fuzz: could not read ASM.total from src/utils/assembly.js'); process.exit(2); }
+  return v;
+})();
+const TAIL = 4;
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = process.env.MG_URL || 'http://localhost:5280';
+const BASE = process.env.MG_URL || 'http://localhost:5280';
+const URL = (() => { const u = new globalThis.URL(BASE); u.searchParams.set('film', '1'); return u.href; })();
 const args = process.argv.slice(2);
 const flag = (f, d) => { const i = args.indexOf(f); return i >= 0 ? Number(args[i + 1]) : d; };
 const CONC = flag('--conc', 2);
 const POINTS = flag('--points', 40);
-const SPAN = 56.1;
+const SPAN = +(ASM_TOTAL + FILM.END + TAIL).toFixed(3);
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced');
 // --at 12.946,15.823 re-runs named points only, for confirming a failure
@@ -117,13 +140,16 @@ async function runPoint(page, t) {
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
   const session = `s${Math.random().toString(36).slice(2)}`;
   await page.evaluate(`${ARM}(${JSON.stringify(session)})`);
-  // The piece's clock starts at the dismissal, not at page load.
+  // The piece's clock starts at the title click, not at page load.
+  await page.waitForFunction(
+    () => !!document.querySelector('[data-title-root]') || window._store.getState().filmStarted,
+    { timeout: 30000, polling: 50 },
+  );
+  const titled = await page.evaluate(() => !!document.querySelector('[data-title-root]') && !window._store.getState().filmStarted);
   const t0 = Date.now();
-  await page.evaluate(() => {
-    const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
-    if (el) el.click();
-    else window._store.getState().setIntroStarted();
-  });
+  if (titled) await page.mouse.click(mobile ? 187 : 720, mobile ? 300 : 400);
+  const started = await page.evaluate(() => window._store.getState().filmStarted);
+  if (!started) throw new Error('the title click did not start the film');
   const due = t * 1000 - (Date.now() - t0);
   if (due > 0) await wait(due);
   const at = +((Date.now() - t0) / 1000).toFixed(2);
@@ -218,6 +244,7 @@ for (let lane = 0; lane < CONC; lane++) {
 await Promise.all(lanes);
 
 const failed = results.filter((r) => !r || !r.pass);
+console.log(`\n  span ${SPAN} s = ASM.total ${ASM_TOTAL} + FILM.END ${FILM.END} + tail ${TAIL}, from the title click`);
 console.log(`\n  ${times.length - failed.length}/${times.length} points green` +
   (failed.length ? `\n  FAILURES: ${failed.map((r) => (r ? r.t : '?')).join(', ')}` : ''));
 console.log(`  structural (3 s after the click): ${results.filter((r) => r && r.structural).length}/${times.length}`);

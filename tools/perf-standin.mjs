@@ -1,18 +1,23 @@
 // tools/perf-standin.mjs
-// Frame-rate measurement of the untouched opening: title screen, film, tour
-// and home rest, in a headed Chrome window that a covered or minimised window
+// Frame-rate measurement of the untouched opening: the fly-in behind the
+// title, the wait on the title, the film, an optional tour and home rest, in a
+// headed Chrome window that a covered or minimised window
 // cannot throttle. A probe installed before any page script records every
 // frame; the phases are cut from the app's own state, never from fixed times.
 //
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
-//     [--url U] [--standin] [--label L] [--seconds 80] [--start-tour] [--free] [--uncapped]
+//     [--url U] [--standin] [--label L] [--seconds N] [--start-tour] [--free] [--uncapped]
 //     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
 // --label     names the raw result, docs/verify/recut/<label>.json.
-// --seconds   how long to record after the single click (default 80).
-// --start-tour  start the narrated tour 3 s after the film ends if none began.
+// --seconds   how long to record after the single click (default: the film,
+//             FILM.END from src/utils/filmTimeline.js, plus 15 s of rest; with
+//             --start-tour, plus the 3 s wait and 50 s for the tour, its exit
+//             and rest).
+// --start-tour  start the narrated tour 3 s after the film ends (nothing starts
+//             a tour by itself any more).
 // --free      do not append ?level=0 to the address.
 // --uncapped  launch Chrome with --disable-gpu-vsync --disable-frame-rate-limit
 //             so frame times are not quantised to the display refresh; adds
@@ -41,18 +46,30 @@
 // time since the click and printed after the table. When window.__scene.particles
 // exists, its `drawn` count is printed too (nothing is printed when it does not).
 //
-// Exits 1 when the store was never hooked or no film phase (assembly, beat1,
-// beat2, beat3) recorded a frame: such a run measured nothing. Exits 3 when
+// The run: load, wait for the fly-in to land by itself, 3 s on the title, the
+// click, the film, then rest. Phases, cut from the app's state:
+//   assembly  the fly-in (behind the title, before the click)
+//   title     fly-in landed, title still up, not yet clicked
+//   beat1     the film's first beat
+//   beat2     5.0 s to the hero caption, and beat 2 whenever no hero caption is up
+//   hold      beat 2 while a caption carrying heroLine is up (the Sepsis hold)
+//   beat3     the release
+//   tour      only with --start-tour
+//   rest, selected, deaths  as before
+//
+// Exits 1 when the store was never hooked or any of assembly, beat1, beat2,
+// hold or beat3 recorded no frame: such a run did not measure the opening. Exits 3 when
 // the page navigated again after its first load (a reload mid-run makes every
 // number invalid); the JSON is written first either way.
 //
 // The run sends exactly one input, a click on the title screen at 14 percent
-// across and 87 percent down (where no disease sphere will ever be), because
-// any later input skips the film.
+// across and 87 percent down (the title covers the frame, and no disease
+// sphere will ever be there), because any later input skips the film.
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,7 +79,7 @@ const standin = args.includes('--standin');
 const free = args.includes('--free');
 const startTour = args.includes('--start-tour');
 const uncapped = args.includes('--uncapped');
-const seconds = Number(get('--seconds') || 80);
+const seconds = Number(get('--seconds') || (FILM.END + (startTour ? 3 + 50 : 15)));
 const selectId = get('--select');
 const selectSeconds = Number(get('--select-seconds') || 12);
 const deathsSeconds = args.includes('--deaths-seconds') ? Number(get('--deaths-seconds')) : null;
@@ -103,7 +120,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // requestAnimationFrame and its first WebGL2 context.
 const PROBE = `(() => {
   if (window.__probe) return;
-  const KEYS = ['introStarted', 'introPhase', 'overtureActive', 'overtureBeat', 'overtureDone', 'tmPhase', 'selectedNode', 'sizeMode'];
+  const KEYS = ['introStarted', 'introPhase', 'filmStarted', 'overtureActive', 'overtureBeat', 'heroUp', 'overtureDone', 'tmPhase', 'selectedNode', 'sizeMode'];
   const P = window.__probe = {
     t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
     cb: [],                                     // per frame: composer input buffer [w, h], or null
@@ -136,7 +153,9 @@ const PROBE = `(() => {
     if (ctx && type === 'webgl2' && !P.gl) { P.gl = ctx; P.canvas = this; arm(ctx); }
     return ctx;
   };
-  const val = (k, v) => k === 'selectedNode' ? (v ? v.index : null) : v;
+  // heroUp is derived: a caption carrying heroLine is on screen (the hold).
+  const val = (k, v, s) => k === 'selectedNode' ? (v ? v.index : null)
+    : k === 'heroUp' ? !!(s.overtureCaption && s.overtureCaption.heroLine != null) : v;
   const hook = () => {
     const st = window._store;
     if (P.hooked || !st || typeof st.subscribe !== 'function') return;
@@ -145,7 +164,7 @@ const PROBE = `(() => {
     const read = (s) => {
       const now = performance.now();
       for (const k of KEYS) {
-        const v = val(k, s[k]);
+        const v = val(k, s[k], s);
         if (!(k in prev) || prev[k] !== v) { prev[k] = v; P.log.push([now, k, v]); }
       }
     };
@@ -200,14 +219,22 @@ try {
   await page.setViewport(VIEW);
   await page.evaluateOnNewDocument(PROBE);
   await page.goto(target.href, { waitUntil: 'load', timeout: 60000 });
-  await wait(6500);
+  // The fly-in starts by itself once the scene is ready and plays behind the
+  // title; wait for it to land, then sit on the title for 3 s.
+  await page.waitForFunction(
+    'window._store && window._store.getState().sceneReady && window._store.getState().introPhase >= 5',
+    { timeout: 60000, polling: 100 },
+  );
+  await wait(3000);
+  const titleUp = await page.evaluate(() => !!document.querySelector('[data-title-root]'));
+  if (!titleUp) console.log('WARNING: no title ([data-title-root]) on screen before the click (returning visitor or reduced motion?)');
 
   const cx = Math.round(VIEW.width * 0.14), cy = Math.round(VIEW.height * 0.87);
   const tClick = await page.evaluate(() => performance.now());
   await page.mouse.click(cx, cy);
   if (startTour) {
     // In the page, not by polling from here: 3 s after the film ends, start
-    // the tour unless one began by itself. No input is sent.
+    // the tour. No input is sent.
     await page.evaluate(() => {
       const st = window._store;
       let fired = false;
@@ -215,8 +242,7 @@ try {
         if (fired) return; fired = true;
         setTimeout(() => {
           const s = st.getState();
-          const began = window.__probe.log.some(([, k, v]) => k === 'tmPhase' && v === 'tour');
-          if (!began && s.tmPhase === 'idle') s.startTimeMachine(true);
+          if (s.tmPhase === 'idle') s.startTimeMachine(true);
         }, 3000);
       };
       if (st.getState().overtureDone) go();
@@ -289,10 +315,12 @@ try {
 // ── phases, from the logged state ──────────────────────────────────────────
 // Replays the state log into segments. A frame belongs to the phase in force
 // at its start time. Rest (and selected, deaths) begin 2 s after the last logged change.
-const PHASES = ['assembly', 'beat1', 'beat2', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : [])];
+const PHASES = ['assembly', 'title', 'beat1', 'beat2', 'hold', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : [])];
 const classify = (s) => {
   if (s.tmPhase === 'tour') return 'tour';
   if (s.introStarted && s.introPhase < 5) return 'assembly';
+  if (s.introPhase >= 5 && !s.filmStarted && !s.overtureDone) return 'title';
+  if (s.overtureActive && s.overtureBeat === 2 && s.heroUp) return 'hold';
   if (s.overtureActive && s.overtureBeat >= 1 && s.overtureBeat <= 3) return `beat${s.overtureBeat}`;
   if (s.overtureDone && s.tmPhase === 'idle') {
     if (s.selectedNode != null) return 'selected';
@@ -377,7 +405,7 @@ console.log(`load level at start: ${levelSteps.length ? levelSteps[0].level : 'n
   ? steps.map((x) => `${x.level} at ${x.sinceClickSec.toFixed(2)} s`).join(', ')
   : 'none'}`);
 const unclassified = F.t.filter((t) => t >= raw.tClick && !phaseAt(t)).length;
-console.log(`frames after the click in no phase (title, tour exit, settling): ${unclassified}`);
+console.log(`frames after the click in no phase (tour exit, settling): ${unclassified}`);
 console.log(`programs created in all: ${raw.programs.length}; multisample buffers: ${raw.rb.map(([, s, w, h]) => `${w}x${h}@${s}`).join(' ') || 'none'} (max samples ${raw.maxSamples})`);
 console.log(`final canvas: ${raw.canvas ? raw.canvas.join('x') : 'n/a'}`);
 if (raw.dprState) console.log(`__scene.dprState: ${JSON.stringify(raw.dprState)}`);
@@ -400,12 +428,13 @@ if (navigations > 1) {
   console.error(`RUN INVALID: the page navigated ${navigations - 1} time(s) after the first load`);
   process.exit(3);
 }
-const filmFrames = rows.filter((r) => ['assembly', 'beat1', 'beat2', 'beat3'].includes(r.phase)).reduce((n, r) => n + r.frames, 0);
+const MUST = ['assembly', 'beat1', 'beat2', 'hold', 'beat3'];
+const empty = rows.filter((r) => MUST.includes(r.phase) && !r.frames).map((r) => r.phase);
 if (!raw.hooked) {
   console.error('perf-standin: FAILED: window._store never appeared, so no phase could be measured.');
   process.exit(1);
 }
-if (!filmFrames) {
-  console.error('perf-standin: FAILED: no frames in any film phase (assembly, beat1, beat2, beat3); the film never played.');
+if (empty.length) {
+  console.error(`perf-standin: FAILED: no frames in ${empty.join(', ')} (every one of ${MUST.join(', ')} must have frames).`);
   process.exit(1);
 }

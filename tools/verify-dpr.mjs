@@ -44,6 +44,13 @@
 // that it equals the canvas drawing buffer. The viewport stays as a second
 // signal. Where there is no composer (the LOW tier) the reading is -1 x -1
 // and is not asserted.
+// Stage 3 (the film, 2026-11-23): nothing starts a tour by itself any more. The
+// run clicks the title, lets the film play untouched, then starts the tour
+// itself (startTimeMachine(true), what the old automatic start called) and
+// lets it play and exit, so checks 1 and 3 still span the film and a tour.
+// With --fps the "Beat 2" line is measured during the film (a seek to 6.0
+// right after the click); after the film a seek returns false, so the old
+// placement measured home.
 // Run through the server wrapper:
 //   node tools/with-server.mjs --port 5283 -- tools/verify-dpr.mjs [--headed] [--fps]
 import puppeteer from 'puppeteer-core';
@@ -114,12 +121,34 @@ await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
 await page.evaluateOnNewDocument(PROBE);
 await page.goto(URL, { waitUntil: 'networkidle2' });
 await page.waitForFunction('window._store !== undefined', { timeout: 15000 });
+// The title covers the frame; the fly-in plays behind it from scene ready.
+await page.waitForFunction(() => !!document.querySelector('[data-title-root]'), { timeout: 15000 });
 await wait(800);
-await page.mouse.click(720, 450); // begin
+await page.mouse.click(720, 450); // the title click: starts the film
 await wait(1200);
-// Let the film and the tour play untouched: every DPR switch counts.
+// 5 s frame count, used by --fps.
+const measureFps = () => page.evaluate(async () => {
+  let frames = 0; const t0 = performance.now();
+  await new Promise((res) => { const tick = () => { frames++;
+    performance.now() - t0 < 5000 ? requestAnimationFrame(tick) : res(); };
+    requestAnimationFrame(tick); });
+  return Math.round(frames / 5);
+});
+let beat2Fps = null;
+if (doFps) {
+  // Beat 2 (the morph) while the film is still running: a seek after the film
+  // is done returns false and would measure home.
+  const sought = await page.evaluate(() => window.__overture.seek(6.0));
+  await wait(300);
+  await page.evaluate(() => window.__overture.resume());
+  beat2Fps = sought ? await measureFps() : null;
+}
+// Let the film play untouched, then start the tour (nothing starts one by
+// itself) and let it play and exit: every DPR switch counts.
 await page.waitForFunction(() => window._store.getState().overtureDone, { timeout: 60000 });
-await page.waitForFunction(() => window._store.getState().tmPhase === 'tour', { timeout: 30000 });
+await wait(1500);
+await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase === 'idle') s.startTimeMachine(true); });
+await page.waitForFunction(() => window._store.getState().tmPhase === 'tour', { timeout: 10000 });
 await page.waitForFunction(
   () => window._store.getState().tmPhase === 'idle' && window.__scene.cameraOwner === 'ambient',
   { timeout: 90000 }
@@ -444,22 +473,15 @@ if (bokeh <= 2.5) fail.push(`DOF never racked in (bokeh ${bokeh.toFixed(2)})`);
 
 if (doFps) {
   const measure = async (label) => {
-    const fps = await page.evaluate(async () => {
-      let frames = 0; const t0 = performance.now();
-      await new Promise((res) => { const tick = () => { frames++;
-        performance.now() - t0 < 5000 ? requestAnimationFrame(tick) : res(); };
-        requestAnimationFrame(tick); });
-      return Math.round(frames / 5);
-    });
+    const fps = await measureFps();
     console.log(`| HIGH | 1440x900 @2x | ${label} | ${fps} |`);
   };
   await page.evaluate(() => window._store.getState().deselect());
   await wait(3000);
   await measure('At rest, DPR 1.5, breathing + autoRotate');
-  await page.evaluate(() => window.__overture.seek(6.0));
-  await wait(300);
-  await page.evaluate(() => window.__overture.resume());
-  await measure('Beat 2 (the morph), DPR 1.5');
+  // Measured during the film, right after the click (see above).
+  console.log(`| HIGH | 1440x900 @2x | Beat 2 (the morph, film time 6.0 on), DPR 1.5 | ${beat2Fps == null ? 'n/a (seek refused)' : beat2Fps} |`);
+  if (beat2Fps == null) fail.push('--fps: __overture.seek(6.0) right after the title click returned false');
   await page.evaluate(() => window.__tour.seek(0.97));
   await wait(300);
   await page.evaluate(() => window.__tour.resume());
