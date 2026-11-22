@@ -293,12 +293,51 @@ async function stars() {
       return out;
     });
   })`;
+  // The 1.3 bound below was set with the camera where it rests after a tour
+  // ends (the old opening ran one by itself), so the read is taken there: a
+  // tour is started here, played to its end, and the camera left wherever it
+  // comes back to ambient. Not placed by hand.
+  await page.evaluate(() => {
+    const s = window._store.getState();
+    s.setTmFocusIdx(-1);
+    s.startTimeMachine(true);
+  });
+  await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 20000 });
+  await page.waitForFunction(
+    'window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))',
+    { timeout: 90000, polling: 200 },
+  );
+  await page.waitForFunction(`(() => {
+    const p = window.__scene.camera.position;
+    const prev = window.__w4StarPrev || null;
+    window.__w4StarPrev = [p.x, p.y, p.z];
+    return window.__scene.cameraOwner === 'ambient' && !!prev &&
+      Math.abs(Math.hypot(p.x, p.y, p.z) - Math.hypot(prev[0], prev[1], prev[2])) < 0.05;
+  })()`, { timeout: 30000, polling: 250 });
+  await wait(500);
   await page.evaluate(() => {
     const c = window.__scene.controls;
     if (c) { c.autoRotate = false; c.enabled = false; }
     window.__scene.handover.cancelled = true;
   });
   await wait(300);
+  const pose = await page.evaluate(() => {
+    const cam = window.__scene.camera;
+    const c = window.__scene.controls;
+    const st = window._store.getState();
+    const R0 = st.rawMax * (window.innerWidth < 768 ? 2.4 : 1.4);
+    const p = cam.position;
+    const t = c ? c.target : { x: 0, y: 0, z: 0 };
+    const r = (v) => +v.toFixed(1);
+    return {
+      pos: [r(p.x), r(p.y), r(p.z)], target: [r(t.x), r(t.y), r(t.z)],
+      dist: r(Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z)),
+      fromOrigin: r(p.length()), R0: +(p.length() / R0).toFixed(3),
+      elevationDeg: +(Math.asin(p.y / p.length()) * 180 / Math.PI).toFixed(1),
+    };
+  });
+  log(`  read pose (after a tour): position ${JSON.stringify(pose.pos)}, target ${JSON.stringify(pose.target)}, ` +
+      `distance to target ${pose.dist}, from origin ${pose.fromOrigin} (${pose.R0} R0), elevation ${pose.elevationDeg} deg`);
   await shot(`${P}-stars-a`);
   const before = await page.evaluate(`${probe}(0)`);
   const after = await page.evaluate(`${probe}(10)`);
@@ -330,7 +369,7 @@ async function stars() {
   // backdrop, three that move at visibly different rates read as depth.
   const monotone = travel.every((t, i) => i === 0 || t.px > travel[i - 1].px);
   const spread = travel[2].px / Math.max(1e-9, travel[0].px);
-  log(`  separation between the near and far shells: ${spread.toFixed(2)}x`);
+  log(`  separation between the near and far shells: ${spread.toFixed(2)}x (camera at ${pose.R0} R0 after a tour)`);
   log(`  ${ok(monotone && travel.length === 3 && spread > 1.3 && travel.every((t) => t.n >= 4))} ` +
       `three distinct rates, monotone in shell radius (depth reads from motion)`);
 }
