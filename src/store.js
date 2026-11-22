@@ -40,7 +40,6 @@ function settleFilm() {
   sceneRefs.fx.ground = groundFor(false, 0);
   sceneRefs.fx.ember = 1;
   sceneRefs.fx.glowSuppress = 0;
-  sceneRefs.fx.igniteContrast = 1;
   sceneRefs.handover.speed = null;
   return {
     overtureActive: false,

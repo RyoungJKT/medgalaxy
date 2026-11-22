@@ -187,6 +187,18 @@ export default function CameraRig({ camDist }) {
     };
   }, [camera, camDist]);
 
+  // The film's end: the resting turn starts at once, as the handover leaves
+  // it, unless a hand is on the controls. Needed where the film's last frame
+  // sets and settles the handover in one go (a clock that jumps past the end,
+  // the reduced film): this rig's frame runs before the film's, so it never
+  // sees that speed, and the turn would otherwise wait 300 idle frames.
+  useEffect(() => useStore.subscribe(
+    s => s.overtureDone,
+    (done) => {
+      if (done && !sceneRefs.handover.cancelled) idleFrames.current = Math.max(idleFrames.current, 301);
+    }
+  ), []);
+
   // Subscribe to flyTarget changes
   useEffect(() => {
     const unsub = useStore.subscribe(

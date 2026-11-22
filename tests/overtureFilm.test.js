@@ -2,12 +2,15 @@
 // function of film time, and the rule that decides what a skip does. The
 // expectations are computed from the data and the film constants, never typed
 // in, so a weekly data refresh cannot break them.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, afterAll } from 'vitest';
 import diseases from '../data/diseases.json';
 import { FILM, FILM_SKIP, everyLine, pulseTimes } from '../src/utils/filmTimeline';
 import {
   filmCaptions, filmCues, filmFx, reducedFx, skipChoice, dueCues, dipAt,
+  compressedCues, compressedPreFired, beginOverture, finishCamera, frameCamera,
+  validSeat, pickSeat, buildNormal, SEAT, seatPos, shapeChanged,
 } from '../src/components/OvertureSequence';
+import { sceneRefs } from '../src/sceneRefs';
 
 const sepsis = diseases.find((d) => d.id === 'sepsis');
 const CAP = filmCaptions(diseases.length, sepsis);
@@ -169,5 +172,124 @@ describe('a clock that jumps', () => {
     expect(cues[rest[rest.length - 1]].id).toBe('finish');
     expect(dueCues(cues, fired, 26.0)).toEqual([]);
     expect(fired.size).toBe(cues.length);
+  });
+});
+
+// A store stand-in that records what the cues call.
+function fakeStore() {
+  const calls = [];
+  const rec = (name) => (...a) => calls.push([name, ...a]);
+  return {
+    calls,
+    setOvertureBeat: rec('beat'), setOvertureCaption: rec('caption'), setUiRevealed: rec('ui'),
+    finishOverture: rec('finish'), startOverture: rec('start'),
+  };
+}
+
+describe('sound calls (the engine is called, not just named)', () => {
+  const played = [];
+  const g = globalThis;
+  const hadWindow = 'window' in g;
+  const prev = g.window;
+  g.window = g.window || {};
+  g.window.__mgAudio = { play: (name) => played.push(name) };
+  afterEach(() => { played.length = 0; });
+
+  it("the fly-in's first frame calls 'assembly'", () => {
+    const st = fakeStore();
+    beginOverture(st);
+    expect(st.calls[0][0]).toBe('start');
+    expect(played).toEqual(['assembly']);
+  });
+  it("the hero cue calls 'ignition' and beat 3 calls 'release'", () => {
+    cues.find((c) => c.cap === 'hero').run(fakeStore());
+    cues.find((c) => c.id === 'beat3').run(fakeStore());
+    expect(played).toEqual(['ignition', 'release']);
+  });
+  it("a skip after the hero cue does not call 'ignition' again (F4)", () => {
+    const cc = compressedCues(CAP);
+    const pre = new Set(compressedPreFired(cc, true));
+    expect(pre.size).toBe(1);
+    for (const i of dueCues(cc, pre, FILM_SKIP.HOLD_END - 0.01)) cc[i].run(fakeStore());
+    expect(played).toEqual([]);
+    // Before the hero cue, the compressed film fires it once.
+    const none = new Set(compressedPreFired(cc, false));
+    const st = fakeStore();
+    for (const i of dueCues(cc, none, FILM_SKIP.HOLD_END - 0.01)) cc[i].run(st);
+    expect(played).toEqual(['ignition']);
+    expect(st.calls.filter((c) => c[0] === 'caption').length).toBe(1);
+  });
+  afterAll(() => { if (hadWindow) g.window = prev; else delete g.window; });
+});
+
+describe('the end state', () => {
+  const ctx = { camDist: 1120 };
+  const tl = buildNormal(CAP, sepsis, ctx, seatPos(1120, SEAT.attention0), false);
+  const rest = seatPos(1120, SEAT.rest);
+
+  it('a clock that jumps past END: pulse 0, the finish clears pulse and dip, the rest seat about the origin', () => {
+    const o = {};
+    filmFx(26, o, pulseTimes(sepsis.mortality));
+    expect(o.pulse).toBe(0);
+    expect(o.ignite).toBe(0);
+    expect(o.desat).toBe(0);
+    expect(o.morph).toBe(null);
+    sceneRefs.fx.pulse = 0.7;
+    sceneRefs.filmDip.a = 0.4;
+    cues.find((c) => c.id === 'finish').run(fakeStore());
+    expect(sceneRefs.fx.pulse).toBe(0);
+    expect(sceneRefs.filmDip.a).toBe(0);
+    expect(frameCamera(26, 3.0, FILM.PULL1, FILM.END, false)).toBe('rest');
+    const p = tl.pose(FILM.PULL1, { pos: [0, 0, 0], target: [0, 0, 0] });
+    expect(p.pos).toEqual(rest);
+    expect(p.target).toEqual([0, 0, 0]);
+  });
+
+  it('frame camera: curve before the end, turned on the crossing frame, nothing after', () => {
+    expect(frameCamera(FILM.PULL1 - 0.01, FILM.PULL1 - 0.03, FILM.PULL1, FILM.END, false)).toBe('curve');
+    expect(frameCamera(FILM.PULL1 + 0.01, FILM.PULL1 - 0.01, FILM.PULL1, FILM.END, false)).toBe('turned');
+    expect(frameCamera(FILM.PULL1 + 0.01, FILM.PULL1 - 0.01, FILM.PULL1, FILM.END, true)).toBe('rest');
+    expect(frameCamera(FILM.PULL1 + 0.5, FILM.PULL1 + 0.48, FILM.PULL1, FILM.END, false)).toBe('none');
+  });
+
+  it('a finishing skip after a clock that jumped over the pull-back lands on the rest seat (F3)', () => {
+    const base = { pullT1: FILM.PULL1, reduced: false, lastDipPlaced: true };
+    expect(finishCamera({ ...base, tNow: 25.8, prevT: 15, cancelled: false })).toEqual({ pose: 'rest', tail: false });
+    expect(finishCamera({ ...base, tNow: 25.8, prevT: 15, cancelled: true })).toEqual({ pose: 'rest', tail: false });
+    expect(finishCamera({ ...base, tNow: 23.9, prevT: 15, cancelled: false })).toEqual({ pose: 'rest', tail: true });
+    // During the pull-back: the tail carries on, unless a hand is on the controls (F1).
+    expect(finishCamera({ ...base, tNow: 21, prevT: 20.98, cancelled: false })).toEqual({ pose: 'curve', tail: true });
+    expect(finishCamera({ ...base, tNow: 21, prevT: 20.98, cancelled: true })).toEqual({ pose: null, tail: false });
+    // Already past the end: only the handover carries on.
+    expect(finishCamera({ ...base, tNow: 23.9, prevT: 23.88, cancelled: false })).toEqual({ pose: null, tail: true });
+    expect(finishCamera({ ...base, tNow: 24.9, prevT: 24.88, cancelled: false })).toEqual({ pose: null, tail: false });
+    // Reduced: the rest seat when the last dip has not placed it yet.
+    expect(finishCamera({ ...base, reduced: true, lastDipPlaced: false, tNow: 20.2, prevT: 15, cancelled: false })).toEqual({ pose: 'rest', tail: false });
+    expect(finishCamera({ ...base, reduced: true, lastDipPlaced: true, tNow: 21, prevT: 20.98, cancelled: false })).toEqual({ pose: null, tail: false });
+  });
+});
+
+describe('the seat fallback', () => {
+  const good = { pos: [1, 2, 3], target: [4, 5, 6], dist: 300, blockers: [] };
+  const wide = { pos: [0, 0, 1600], target: [0, 0, 0], dist: 1600, blockers: [], fallback: true };
+  it('keeps a clear, finite seat', () => {
+    expect(validSeat(good)).toBe(true);
+    expect(pickSeat(good, wide)).toBe(good);
+  });
+  it('falls back for a blocked seat, a non-finite number or no seat', () => {
+    expect(pickSeat({ ...good, blockers: [7] }, wide)).toBe(wide);
+    expect(pickSeat({ ...good, pos: [1, NaN, 3] }, wide)).toBe(wide);
+    expect(pickSeat({ ...good, target: [Infinity, 0, 0] }, wide)).toBe(wide);
+    expect(pickSeat({ ...good, dist: NaN }, wide)).toBe(wide);
+    expect(pickSeat(null, wide)).toBe(wide);
+    expect(pickSeat({ ...good, backClearance: NaN }, wide)).toBe(wide);
+    expect(pickSeat({ ...good, backClearance: 75 }, wide).fallback).toBeUndefined();
+  });
+  it('is rebuilt for a new frame shape: portrait flipped or aspect off by more than 5 percent', () => {
+    const land = { portrait: false, aspect: 1440 / 900 };
+    expect(shapeChanged(land, { portrait: false, aspect: 1.6 * 1.04 })).toBe(false);
+    expect(shapeChanged(land, { portrait: false, aspect: 1.6 * 1.06 })).toBe(true);
+    expect(shapeChanged(land, { portrait: false, aspect: 600 / 900 })).toBe(true);
+    expect(shapeChanged(land, { portrait: true, aspect: 1.6 })).toBe(true);
   });
 });
