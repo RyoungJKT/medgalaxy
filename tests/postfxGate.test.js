@@ -58,6 +58,10 @@ describe('bloomWanted', () => {
     });
   }
 
+  it("is false for a supernova left at 'complete' (a cancel leaves it there with no timer back to idle)", () => {
+    expect(bloomWanted({ ...quiet(), supernovaPhase: 'complete' }, dark())).toBe(false);
+  });
+
   it('is false for the other modes', () => {
     for (const m of ['explode', 'velocity', 'attention']) {
       expect(bloomWanted({ ...quiet(), activeMode: m }, dark())).toBe(false);

@@ -7,7 +7,7 @@
 // (`postfx.bloomGate`: bloomWanted plus the 0.5 s hold) and whether bloom
 // actually rendered (`postfx.bloomOn`). Phases are cut from the app's state.
 //
-//   node tools/with-server.mjs --port 5292 -- tools/scan-bloom.mjs [--always] [--url U] [--rest 10]
+//   node tools/with-server.mjs --port 5292 -- tools/scan-bloom.mjs [--always | --states] [--url U] [--rest 10]
 //
 // Default: the gate is live. Frames where bloom rested hold a stale buffer and
 //   are counted apart; peaks are taken over frames bloom rendered. Prints the
@@ -17,6 +17,17 @@
 //   when any frame the gate would rest has a peak of 0.1 or more. Peaks from
 //   0.001 to under 0.1 on such frames (single-pixel sphere sparkle) are counted
 //   per phase and do not fail the run.
+// --states: skips the film and the tour, then drives the states the hands-off
+//   run never reaches, with bloom forced on (as --always) and the gate recorded
+//   on every frame: pointer hover over the two largest diseases, a search, one
+//   category filter, each header mode (Attention Map, Mortality, Pulse,
+//   Research Gap, Connections, Trends, Spotlight), each story chip, a selection
+//   with its compare card, a cancelled supernova left at 'complete', and the
+//   Time Machine opened by hand and scrubbed across 2019 to 2021 both ways
+//   (by the rail's own target year, then by the arrow keys). Store actions are
+//   used where a pointer path is awkward; each state's line says how it was
+//   driven. Fails (exit 4) on any frame the gate rests with a peak of 0.1 or
+//   more; prints per state the largest peak while resting and while awake.
 //
 // Each sample reads the buffer and the gate flags at the same moment, between
 // two rendered frames, so both describe the same frame.
@@ -73,6 +84,182 @@ const SAMPLER = `(() => {
   };
   requestAnimationFrame(tick);
 })();`;
+
+if (args.includes('--states')) await runStates();
+
+async function runStates() {
+  const STATE_SAMPLER = `(() => {
+    const S = window.__stateScan = { samples: [], label: 'setup', error: null };
+    const tick = () => {
+      try {
+        const sc = window.__scene, st = window._store;
+        if (sc && st && sc.postfx && typeof sc.postfx.bloomPeak === 'function') {
+          const pf = sc.postfx;
+          S.samples.push([S.label, pf.bloomPeak(), pf.bloomGate !== false, pf.bloomOn !== false, st.getState().supernovaPhase,
+            sc.tm && sc.tm.data && Number.isFinite(sc.tm.yearFloat) ? +(sc.tm.data.yearStart + sc.tm.yearFloat).toFixed(2) : null]);
+        }
+      } catch (e) { S.error = String(e && e.message || e); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  })();`;
+  const br = await puppeteer.launch({
+    executablePath: CHROME, headless: 'new',
+    args: [`--window-size=${VIEW.width},${VIEW.height}`, '--use-gl=angle', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
+  });
+  let rc = 0;
+  const errs = [];
+  const how = new Map();
+  let navs = 0;
+  let res = null;
+  try {
+    const [page] = await br.pages();
+    page.on('pageerror', (e) => errs.push(e.message));
+    page.on('framenavigated', (fr) => { if (fr === page.mainFrame()) navs++; });
+    await page.setViewport(VIEW);
+    await page.goto(base, { waitUntil: 'networkidle2', timeout: 60000 });
+    await page.waitForFunction('window._store !== undefined && window.__scene && window.__scene.postfx && typeof window.__scene.postfx.bloomPeak === "function"', { timeout: 30000 });
+    // Home, as tools/shot.mjs reaches it: skip and finish the film, stop the tour.
+    await page.evaluate(() => window._store.getState().setIntroStarted());
+    await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
+    await page.evaluate(() => { const s = window._store.getState(); if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); } });
+    await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+    await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
+    await page.waitForFunction('window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))', { timeout: 20000, polling: 100 });
+    await wait(2500);
+    await page.evaluate(() => { window.__scene.postfx.forceBloom = true; });
+    await page.evaluate(STATE_SAMPLER);
+    const label = (l, h) => { if (h) how.set(l, h); return page.evaluate((x) => { window.__stateScan.label = x; }, l); };
+    const act = (fn, arg) => page.evaluate(fn, arg);
+    const settle = async (ms = 1500) => { await label('between'); await wait(ms); };
+
+    await label('home rest', 'nothing touched'); await wait(3000);
+
+    // Hover: a real pointer over the two largest spheres (projected from curPos).
+    const big = await act(() => {
+      const s = window._store.getState();
+      return s.diseases.map((d, i) => [d.papers, i]).sort((a, b) => b[0] - a[0]).slice(0, 2).map((x) => x[1]);
+    });
+    for (const [k, idx] of big.entries()) {
+      const pt = await act((i) => {
+        const sc = window.__scene; const p = window._store.getState().curPos[i];
+        const v = sc.camera.position.clone().set(p[0], p[1], p[2]).project(sc.camera);
+        return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight];
+      }, idx);
+      await label(`hover ${k + 1}`, 'pointer moved onto the sphere');
+      await page.mouse.move(pt[0], pt[1], { steps: 8 });
+      await wait(400);
+      const hovered = await act(() => { const h = window._store.getState().hoveredNode; return h ? h.index : null; });
+      if (hovered !== idx) { how.set(`hover ${k + 1}`, `pointer missed (hovered ${hovered}); store setHovered(${idx})`); await act((i) => window._store.getState().setHovered(i), idx); }
+      await wait(1800);
+    }
+    await page.mouse.move(VIEW.width * 0.14, VIEW.height * 0.87, { steps: 4 });
+    await act(() => window._store.getState().setHovered(null));
+    await settle();
+
+    await label('search', "store setSearchQuery('malaria')");
+    await act(() => window._store.getState().setSearchQuery('malaria')); await wait(2500);
+    await act(() => window._store.getState().setSearchQuery('')); await settle();
+
+    const allCats = await act(() => [...window._store.getState().activeCats]);
+    await label('filter', "store setActiveCats({cancer})");
+    await act(() => window._store.getState().setActiveCats(new Set(['cancer']))); await wait(2500);
+    await act((c) => window._store.getState().setActiveCats(new Set(c)), allCats); await settle();
+
+    const modes = [
+      ['Attention Map', 'store setNeglectMode(true)', () => window._store.getState().setNeglectMode(true), () => window._store.getState().setNeglectMode(false)],
+      ['Mortality', "store setSizeMode('mortality')", () => window._store.getState().setSizeMode('mortality'), () => window._store.getState().setSizeMode('papers')],
+      ['Pulse', "store setShaderMode('pulse')", () => window._store.getState().setShaderMode('pulse'), () => window._store.getState().setShaderMode('plasma')],
+      ['Research Gap', "store setActiveMode('explode')", () => window._store.getState().setActiveMode('explode'), () => window._store.getState().setActiveMode(null)],
+      ['Connections', "store setConnFocusIdx(-1), setActiveMode('connections')", () => { const s = window._store.getState(); s.setConnFocusIdx(-1); s.setActiveMode('connections'); }, () => window._store.getState().setActiveMode(null)],
+      ['Trends', "store setActiveMode('velocity')", () => window._store.getState().setActiveMode('velocity'), () => window._store.getState().setActiveMode(null)],
+      ['Spotlight', 'store setSpotlightActive(true)', () => window._store.getState().setSpotlightActive(true), () => { const s = window._store.getState(); s.setSpotlightActive(false); s.setSpotlightCaption(''); }],
+    ];
+    for (const [name, h, on, off] of modes) {
+      await label(name, h); await act(on); await wait(2200);
+      await act(off); await settle(1800);
+    }
+
+    for (const id of ['researched', 'killers', 'forgotten', 'silent', 'richpoor', 'mismatch']) {
+      await label(`story ${id}`, `store setStoryActive('${id}'), stopped as App.jsx stops it`);
+      await act((x) => window._store.getState().setStoryActive(x), id); await wait(5000);
+      await act(() => { const s = window._store.getState(); if (s.storyActive) { s.setStoryActive(null); s.setStoryCaption(''); s.setStoryStep(0); s.setStoryVisible(true); } if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') s.cancelSupernova(); s.deselect(); });
+      await settle(2500);
+    }
+
+    const sepsis = await act(() => window._store.getState().idMap['sepsis']);
+    await label('selection + compare card', "store selectDisease(sepsis)");
+    await act((i) => window._store.getState().selectDisease(i), sepsis); await wait(3000);
+    await act(() => window._store.getState().deselect()); await settle(2000);
+
+    await label('supernova live', 'store triggerSupernova(sepsis)');
+    await act((i) => window._store.getState().triggerSupernova(i), sepsis); await wait(700);
+    await label('supernova cancelled', 'store cancelSupernova() (selects the disease)');
+    await act(() => window._store.getState().cancelSupernova()); await wait(1500);
+    await label("left at 'complete'", 'store deselect(), supernovaPhase stays complete');
+    await act(() => window._store.getState().deselect()); await wait(3000);
+    await settle(500);
+
+    await label('time machine open', 'store startTimeMachine(false) (manual entry)');
+    await act(() => window._store.getState().startTimeMachine(false)); await wait(2500);
+    const tmInfo = await act(() => ({ phase: window._store.getState().tmPhase, y0: window.__scene.tm && window.__scene.tm.data.yearStart }));
+    how.set('time machine open', `store startTimeMachine(false); tmPhase ${tmInfo.phase}`);
+    await label('tm drag 2019-2021', 'sceneRefs.tm.targetYear swept 2018 to 2022 and back, 3 s each way (what the rail drag writes)');
+    await act(async () => {
+      const t = window.__scene.tm; const y0 = t.data.yearStart;
+      const s = window._store.getState(); if (s.tmPhase === 'tour') s.setTmPhase('scrub');
+      const sweep = (a, b, ms) => new Promise((res) => {
+        const t0 = performance.now();
+        const step = () => { const k = Math.min(1, (performance.now() - t0) / ms); t.targetYear = (a + (b - a) * k) - y0; if (k < 1) requestAnimationFrame(step); else res(); };
+        requestAnimationFrame(step);
+      });
+      await sweep(2018, 2022, 3000); await new Promise((r) => setTimeout(r, 800));
+      await sweep(2022, 2018, 3000); await new Promise((r) => setTimeout(r, 800));
+      t.targetYear = Math.round(t.targetYear);
+    });
+    await label('tm arrow keys 2019-2021', 'ArrowRight x4 then ArrowLeft x4 from 2018, 600 ms apart (real key presses)');
+    for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowRight'); await wait(600); }
+    for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowLeft'); await wait(600); }
+    await label('time machine closed', 'store stopTimeMachine()');
+    await act(() => window._store.getState().stopTimeMachine()); await wait(3500);
+
+    res = await act(() => window.__stateScan);
+  } catch (e) {
+    console.error(`scan-bloom --states: ${e.message}`);
+    rc = 1;
+  } finally {
+    await br.close();
+  }
+  if (res) {
+    if (res.error) console.log(`sampler error: ${res.error}`);
+    const rows = new Map();
+    for (const [lab, peak, gate, on, nova, year] of res.samples) {
+      const r = rows.get(lab) || { n: 0, rest: 0, peakRest: 0, peakAwake: 0, hidden: 0, sparkle: 0, years: [Infinity, -Infinity], nova: new Set() };
+      r.n++; r.nova.add(nova);
+      if (year != null) { r.years[0] = Math.min(r.years[0], year); r.years[1] = Math.max(r.years[1], year); }
+      if (!gate) {
+        r.rest++;
+        if (on) { r.peakRest = Math.max(r.peakRest, peak); if (peak >= HIDDEN) r.hidden++; else if (peak >= NOTHING) r.sparkle++; }
+      } else if (on) r.peakAwake = Math.max(r.peakAwake, peak);
+      rows.set(lab, r);
+    }
+    console.log(`\nmode: --states (bloom forced on, gate recorded); ${res.samples.length} frames sampled`);
+    console.log('state                        frames  rest  peak resting  peak awake  sparkle  >=0.1  how');
+    for (const [lab, r] of rows) {
+      const yr = r.years[0] <= r.years[1] ? ` [years ${r.years[0]}-${r.years[1]}]` : '';
+      console.log(lab.padEnd(28), String(r.n).padStart(6), String(r.rest).padStart(5), ' ', e3s(r.peakRest).padEnd(12), e3s(r.peakAwake).padEnd(11), String(r.sparkle).padStart(7), String(r.hidden).padStart(6), ' ', (how.get(lab) || '') + yr + (r.nova.has('complete') ? ' [supernova complete seen]' : ''));
+    }
+    const bad = [...rows].filter(([, r]) => r.hidden > 0);
+    if (bad.length) {
+      console.log(`\nGATE HIDES BLOOM in: ${bad.map(([l, r]) => `${l} (peak ${e3s(r.peakRest)})`).join(', ')}`);
+      rc = rc || 4;
+    } else console.log(`\nstates gate check passed: no frame the gate rests has a peak of ${HIDDEN} or more`);
+  }
+  if (errs.length) console.log(`page errors: ${errs.length}\n  ${errs.slice(0, 5).join('\n  ')}`);
+  if (navs > 1) { console.error(`RUN INVALID: the page navigated ${navs - 1} time(s) after the first load`); rc = 3; }
+  process.exit(rc);
+}
+function e3s(n) { return n.toExponential(3); }
 
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',

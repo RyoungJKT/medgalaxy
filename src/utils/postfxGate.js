@@ -15,7 +15,10 @@ export function bloomWanted(s, fx) {
   return (
     (!!fx && fx.ignite > 0.001) ||
     (!!fx && !!fx.flash) ||
-    s.supernovaPhase !== 'idle' ||
+    // 'complete' counts as idle, the same test every supernova consumer uses
+    // (GlowSprites, HighlightSystem, SupernovaDust): it draws nothing, and a
+    // cancel leaves it there with no timer back to 'idle'.
+    (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') ||
     !!s.storyActive ||
     !!s.selectedNode ||
     s.activeMode === 'connections' ||

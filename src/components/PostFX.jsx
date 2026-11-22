@@ -19,6 +19,8 @@ const DOF_RES_SCALE = TIER === 'HIGH' ? 0.667 : 0.5;
 // (EffectComposer renderPriority 1). Rendering is already manual because the
 // composer's callback has a positive priority, so this changes no render path.
 const POSTFX_PRIORITY = 0.5;
+// It relies on the composer rendering at priority 1: with enabled={false} on
+// the composer, nothing would draw the scene at all.
 
 export default function PostFX() {
   const dofRef = useRef();
