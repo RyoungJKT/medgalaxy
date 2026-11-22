@@ -37,7 +37,9 @@ export default function FilmDip() {
       aria-hidden="true"
       style={{
         position: 'absolute', inset: 0, zIndex: 44, pointerEvents: 'none',
-        opacity: 0, visibility: 'hidden', background: hex(sceneRefs.fx.ground),
+        // The first paint already carries the sheet a film visit opens under.
+        opacity: sceneRefs.filmDip.a, visibility: sceneRefs.filmDip.a > 0 ? 'visible' : 'hidden',
+        background: hex(sceneRefs.fx.ground),
       }}
     />
   );

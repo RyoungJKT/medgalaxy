@@ -25,6 +25,9 @@ const curPos = catPos.map(p => [...p]); // mutable copy
 // title click itself (and a double click on it) cannot skip what it starts.
 export const SKIP_GRACE_MS = 600;
 
+// A press at most this long before startFilm() is the one that started it.
+const PRESS_WINDOW_MS = 1000;
+
 // The fly-in landed: what skipIntro() writes.
 const INTRO_DONE = { introStarted: true, introPhase: 5, introProgress: 1 };
 
@@ -40,6 +43,7 @@ function settleFilm() {
   sceneRefs.fx.ground = groundFor(false, 0);
   sceneRefs.fx.ember = 1;
   sceneRefs.fx.glowSuppress = 0;
+  sceneRefs.fx.pulse = 0;
   sceneRefs.handover.speed = null;
   return {
     overtureActive: false,
@@ -55,6 +59,12 @@ function settleFilm() {
 // A returning visitor (the film seen in this browser, no ?film=1) starts at
 // home: the fly-in landed and the film already handed over.
 const RETURNING_STATE = PLAY_FILM ? null : { ...INTRO_DONE, ...settleFilm() };
+
+// A film visit (not reduced motion) opens under the film's sheet: until the
+// fly-in's first frame the scene would stand fully formed. Set here, before
+// anything mounts, so the sheet's first paint is already opaque.
+sceneRefs.filmDip.a = PLAY_FILM && !(typeof window !== 'undefined' && window.matchMedia &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 const useStore = create(
@@ -157,9 +167,9 @@ const useStore = create(
     tmPhase: 'idle',  // 'idle' | 'tour' | 'scrub'
     tmCaption: null,  // overtureCaption shape plus one field: { lines: string[], data?: string, micro?: string }
     tmFocusIdx: -1,   // -1 = inactive; >=0 isolates one disease (the tour's flatline finale)
-    // Latched the first time a narrated tour is started, by anyone: the film's
-    // own auto-tour, the "Try the Time Machine" hint chip, or the header
-    // button. The header reads it to decide whether its next press owes the
+    // Latched the first time a narrated tour is started, by anyone: the "Try
+    // the Time Machine" hint chip or the header button (the film no longer
+    // starts a tour of its own). The header reads it to decide whether its next press owes the
     // viewer the decade story or just the scrubber (review gate F1c).
     tmTourSeen: false,
     _tmSnapshot: null, // pre-Time-Machine state for a clean restore
@@ -277,8 +287,17 @@ const useStore = create(
     startFilm: () => {
       const s = get();
       if (s.filmStarted || s.overtureDone) return;
-      if (s.introPhase < 5) s.skipIntro();
-      set({ filmStarted: true, filmStartedAt: performance.now() });
+      // One write: a subscriber to introPhase (CameraRig's fly-in landing)
+      // sees filmStarted on the same notification, so a click that cuts the
+      // fly-in short never gets the landing tween; the film takes the camera
+      // from where it is.
+      // From the press that started it (a click lands on release, a human
+      // press is about 100 ms), when that press is recent.
+      const now = performance.now();
+      const press = sceneRefs.pressAt;
+      const at = press > 0 && now - press >= 0 && now - press < PRESS_WINDOW_MS ? press : now;
+      const patch = { filmStarted: true, filmStartedAt: at };
+      set(s.introPhase < 5 ? { ...INTRO_DONE, ...patch } : patch);
     },
 
     setOvertureBeat: (v) => set({ overtureBeat: v }),

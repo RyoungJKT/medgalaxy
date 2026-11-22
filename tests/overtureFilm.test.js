@@ -9,7 +9,10 @@ import {
   filmCaptions, filmCues, filmFx, reducedFx, skipChoice, dueCues, dipAt,
   compressedCues, compressedPreFired, beginOverture, finishCamera, frameCamera,
   validSeat, pickSeat, buildNormal, SEAT, seatPos, shapeChanged, cancelAfterFrame, glideCentre,
+  skipGesture, SKIP_WHEEL_GAP, SKIP_TOUCH_PAIR, SKIP_DOUBLE, cueClock, beat1Tangent, REDUCED_DIP,
+  filmClockAt, lateBy,
 } from '../src/components/OvertureSequence';
+import { handStartsAt } from '../src/components/CameraRig';
 import { sceneRefs } from '../src/sceneRefs';
 
 const sepsis = diseases.find((d) => d.id === 'sepsis');
@@ -345,5 +348,137 @@ describe('the orbit centre after a hand takes the camera mid-pull (R2-4)', () =>
   it('ends exactly on the origin when the pull-back would have ended', () => {
     expect(glideCentre(tl, FILM.PULL1, out)).toEqual([0, 0, 0]);
     expect(glideCentre(tl, FILM.PULL1 + 2, out)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('one gesture is one skip (I4a)', () => {
+  const key = (k, repeat = false) => ({ type: 'keydown', key: k, repeat });
+  it('a held key counts once and a bare modifier never', () => {
+    const st = {};
+    expect(skipGesture(key('Enter'), st, 0)).toBe(true);
+    for (let i = 1; i < 30; i++) expect(skipGesture(key('Enter', true), st, i * 33)).toBe(false);
+    for (const m of ['Shift', 'Control', 'Alt', 'Meta']) expect(skipGesture(key(m), st, 2000)).toBe(false);
+    expect(skipGesture(key('a'), st, 2100)).toBe(true);
+  });
+  it('a wheel stream counts once; a wheel after a gap counts again', () => {
+    const st = {};
+    expect(skipGesture({ type: 'wheel' }, st, 0)).toBe(true);
+    let last = 0;
+    for (let t = 16; t < 1500; t += 16) { expect(skipGesture({ type: 'wheel' }, st, t)).toBe(false); last = t; }
+    expect(skipGesture({ type: 'wheel' }, st, last + SKIP_WHEEL_GAP)).toBe(true);
+  });
+  it('a touch seen as pointerdown then touchstart (or the reverse) counts once', () => {
+    let st = {};
+    expect(skipGesture({ type: 'pointerdown', pointerType: 'touch', clientX: 5, clientY: 5 }, st, 0)).toBe(true);
+    expect(skipGesture({ type: 'touchstart' }, st, 4)).toBe(false);
+    st = {};
+    expect(skipGesture({ type: 'touchstart' }, st, 0)).toBe(true);
+    expect(skipGesture({ type: 'pointerdown', pointerType: 'touch', clientX: 5, clientY: 5 }, st, 3)).toBe(false);
+    // A second tap well after the first counts.
+    expect(skipGesture({ type: 'touchstart' }, st, SKIP_TOUCH_PAIR + 400)).toBe(true);
+  });
+  it('a double click counts once; two clicks far apart in time or space count twice', () => {
+    const down = (x, y) => ({ type: 'pointerdown', pointerType: 'mouse', clientX: x, clientY: y });
+    let st = {};
+    expect(skipGesture(down(100, 100), st, 0)).toBe(true);
+    expect(skipGesture(down(101, 100), st, 120)).toBe(false);
+    st = {};
+    expect(skipGesture(down(100, 100), st, 0)).toBe(true);
+    expect(skipGesture(down(100, 100), st, SKIP_DOUBLE.ms + 1)).toBe(true);
+    expect(skipGesture(down(300, 100), st, SKIP_DOUBLE.ms + 50)).toBe(true);
+  });
+});
+
+describe('the hand takes the camera on a move or a wheel (I4b)', () => {
+  it('a wheel in the same dispatch starts the hand at once; a press waits for its move', () => {
+    expect(handStartsAt(1000, 1000.4)).toBe(true);
+    expect(handStartsAt(-Infinity, 1000)).toBe(false);
+    expect(handStartsAt(1000, 1400)).toBe(false);
+  });
+  it('a plain click during the pull-back finishes into the tail, not into the hand', () => {
+    // No move: cancelled stays false, so the pull-back carries on.
+    expect(finishCamera({ tNow: 21, prevT: 20.98, pullT1: FILM.PULL1, cancelled: false, reduced: false, lastDipPlaced: true }))
+      .toEqual({ pose: 'curve', tail: true });
+  });
+});
+
+describe('the film ends at FILM.END on the wall (M1)', () => {
+  for (const dt of [1 / 60, 0.0167, 0.033, 1 / 30]) {
+    it(`with ${(dt * 1000).toFixed(1)} ms frames the finish frame is at or before END`, () => {
+      const finish = cues.findIndex((c) => c.id === 'finish');
+      let fired = null;
+      for (let k = 0; k < 2000 && fired == null; k++) {
+        const t = k * dt;
+        if (dueCues(cues, new Set(), cueClock(t, dt, FILM.END)).includes(finish)) fired = t;
+      }
+      expect(fired).not.toBeNull();
+      expect(fired).toBeLessThanOrEqual(FILM.END);
+      // It is the first frame whose successor would pass END, not earlier.
+      expect(fired + dt).toBeGreaterThanOrEqual(FILM.END);
+      expect(fired - dt + dt).toBeLessThan(FILM.END);
+      expect((fired - dt) + dt).toBeGreaterThan(FILM.END - dt - 1e-9);
+    });
+  }
+  it('no other cue moves', () => {
+    for (const c of cues) if (c.id !== 'finish') expect(cueClock(c.t, 0.033, FILM.END)).toBe(c.t);
+  });
+  it('reads the click stamp in the r3f clock', () => {
+    const clock = { running: true, startTime: 1000 };
+    expect(filmClockAt(3500, clock)).toBeCloseTo(2.5, 12);
+    expect(filmClockAt(0, clock)).toBeNull();
+    expect(filmClockAt(3500, { running: false, startTime: 1000 })).toBeNull();
+  });
+});
+
+describe('the reduced film\'s seat dip (M2)', () => {
+  const ctx = { camDist: 1120 };
+  const tl = buildNormal(CAP, sepsis, ctx, seatPos(1120, SEAT.attention0), true);
+  it('three positions: two dips, the seat one opaque at TRAVEL1 and clear before HERO', () => {
+    expect(tl.dipAts).toEqual([FILM.TRAVEL1, FILM.B3]);
+    expect(dipAt(FILM.TRAVEL1, tl.dipAts)).toBe(1);
+    expect(FILM.TRAVEL1 + REDUCED_DIP).toBeLessThanOrEqual(FILM.HERO);
+    expect(dipAt(FILM.HERO, tl.dipAts)).toBe(0);
+  });
+  it('the thesis caption and the ignition still start at HERO', () => {
+    const hero = tl.cues.find((c) => c.cap === 'hero');
+    expect(hero.t).toBe(FILM.HERO);
+    const o = {};
+    reducedFx(FILM.HERO - 0.001, o, []);
+    expect(o.ignite).toBe(0);
+    reducedFx(FILM.HERO + 0.1, o, []);
+    expect(o.ignite).toBeGreaterThan(0);
+  });
+});
+
+describe('a click that cuts the fly-in short (I3b)', () => {
+  const ctx = { camDist: 1120 };
+  const p0 = [300, 400, 2600];
+  const v = [-20, -30, -260];
+  const tl = buildNormal(CAP, sepsis, ctx, p0, false, v);
+  const P = { pos: [0, 0, 0], target: [0, 0, 0] };
+  it('starts where the fly-in was, at its speed, and lands on the beat 1 seat', () => {
+    expect(tl.pose(0, P).pos).toEqual(p0);
+    const h = 1e-4;
+    const a = [...tl.pose(0, P).pos];
+    const b = [...tl.pose(h, P).pos];
+    for (let k = 0; k < 3; k++) expect((b[k] - a[k]) / h).toBeCloseTo(v[k], 0);
+    const end = tl.pose(FILM.B2 - 1e-9, P).pos;
+    for (let k = 0; k < 3; k++) expect(end[k]).toBeCloseTo(tl.a1[k], 3);
+  });
+  it('a start from the title sway keeps the expo ease', () => {
+    const t2 = buildNormal(CAP, sepsis, ctx, p0, false);
+    expect(t2.startVel).toBeNull();
+  });
+  it('the tangent is held so the curve cannot overshoot the seat', () => {
+    const m = beat1Tangent([0, 0, 0], [1000, 0, 0], [10, 0, 0]);
+    expect(Math.hypot(...m)).toBeCloseTo(30, 9);
+  });
+});
+
+describe('a long seat build (the phone)', () => {
+  it('costs nothing inside one frame and whole frames past it', () => {
+    expect(lateBy(0.010, 1 / 60)).toBe(0);
+    expect(lateBy(0.051, 1 / 60)).toBeCloseTo(3 / 60, 12);
+    expect(lateBy(0.051, 1 / 30)).toBeCloseTo(1 / 30, 12);
   });
 });

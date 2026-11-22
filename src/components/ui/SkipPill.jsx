@@ -7,8 +7,8 @@ const IN_MS = 240;
 const OUT_MS = 400;
 
 // Quiet bottom-right skip control for the whole opening: the film first
-// ("skip intro", ticks filling as each beat completes), then the narrated
-// Time Machine tour that follows it ("skip tour"). The film's ticks read off
+// ("skip intro", ticks filling as each beat completes), then a narrated
+// Time Machine tour whenever a visitor starts one ("skip tour"). The film's ticks read off
 // overtureBeat: completedBeats = overtureBeat - 1 (clamped to 0) is how many
 // of the three upcoming beats have finished. The tour press asks the store
 // for the same exit choreography an untouched tour earns, fast-forwarded.

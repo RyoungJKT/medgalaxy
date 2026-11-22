@@ -22,6 +22,12 @@ const _br = [0, 0, 0];
 const _base = new THREE.Vector3();
 const _want = new THREE.Vector3();
 
+// A wheel started the controls when its event arrived in the same dispatch
+// (the window's capture listener runs just before the controls' own).
+export function handStartsAt(wheelAt, now) {
+  return now - wheelAt < 50;
+}
+
 export default function CameraRig({ camDist }) {
   const controlsRef = useRef();
   const { camera } = useThree();
@@ -45,6 +51,9 @@ export default function CameraRig({ camDist }) {
   const drag = useRef({ active: false, quiet: 999 });
   // The title sway's clock: null until its first frame.
   const sway = useRef({ t0: null });
+  // The press OrbitControls is handling: where it went down, whether its first
+  // move is still to come, and when the last wheel event arrived.
+  const press = useRef({ armed: false, x: 0, y: 0, wheelAt: -Infinity });
   // prefers-reduced-motion, read once on mount (the same pattern OvertureSequence
   // and TimeMachine use). The film's reduced path replaces every camera move
   // with stillness; an ambient drift underneath it would be the one motion that
@@ -158,12 +167,16 @@ export default function CameraRig({ camDist }) {
       (started) => { if (started) runDrift(ASM.total); }
     );
 
-    // Skip during assembly: fast-forward to the beat 1 seat.
+    // The fly-in landed early. The title click (startFilm writes introPhase
+    // and filmStarted together) only stops the drift: the film's beat 1 takes
+    // the camera from where it is, at the speed it had. Anything else that
+    // lands it early fast-forwards to the beat 1 seat.
     const unsub = useStore.subscribe(
       s => s.introPhase,
       (phase) => {
         if (phase >= 5 && !introStarted.current) {
           if (driftTween) driftTween.kill();
+          if (useStore.getState().filmStarted) return;
           // Tracked like every other camera tween: the overture's first beat
           // dispatches a flyTarget within a frame or two of this fast-forward,
           // and the flyTarget subscriber can only kill what is in tweenRef.
@@ -478,21 +491,51 @@ export default function CameraRig({ camDist }) {
   // is not permanent — see the useFrame breathing block, which releases it
   // again once idleFrames (reset to 0 right here) crosses the same threshold
   // that brings autoRotate back.
+  // The hand has the camera: on the first pointer move of a press, or at once
+  // for a wheel. A press that never moves (a plain click, which during the
+  // film is a skip) leaves the pull-back and its handover running.
+  const takeHand = () => {
+    press.current.armed = false;
+    sceneRefs.handover.cancelled = true;
+    sceneRefs.handover.speed = null;
+    if (controlsRef.current) controlsRef.current.autoRotateSpeed = 0.3;
+  };
+
+  // OrbitControls' start carries no event, so the window says what started
+  // it: a wheel in the same dispatch, or a press whose moves come next.
+  useEffect(() => {
+    const opts = { capture: true, passive: true };
+    const onDown = (e) => { press.current.x = e.clientX; press.current.y = e.clientY; };
+    const onMove = (e) => {
+      const p = press.current;
+      if (p.armed && (e.clientX !== p.x || e.clientY !== p.y)) takeHand();
+    };
+    const onWheel = () => { press.current.wheelAt = performance.now(); };
+    window.addEventListener('pointerdown', onDown, opts);
+    window.addEventListener('pointermove', onMove, opts);
+    window.addEventListener('wheel', onWheel, opts);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, opts);
+      window.removeEventListener('pointermove', onMove, opts);
+      window.removeEventListener('wheel', onWheel, opts);
+    };
+  }, []);
+
   const onStart = () => {
     drag.current.active = true;
     drag.current.quiet = 0;
     idleFrames.current = 0;
-    sceneRefs.handover.cancelled = true;
-    sceneRefs.handover.speed = null;
+    if (handStartsAt(press.current.wheelAt, performance.now())) takeHand();
+    else press.current.armed = true;
     breathe.current.killed = true;
     breathe.current.applied.set(0, 0, 0);
     breathe.current.gain = 0;
     breathe.current.slowResume = false;
     breathe.current.resumeElapsed = 0;
-    if (controlsRef.current) controlsRef.current.autoRotateSpeed = 0.3;
   };
 
   const onEnd = () => {
+    press.current.armed = false;
     drag.current.active = false;
     drag.current.quiet = 0;
   };

@@ -74,6 +74,7 @@ const REL = {
 // rises over DIP s, is opaque on the frame the camera is placed, and falls
 // over DIP s.
 const DIP = 0.15;
+export { DIP as REDUCED_DIP };
 
 // Sound. Every call site guard-calls the global so a session with sound never
 // initialized costs nothing.
@@ -306,6 +307,53 @@ export function dueCues(cues, fired, t) {
   return out;
 }
 
+// One gesture asks to skip once. `e` is the input event, `st` the filter's
+// own memory (start from {}), `now` in ms. A held key's repeats, a bare
+// modifier, the rest of a wheel stream (any wheel event within SKIP_WHEEL_GAP
+// of the one before) and the second press of a double click do not count. A
+// touch is seen twice, as a pointerdown and a touchstart, in either order:
+// whichever arrives first counts.
+export const SKIP_WHEEL_GAP = 400;
+export const SKIP_TOUCH_PAIR = 250;
+export const SKIP_DOUBLE = { ms: 500, px: 10 };
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+export function skipGesture(e, st, now) {
+  switch (e.type) {
+    case 'keydown':
+      return !e.repeat && !MODIFIERS.has(e.key);
+    case 'wheel': {
+      const prev = st.wheelAt;
+      st.wheelAt = now;
+      return prev == null || now - prev >= SKIP_WHEEL_GAP;
+    }
+    case 'touchstart': {
+      if (st.touchPtrAt != null && now - st.touchPtrAt < SKIP_TOUCH_PAIR) { st.touchPtrAt = null; return false; }
+      st.touchStartAt = now;
+      return true;
+    }
+    case 'pointerdown': {
+      if (e.pointerType === 'touch') {
+        if (st.touchStartAt != null && now - st.touchStartAt < SKIP_TOUCH_PAIR) { st.touchStartAt = null; return false; }
+        st.touchPtrAt = now;
+        return true;
+      }
+      const d = st.down;
+      st.down = { at: now, x: e.clientX, y: e.clientY };
+      return !(d && now - d.at < SKIP_DOUBLE.ms &&
+        Math.abs(e.clientX - d.x) <= SKIP_DOUBLE.px && Math.abs(e.clientY - d.y) <= SKIP_DOUBLE.px);
+    }
+    default:
+      return true;
+  }
+}
+
+// The clock the cues read on a frame at film time t, `dt` s after the last:
+// the finish fires on the first frame whose successor would pass the end, so
+// the film's last frame is at or before `end`.
+export function cueClock(t, dt, end) {
+  return t + dt >= end ? Math.max(t, end) : t;
+}
+
 // What a skip at film time t does. kind is the running timeline.
 export function skipChoice(t, kind) {
   if (kind === 'compressed') return t >= FILM_SKIP.HOLD_END ? 'finish' : 'ignore';
@@ -515,6 +563,17 @@ function turnAngle(base, dt) {
   return a;
 }
 
+// Beat 1's Hermite tangent (per unit of the move, which lasts T s) for a
+// start velocity v, held to 3 times the distance left so the curve cannot
+// overshoot the seat.
+export function beat1Tangent(p0, v, p1, T = FILM.B2 - FILM.B1) {
+  const m = [v[0] * T, v[1] * T, v[2] * T];
+  const lim = 3 * Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+  const len = Math.hypot(m[0], m[1], m[2]);
+  if (len > lim && len > 0) for (let k = 0; k < 3; k++) m[k] *= lim / len;
+  return m;
+}
+
 // Cubic Hermite from p0 with velocity m0 (per unit s) to p1 at rest.
 function hermite3(p0, m0, p1, s, out) {
   const s2 = s * s, s3 = s2 * s;
@@ -528,8 +587,17 @@ function hermite3(p0, m0, p1, s, out) {
 function normalPose(tl, ctx, t, out) {
   const A1 = tl.a1;
   if (t < FILM.B2) {
-    const e = easeExpoOutN(clamp01((t - FILM.B1) / (FILM.B2 - FILM.B1)));
+    // Beat 1's move runs from the film's first frame (b1From: the clock runs
+    // from the press, a little earlier) to the seat at B2.
+    const p = clamp01((t - tl.b1From) / (FILM.B2 - tl.b1From));
     const s = tl.startPose;
+    if (tl.startVel) {
+      // A fly-in cut short: carry on at its speed and settle on the seat.
+      hermite3(s, tl.startVel, A1, p, out.pos);
+      out.target[0] = 0; out.target[1] = 0; out.target[2] = 0;
+      return out;
+    }
+    const e = easeExpoOutN(p);
     for (let k = 0; k < 3; k++) { out.pos[k] = s[k] + (A1[k] - s[k]) * e; out.target[k] = 0; }
     return out;
   }
@@ -559,7 +627,11 @@ function ensurePull(tl, ctx) {
   return tl.pull;
 }
 
-export function buildNormal(CAP, hero, ctx, startPose, reduced) {
+// startVel: the camera's velocity (world units per s) at the film's start,
+// when the click cut the fly-in short; null from the title sway. b1From: the
+// film time of the first frame, where beat 1's move starts from startPose.
+export function buildNormal(CAP, hero, ctx, startPose, reduced, startVel = null, b1From = 0) {
+  const from = Math.min(Math.max(0, b1From), FILM.B2 - 1);
   const pulses = hero ? pulseTimes(hero.mortality) : [];
   const a1 = seatPos(ctx.camDist, SEAT.attention1);
   const a0 = seatPos(ctx.camDist, SEAT.attention0);
@@ -573,6 +645,8 @@ export function buildNormal(CAP, hero, ctx, startPose, reduced) {
     fx: reduced ? (t, o) => reducedFx(t, o, pulses, tl.pulseShift) : (t, o) => filmFx(t, o, pulses, tl.pulseShift),
     beatAt,
     startPose: [...startPose],
+    b1From: from,
+    startVel: startVel ? beat1Tangent(startPose, startVel, a1, FILM.B2 - from) : null,
     a1,
     // The travel starts from beat 1's landing seat (reduced: the held frame).
     seatFrom: reduced ? a0 : a1,
@@ -585,7 +659,9 @@ export function buildNormal(CAP, hero, ctx, startPose, reduced) {
   tl.pose = (t, out) => normalPose(tl, ctx, t, out);
   if (reduced) {
     tl.dips = [
-      { at: FILM.HERO, pose: () => { const s = ensureSeat(tl, ctx); return { pos: s.pos, target: s.target }; } },
+      // The seat dip is opaque at TRAVEL1, where the normal film's travel
+      // lands, and clear again DIP later, before the thesis at HERO.
+      { at: FILM.TRAVEL1, pose: () => { const s = ensureSeat(tl, ctx); return { pos: s.pos, target: s.target }; } },
       { at: FILM.B3, pose: () => ({ pos: seatPos(ctx.camDist, SEAT.rest), target: ORIGIN }) },
     ];
     tl.dipAts = tl.dips.map((d) => d.at);
@@ -724,14 +800,14 @@ function cameraClaimed(store, tail) {
 const _centre = [0, 0, 0];
 
 // A fresh normal (or reduced) timeline, written into the film's state `r`.
-function freshNormal(r, ctx, startPose) {
+function freshNormal(r, ctx, startPose, startVel = null, b1From = 0) {
   const { diseases, idMap } = useStore.getState();
   const heroIdx = idMap ? idMap.sepsis : undefined;
   const hero = heroIdx !== undefined ? diseases[heroIdx] : null;
   const CAP = filmCaptions(diseases.length, hero);
   r.CAP = CAP;
   r.hero = hero;
-  const tl = buildNormal(CAP, hero, ctx, startPose, r.reduced);
+  const tl = buildNormal(CAP, hero, ctx, startPose, r.reduced, startVel, b1From);
   r.normal = tl;
   r.tl = tl;
   r.fired = new Set();
@@ -758,6 +834,23 @@ function dipFallAt(r, clock) {
   return a;
 }
 
+// How late (s) a frame that spent `work` s on one job reaches the screen:
+// whole frame intervals (`frame`, the last frame's length) past the one it
+// was due in. A job inside one frame costs nothing.
+export function lateBy(work, frame) {
+  const f = Math.min(Math.max(frame || 1 / 60, 1 / 240), 1 / 20);
+  return Math.floor(work / f) * f;
+}
+
+// The film clock (r3f's clock, s) of a performance.now() stamp in ms, or null.
+// THREE.Clock's elapsed time is (frame's now - startTime) / 1000.
+export function filmClockAt(stampMs, clock) {
+  if (!stampMs || !clock || !clock.running) return null;
+  return (stampMs - clock.startTime) / 1000;
+}
+// The most of the film a late first frame skips to keep the click's time.
+export const FILM_CATCHUP = 1.0;
+
 // ─────────────────────────────────────────────────────────────────────────────
 export default function OvertureSequence({ camDist }) {
   const ref = useRef({
@@ -780,6 +873,11 @@ export default function OvertureSequence({ camDist }) {
     dipFall: null,
     seatMs: null,
     reduced: false,
+    // Beat 0's last two camera samples ({ c, p, flying }), for the velocity a
+    // click that cuts the fly-in short hands to beat 1.
+    b0: [],
+    // Wall time lost between the click and the film's first frame (s).
+    anchorGap: null,
     fx: { desat: 1, ignite: 0, ember: 0, glow: 0, morph: 0, pulse: 0 },
     pose: mkPose(),
     ctx: { camDist },
@@ -801,9 +899,18 @@ export default function OvertureSequence({ camDist }) {
     sceneRefs.fx.ember = 0;
     sceneRefs.fx.glowSuppress = 0;
     sceneRefs.fx.pulse = 0;
-    sceneRefs.filmDip.a = 0;
+    // Before the fly-in begins the scene stands fully formed (every sphere in
+    // its seat, the labels up). The sheet covers it until the fly-in's first
+    // frame; the title sits above the sheet.
+    sceneRefs.filmDip.a = !ref.current.reduced && !s.introStarted ? 1 : 0;
     sceneRefs.handover.speed = null;
     sceneRefs.handover.cancelled = false;
+    // The fly-in starting (the scene ready, or the harness's assembly seek)
+    // drops the sheet on that notification.
+    return useStore.subscribe(
+      (st) => st.introStarted,
+      (started) => { if (started && !useStore.getState().overtureActive) sceneRefs.filmDip.a = 0; }
+    );
   }, []);
 
   // Dev hook: deterministic capture for the harness.
@@ -853,14 +960,17 @@ export default function OvertureSequence({ camDist }) {
                 aspect: seat.shape ? seat.shape.aspect : null, back: !!seat.backPath,
               }
             : null;
+          out.startVel = n.startVel ? [...n.startVel] : null;
         }
+        out.anchorGap = r.anchorGap;
+        out.dip = sceneRefs.filmDip.a;
         return out;
       },
     };
     return () => { delete window.__overture; };
   }, []);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     const r = ref.current;
     const ctx = r.ctx;
     const store = useStore.getState();
@@ -917,7 +1027,12 @@ export default function OvertureSequence({ camDist }) {
     if (!r.tl && r.dipFall) sceneRefs.filmDip.a = dipFallAt(r, clock);
 
     if (!store.overtureActive) {
-      if (store.introStarted && !store.overtureDone) beginOverture(store);
+      if (store.introStarted && !store.overtureDone) {
+        beginOverture(store);
+        sceneRefs.filmDip.a = 0;
+      } else if (!store.introStarted && !store.overtureDone && !r.reduced) {
+        sceneRefs.filmDip.a = 1;
+      }
       return;
     }
 
@@ -929,20 +1044,46 @@ export default function OvertureSequence({ camDist }) {
       sceneRefs.fx.morphOverride = 0;
       sceneRefs.fx.pulse = 0;
       if (store._overtureSkip) useStore.setState({ _overtureSkip: false });
+      const cam = sceneRefs.camera;
+      if (cam) {
+        const b0 = r.b0;
+        if (b0.length === 2) b0.shift();
+        b0.push({ c: clock, p: [cam.position.x, cam.position.y, cam.position.z], flying: store.introPhase < 5 });
+      }
       return;
     }
 
     // ── Timeline construction, on the frame the film starts ──
     if (!r.tl) {
       const cam = sceneRefs.camera;
+      // The film's clock runs from the click itself, not from this frame, so
+      // click to finish is FILM.END on the wall. A long stall (a hidden tab)
+      // catches up at most FILM_CATCHUP.
+      const clickAt = filmClockAt(store.filmStartedAt, state.clock);
+      const startedAt = clickAt == null ? clock : Math.min(clock, Math.max(clickAt, clock - FILM_CATCHUP));
+      r.anchorGap = clickAt == null ? null : clock - clickAt;
       // A seek builds from the fly-in's end seat so a held frame does not
       // depend on when the seek arrived; a click builds from wherever the
-      // camera is (the title sway, or a fly-in cut short).
-      const start = r.pendingSeek != null || !cam || r.reduced
-        ? seatPos(camDist, SEAT.attention0)
-        : [cam.position.x, cam.position.y, cam.position.z];
-      freshNormal(r, ctx, start);
-      r.startedAt = clock;
+      // camera is on this frame: on the title sway, or, when the click cut
+      // the fly-in short, where the fly-in would be now, at its speed. Beat
+      // 1's move starts here, at this frame's film time.
+      let start;
+      let vel = null;
+      let from = 0;
+      const b0 = r.b0;
+      if (r.pendingSeek != null || !cam || r.reduced) start = seatPos(camDist, SEAT.attention0);
+      else {
+        from = clock - startedAt;
+        if (b0.length === 2 && b0[1].flying && b0[1].c > b0[0].c) {
+          const [q0, q1] = b0;
+          const h = q1.c - q0.c;
+          vel = [0, 1, 2].map((k) => (q1.p[k] - q0.p[k]) / h);
+          start = [0, 1, 2].map((k) => q1.p[k] + vel[k] * (clock - q1.c));
+        } else start = [cam.position.x, cam.position.y, cam.position.z];
+      }
+      r.b0 = [];
+      freshNormal(r, ctx, start, vel, from);
+      r.startedAt = startedAt;
     }
 
     // ── Seek (harness): hold the clock, replay the cue state, set the pose ──
@@ -1048,7 +1189,29 @@ export default function OvertureSequence({ camDist }) {
     }
 
     const tl = r.tl;
-    const t = r.paused != null ? r.paused : clock - r.startedAt;
+
+    // ── The seat is built on the film's first frame (the click, while the
+    // title fades: the one heavy search in the film lands there), from beat
+    // 1's landing seat, where the camera is when the travel starts. Rebuilt
+    // if the frame changes shape before the travel. A build longer than a
+    // frame makes that frame reach the screen whole frames late, so its film
+    // time includes them: the camera then moves on that long frame by its
+    // own length (lateBy).
+    let late = 0;
+    if (tl === r.normal) {
+      const t1 = r.paused != null ? r.paused : clock - r.startedAt;
+      const stale = tl.seat && t1 < FILM.TRAVEL0 && shapeChanged(tl.seat.shape, frameShape(_shape));
+      if (!tl.seat || stale) {
+        if (stale) { tl.seat = null; tl.pull = null; }
+        const t0 = performance.now();
+        ensureSeat(tl, ctx);
+        r.seatMs = performance.now() - t0;
+        r.seatBuilds = (r.seatBuilds || 0) + 1;
+        late = lateBy(r.seatMs / 1000, delta);
+      }
+    }
+
+    const t = r.paused != null ? r.paused : clock - r.startedAt + late;
     const prevT = r.lastT;
     r.lastT = t;
 
@@ -1056,21 +1219,6 @@ export default function OvertureSequence({ camDist }) {
     const o = r.fx;
     tl.fx(t, o);
     writeFx(o);
-
-    // ── The seat is built on the film's first frame (the click, while the
-    // title fades: the one heavy search in the film lands there), from beat
-    // 1's landing seat, where the camera is when the travel starts. Rebuilt
-    // if the frame changes shape before the travel.
-    if (tl === r.normal) {
-      const stale = tl.seat && t < FILM.TRAVEL0 && shapeChanged(tl.seat.shape, frameShape(_shape));
-      if (!tl.seat || stale) {
-        if (stale) { tl.seat = null; tl.pull = null; }
-        const t0 = performance.now();
-        ensureSeat(tl, ctx);
-        r.seatMs = performance.now() - t0;
-        r.seatBuilds = (r.seatBuilds || 0) + 1;
-      }
-    }
 
     // ── Camera ──
     if (r.paused != null) {
@@ -1148,8 +1296,8 @@ export default function OvertureSequence({ camDist }) {
       }
     }
 
-    // ── Cues ──
-    for (const i of dueCues(tl.cues, r.fired, t)) {
+    // ── Cues ── (the finish one frame early when the next would pass it)
+    for (const i of dueCues(tl.cues, r.fired, cueClock(t, delta, tl.end))) {
       r.fired.add(i);
       tl.cues[i].run(useStore.getState());
     }

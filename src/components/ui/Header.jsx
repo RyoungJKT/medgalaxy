@@ -174,9 +174,9 @@ export default function Header() {
   // dims rather than hides, so the viewer still sees where every control went.
   const dim = { opacity: storyActive ? 0.3 : 1, transition: `opacity ${DUR.ui}ms ${EASE.ui}` };
   // First press owes the viewer the story (review gate F1c): if no narrated
-  // tour has run yet in this session — the film's auto-tour preempted, the
-  // hint chip never taken — this button is the only way the decade story can
-  // still be delivered, so it starts the tour rather than a bare scrubber.
+  // tour has run yet in this session (the film does not start one, and the
+  // hint chip was never taken), this button is the only way the decade story
+  // can still be delivered, so it starts the tour rather than a bare scrubber.
   // Once any tour has been seen, the button is the plain instrument it was.
   const toggleTimeMachine = () => { if (tmActive) stopTimeMachine(); else startTimeMachine(!tmTourSeen); };
 

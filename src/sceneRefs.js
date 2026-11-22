@@ -15,6 +15,9 @@ export const sceneRefs = {
   // The reduced-motion film's dip to the stage colour: `a` is its opacity,
   // 0..1, written by the film and drawn by src/components/ui/FilmDip.jsx.
   filmDip: { a: 0 },
+  // performance.now() of the latest press or key (App's capture listener): the
+  // title's press, which the film's clock is measured from.
+  pressAt: 0,
   canvasElement: null,
   introScales: null, // Float32Array from DiseaseNodes intro animation
   // Overture grade channels, driven by the cinematic sequence and copied into

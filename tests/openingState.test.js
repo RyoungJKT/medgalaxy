@@ -107,6 +107,24 @@ describe('the opening store', () => {
     expect(g().filmStartedAt).toBeGreaterThan(0);
   });
 
+  it('startFilm writes the landing and the start in one notification (I3a)', async () => {
+    const { useStore } = await loadStore();
+    const g = () => useStore.getState();
+    g().markSceneReady();
+    const seen = [];
+    const unsub = useStore.subscribe((s) => s.introPhase, (phase) => seen.push([phase, useStore.getState().filmStarted]));
+    g().startFilm();
+    unsub();
+    expect(seen).toEqual([[5, true]]);
+  });
+
+  it('settleFilm zeroes the pulse (M6)', async () => {
+    const { useStore, sceneRefs } = await loadStore();
+    sceneRefs.fx.pulse = 0.7;
+    useStore.getState().finishOverture();
+    expect(sceneRefs.fx.pulse).toBe(0);
+  });
+
   it('startFilm twice keeps the first start time', async () => {
     const { useStore } = await loadStore();
     const g = () => useStore.getState();

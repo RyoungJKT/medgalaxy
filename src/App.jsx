@@ -26,7 +26,7 @@ import SelectionRipple from './components/SelectionRipple';
 import GhostShells from './components/GhostShells';
 import IntroSequence from './components/IntroSequence';
 import AssemblyFlight from './components/AssemblyFlight';
-import OvertureSequence from './components/OvertureSequence';
+import OvertureSequence, { skipGesture } from './components/OvertureSequence';
 import AdaptiveDpr from './components/AdaptiveDpr';
 import SceneReady from './components/SceneReady';
 import GravityLens from './components/GravityLens';
@@ -92,10 +92,15 @@ export default function App() {
   // Any input during the film asks to skip. Capture phase so it fires before
   // anything else can consume the event; never preventDefault, the gesture
   // still belongs to the page (and to OrbitControls).
+  // One gesture is one ask (skipGesture): a held key, a wheel stream, a
+  // double click and the two events of one touch each count once.
   useEffect(() => {
-    const ask = () => {
+    const st = {};
+    const ask = (e) => {
+      if (e.type !== 'wheel') sceneRefs.pressAt = performance.now();
       const s = useStore.getState();
-      if (s.overtureActive) s.skipOverture();
+      if (!s.overtureActive) return;
+      if (skipGesture(e, st, performance.now())) s.skipOverture();
     };
     const opts = { capture: true, passive: true };
     window.addEventListener('pointerdown', ask, opts);

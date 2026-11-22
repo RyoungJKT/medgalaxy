@@ -64,8 +64,8 @@ export default function HintChips() {
 
   // A chip that names an instrument opens it (review gate F1a): "Try the Time
   // Machine" used to be the one invitation in the app that did nothing but
-  // disappear when taken. It opens the narrated tour, the same thing the film's
-  // own auto-tour offers, so the viewer who accepts gets the decade story
+  // disappear when taken. It opens the narrated tour, the same one the header
+  // button opens first, so the viewer who accepts gets the decade story
   // rather than a bare scrubber. Every other chip teaches a gesture it cannot
   // perform for you, so dismissal remains all they do.
   const onChip = (key) => {
