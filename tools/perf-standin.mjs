@@ -5,7 +5,7 @@
 // frame; the phases are cut from the app's own state, never from fixed times.
 //
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
-//     [--url U] [--standin] [--label L] [--seconds 80] [--start-tour] [--free]
+//     [--url U] [--standin] [--label L] [--seconds 80] [--start-tour] [--free] [--uncapped]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
@@ -13,6 +13,12 @@
 // --seconds   how long to record after the single click (default 80).
 // --start-tour  start the narrated tour 3 s after the film ends if none began.
 // --free      do not append ?level=0 to the address.
+// --uncapped  launch Chrome with --disable-gpu-vsync --disable-frame-rate-limit
+//             so frame times are not quantised to the display refresh; adds
+//             -uncapped to the default label.
+//
+// Exits 1 when the store was never hooked or no film phase (assembly, beat1,
+// beat2, beat3) recorded a frame: such a run measured nothing.
 //
 // The run sends exactly one input, a click on the title screen at 14 percent
 // across and 87 percent down (where no disease sphere will ever be), because
@@ -29,8 +35,9 @@ const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : nu
 const standin = args.includes('--standin');
 const free = args.includes('--free');
 const startTour = args.includes('--start-tour');
+const uncapped = args.includes('--uncapped');
 const seconds = Number(get('--seconds') || 80);
-const label = get('--label') || (standin ? 'standin' : 'normal');
+const label = get('--label') || `${standin ? 'standin' : 'normal'}${uncapped ? '-uncapped' : ''}`;
 const base = get('--url') || process.env.MG_URL;
 if (!base) {
   console.error('perf-standin: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).');
@@ -118,6 +125,7 @@ const browser = await puppeteer.launch({
     '--disable-background-timer-throttling',
     '--disable-features=CalculateNativeWinOcclusion',
     '--use-gl=angle',
+    ...(uncapped ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
   ],
 });
 
@@ -225,7 +233,7 @@ const rows = PHASES.map((name) => {
 });
 
 const f = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
-console.log(`\n== ${label}: ${target.href}  viewport ${raw.inner.join('x')} at ${raw.devicePixelRatio}  ${seconds} s after the click`);
+console.log(`\n== ${label}: ${target.href}  viewport ${raw.inner.join('x')} at ${raw.devicePixelRatio}  ${seconds} s after the click${uncapped ? '  (uncapped)' : ''}`);
 console.log('phase      frames    secs   fps  med ms  p95 ms  js ms  draws  progs  largest viewport');
 for (const r of rows) {
   console.log(
@@ -254,7 +262,17 @@ const outDir = resolve(ROOT, 'docs/verify/recut');
 mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
-  label, url: target.href, viewport: VIEW, seconds, startTour, standin, free,
+  label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
   rows, segments: segs, errors, ...raw,
 }));
 console.log(`raw result: ${out}`);
+
+const filmFrames = rows.filter((r) => ['assembly', 'beat1', 'beat2', 'beat3'].includes(r.phase)).reduce((n, r) => n + r.frames, 0);
+if (!raw.hooked) {
+  console.error('perf-standin: FAILED: window._store never appeared, so no phase could be measured.');
+  process.exit(1);
+}
+if (!filmFrames) {
+  console.error('perf-standin: FAILED: no frames in any film phase (assembly, beat1, beat2, beat3); the film never played.');
+  process.exit(1);
+}

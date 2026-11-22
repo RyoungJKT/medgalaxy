@@ -65,6 +65,11 @@ try {
     await page.waitForFunction('window.__overture !== undefined', { timeout: 20000 });
     await page.evaluate((t) => window.__overture.seek(t), filmSec);
     await wait(1200);
+    // The seek must have landed: the film's clock held at exactly this time.
+    const st = await page.evaluate(() => { const s = window.__overture && window.__overture.state(); return s ? { t: s.t, beat: s.beat, kind: s.kind } : null; });
+    if (!st || st.t == null || Math.abs(st.t - filmSec) > 1e-6) {
+      throw new Error(`film not held at ${filmSec} s: __overture.state() reports ${JSON.stringify(st)}`);
+    }
   } else {
     // Home: skip and finish the film, then end the automatic tour.
     await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
@@ -93,6 +98,8 @@ try {
     if (at === 'deaths') {
       await page.evaluate(() => window._store.getState().setSizeMode('mortality'));
       await wait(2000);
+      const mode = await page.evaluate(() => window._store.getState().sizeMode);
+      if (mode !== 'mortality') throw new Error(`size toggle not on mortality: sizeMode is "${mode}"`);
     } else if (selectId != null) {
       const idx = await page.evaluate((id) => window._store.getState().idMap[id], selectId);
       if (idx == null) throw new Error(`no disease with id "${selectId}" in idMap`);
