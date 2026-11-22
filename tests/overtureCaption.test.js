@@ -240,3 +240,13 @@ describe('OvertureCaption counter', () => {
     }
   });
 });
+
+describe('source files avoid regex lookbehind', () => {
+  // The build targets Safari 14. A regex literal the engine cannot parse fails
+  // the whole script, so lookbehind (Safari 16.4 and later) must not appear.
+  const files = import.meta.glob('../src/**/*.{js,jsx}', { query: '?raw', import: 'default', eager: true });
+  it('has no lookbehind assertion anywhere under src', () => {
+    const bad = Object.entries(files).filter(([, text]) => text.includes('(?<=') || text.includes('(?<!')).map(([f]) => f);
+    expect(bad, `${bad.join(', ')}: regex lookbehind fails to parse on Safari before 16.4`).toEqual([]);
+  });
+});

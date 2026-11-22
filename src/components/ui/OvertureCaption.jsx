@@ -46,7 +46,7 @@ function OdometerAnimated({ odometer }) {
 // diseases"): the space between them becomes a no-break space. Pure; a number
 // followed by punctuation, or inside a word (H100), is left alone.
 export function joinNumberUnit(text) {
-  return typeof text === 'string' ? text.replace(/(?<![\w])(\d[\d,.]*) +(?=[A-Za-z])/g, '$1\u00a0') : text;
+  return typeof text === 'string' ? text.replace(/(^|[^\w])(\d[\d,.]*) +(?=[A-Za-z])/g, '$1$2\u00a0') : text;
 }
 
 export default function OvertureCaption() {
