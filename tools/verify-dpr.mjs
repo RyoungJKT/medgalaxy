@@ -25,7 +25,7 @@
 import puppeteer from 'puppeteer-core';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = 'http://localhost:5280';
+const URL = process.env.MG_URL || 'http://localhost:5280';
 const args = process.argv.slice(2);
 const headed = args.includes('--headed');
 const doFps = args.includes('--fps');

@@ -37,7 +37,7 @@ import puppeteer from 'puppeteer-core';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = 'http://localhost:5280';
+const URL = process.env.MG_URL || 'http://localhost:5280';
 const OUT = 'docs/verify';
 const argv = process.argv.slice(2);
 const mobile = argv.includes('--mobile');

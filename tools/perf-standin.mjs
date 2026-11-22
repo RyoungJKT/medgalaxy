@@ -1,0 +1,260 @@
+// tools/perf-standin.mjs
+// Frame-rate measurement of the untouched opening: title screen, film, tour
+// and home rest, in a headed Chrome window that a covered or minimised window
+// cannot throttle. A probe installed before any page script records every
+// frame; the phases are cut from the app's own state, never from fixed times.
+//
+//   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
+//     [--url U] [--standin] [--label L] [--seconds 80] [--start-tour] [--free]
+//
+// --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
+//             instead of 1440 by 900 at 2.
+// --label     names the raw result, docs/verify/recut/<label>.json.
+// --seconds   how long to record after the single click (default 80).
+// --start-tour  start the narrated tour 3 s after the film ends if none began.
+// --free      do not append ?level=0 to the address.
+//
+// The run sends exactly one input, a click on the title screen at 14 percent
+// across and 87 percent down (where no disease sphere will ever be), because
+// any later input skips the film.
+import puppeteer from 'puppeteer-core';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null; };
+const standin = args.includes('--standin');
+const free = args.includes('--free');
+const startTour = args.includes('--start-tour');
+const seconds = Number(get('--seconds') || 80);
+const label = get('--label') || (standin ? 'standin' : 'normal');
+const base = get('--url') || process.env.MG_URL;
+if (!base) {
+  console.error('perf-standin: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).');
+  process.exit(2);
+}
+if (!Number.isFinite(seconds) || seconds <= 0) {
+  console.error('--seconds expects a positive number');
+  process.exit(2);
+}
+const target = new URL(base);
+if (!free) target.searchParams.set('level', '0');
+const VIEW = standin ? { width: 3055, height: 1909, deviceScaleFactor: 2 } : { width: 1440, height: 900, deviceScaleFactor: 2 };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Installed with evaluateOnNewDocument, so it wraps the page's first
+// requestAnimationFrame and its first WebGL2 context.
+const PROBE = `(() => {
+  if (window.__probe) return;
+  const KEYS = ['introStarted', 'introPhase', 'overtureActive', 'overtureBeat', 'overtureDone', 'tmPhase', 'selectedNode'];
+  const P = window.__probe = {
+    t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
+    programs: [],                               // createProgram call times
+    rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
+    log: [],                                    // [time, key, value] per state change
+    maxSamples: null, hooked: false,
+  };
+  let draws = 0, vpMax = [0, 0];
+  const arm = (gl) => {
+    P.maxSamples = gl.getParameter(gl.MAX_SAMPLES);
+    for (const name of ['clear', 'drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements']) {
+      const orig = gl[name];
+      if (typeof orig !== 'function') continue;
+      gl[name] = function () { draws++; return orig.apply(this, arguments); };
+    }
+    const ov = gl.viewport;
+    gl.viewport = function (x, y, w, h) { if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h]; return ov.call(this, x, y, w, h); };
+    const orb = gl.renderbufferStorageMultisample;
+    gl.renderbufferStorageMultisample = function (t, s, f, w, h) { P.rb.push([performance.now(), s, w, h]); return orb.call(this, t, s, f, w, h); };
+    const ocp = gl.createProgram;
+    gl.createProgram = function () { P.programs.push(performance.now()); return ocp.call(this); };
+  };
+  const origGet = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...a) {
+    const ctx = origGet.call(this, type, ...a);
+    if (ctx && type === 'webgl2' && !P.gl) { P.gl = ctx; P.canvas = this; arm(ctx); }
+    return ctx;
+  };
+  const val = (k, v) => k === 'selectedNode' ? (v ? v.index : null) : v;
+  const hook = () => {
+    const st = window._store;
+    if (P.hooked || !st || typeof st.subscribe !== 'function') return;
+    P.hooked = true;
+    const prev = {};
+    const read = (s) => {
+      const now = performance.now();
+      for (const k of KEYS) {
+        const v = val(k, s[k]);
+        if (!(k in prev) || prev[k] !== v) { prev[k] = v; P.log.push([now, k, v]); }
+      }
+    };
+    read(st.getState());
+    st.subscribe((s) => read(s));
+  };
+  const raf = window.requestAnimationFrame.bind(window);
+  let lastT = 0, frameJs = 0;
+  window.requestAnimationFrame = (cb) => raf((t) => {
+    if (t !== lastT) {
+      if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); }
+      lastT = t; frameJs = 0; draws = 0; vpMax = [0, 0];
+      if (!P.hooked) hook();
+    }
+    const a = performance.now();
+    try { cb(t); } finally { frameJs += performance.now() - a; }
+  });
+})();`;
+
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: false,
+  defaultViewport: null,
+  args: [
+    `--window-size=${VIEW.width},${VIEW.height + 90}`,
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-features=CalculateNativeWinOcclusion',
+    '--use-gl=angle',
+  ],
+});
+
+let raw;
+const errors = [];
+try {
+  const [page] = await browser.pages();
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewport(VIEW);
+  await page.evaluateOnNewDocument(PROBE);
+  await page.goto(target.href, { waitUntil: 'load', timeout: 60000 });
+  await wait(6500);
+
+  const cx = Math.round(VIEW.width * 0.14), cy = Math.round(VIEW.height * 0.87);
+  const tClick = await page.evaluate(() => performance.now());
+  await page.mouse.click(cx, cy);
+  if (startTour) {
+    // In the page, not by polling from here: 3 s after the film ends, start
+    // the tour unless one began by itself. No input is sent.
+    await page.evaluate(() => {
+      const st = window._store;
+      let fired = false;
+      const go = () => {
+        if (fired) return; fired = true;
+        setTimeout(() => {
+          const s = st.getState();
+          const began = window.__probe.log.some(([, k, v]) => k === 'tmPhase' && v === 'tour');
+          if (!began && s.tmPhase === 'idle') s.startTimeMachine(true);
+        }, 3000);
+      };
+      if (st.getState().overtureDone) go();
+      else st.subscribe((s) => { if (s.overtureDone) go(); });
+    });
+  }
+  await wait(seconds * 1000);
+
+  raw = await page.evaluate(() => {
+    const P = window.__probe;
+    const sc = window.__scene || {};
+    const cv = sc.canvasElement || P.canvas;
+    const plain = (o) => { try { return o == null ? null : JSON.parse(JSON.stringify(o)); } catch { return String(o); } };
+    return {
+      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp },
+      programs: P.programs, rb: P.rb, log: P.log, maxSamples: P.maxSamples, hooked: P.hooked,
+      canvas: cv ? [cv.width, cv.height] : null,
+      inner: [innerWidth, innerHeight], devicePixelRatio,
+      dprState: plain(sc.dprState), load: plain(sc.load),
+      end: performance.now(),
+    };
+  });
+  raw.tClick = tClick;
+} finally {
+  await browser.close();
+}
+
+// ── phases, from the logged state ──────────────────────────────────────────
+// Replays the state log into segments. A frame belongs to the phase in force
+// at its start time. Rest begins 2 s after the last logged change.
+const PHASES = ['assembly', 'beat1', 'beat2', 'beat3', 'tour', 'rest'];
+const classify = (s) => {
+  if (s.tmPhase === 'tour') return 'tour';
+  if (s.introStarted && s.introPhase < 5) return 'assembly';
+  if (s.overtureActive && s.overtureBeat >= 1 && s.overtureBeat <= 3) return `beat${s.overtureBeat}`;
+  if (s.overtureDone && s.tmPhase === 'idle') return 'rest';
+  return null;
+};
+const segs = [];
+{
+  const s = {};
+  const log = raw.log;
+  let i = 0;
+  while (i < log.length) {
+    const t = log[i][0];
+    while (i < log.length && log[i][0] === t) { s[log[i][1]] = log[i][2]; i++; }
+    const t1 = i < log.length ? log[i][0] : raw.end;
+    const ph = classify(s);
+    const t0 = ph === 'rest' ? t + 2000 : t;
+    if (ph && t1 > t0) segs.push([t0, t1, ph]);
+  }
+}
+const phaseAt = (t) => { for (const [a, b, p] of segs) if (t >= a && t < b) return p; return null; };
+
+const pct = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+const F = raw.frames;
+const rows = PHASES.map((name) => {
+  const idx = [];
+  for (let i = 0; i < F.t.length; i++) if (phaseAt(F.t[i]) === name) idx.push(i);
+  const dt = idx.map((i) => F.dt[i]);
+  const span = segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0);
+  let vp = [0, 0];
+  for (const i of idx) if (F.vp[i][0] * F.vp[i][1] > vp[0] * vp[1]) vp = F.vp[i];
+  return {
+    phase: name,
+    frames: idx.length,
+    seconds: span / 1000,
+    fps: dt.length ? 1000 / mean(dt) : NaN,
+    medMs: pct(dt, 0.5),
+    p95Ms: pct(dt, 0.95),
+    jsMs: mean(idx.map((i) => F.js[i])),
+    draws: pct(idx.map((i) => F.draws[i]), 0.5),
+    programs: raw.programs.filter((t) => phaseAt(t) === name).length,
+    viewport: vp,
+  };
+});
+
+const f = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
+console.log(`\n== ${label}: ${target.href}  viewport ${raw.inner.join('x')} at ${raw.devicePixelRatio}  ${seconds} s after the click`);
+console.log('phase      frames    secs   fps  med ms  p95 ms  js ms  draws  progs  largest viewport');
+for (const r of rows) {
+  console.log(
+    r.phase.padEnd(9),
+    String(r.frames).padStart(7),
+    f(r.seconds).padStart(7),
+    f(r.fps).padStart(5),
+    f(r.medMs, 2).padStart(7),
+    f(r.p95Ms, 2).padStart(7),
+    f(r.jsMs, 2).padStart(6),
+    String(Number.isFinite(r.draws) ? r.draws : 'n/a').padStart(6),
+    String(r.programs).padStart(6),
+    ` ${r.viewport.join('x')}`,
+  );
+}
+const unclassified = F.t.filter((t) => t >= raw.tClick && !phaseAt(t)).length;
+console.log(`frames after the click in no phase (title, tour exit, settling): ${unclassified}`);
+console.log(`programs created in all: ${raw.programs.length}; multisample buffers: ${raw.rb.map(([, s, w, h]) => `${w}x${h}@${s}`).join(' ') || 'none'} (max samples ${raw.maxSamples})`);
+console.log(`final canvas: ${raw.canvas ? raw.canvas.join('x') : 'n/a'}`);
+if (raw.dprState) console.log(`__scene.dprState: ${JSON.stringify(raw.dprState)}`);
+if (raw.load) console.log(`__scene.load: ${JSON.stringify(raw.load)}`);
+if (!raw.hooked) console.log('WARNING: window._store never appeared; no phases could be cut.');
+if (errors.length) console.log(`page errors: ${errors.length}\n  ${errors.slice(0, 5).join('\n  ')}`);
+
+const outDir = resolve(ROOT, 'docs/verify/recut');
+mkdirSync(outDir, { recursive: true });
+const out = resolve(outDir, `${label}.json`);
+writeFileSync(out, JSON.stringify({
+  label, url: target.href, viewport: VIEW, seconds, startTour, standin, free,
+  rows, segments: segs, errors, ...raw,
+}));
+console.log(`raw result: ${out}`);

@@ -1,0 +1,115 @@
+// tools/shot.mjs
+// One full-page still of a named moment, headless, nothing hidden.
+//
+//   node tools/with-server.mjs --port 5290 -- tools/shot.mjs --at <moment> --out <png> [--mobile] [--url U]
+//
+// Moments:
+//   film:SEC    the film held at SEC on its own clock (which starts after the
+//               5.2 s assembly), through window.__overture.seek(SEC)
+//   home        the settled home view after the opening, tour stopped, +2 s
+//   deaths      home with the size toggle on mortality, +2 s
+//   select:ID   home, then the disease with this id selected, +2.5 s
+//
+// 1440 by 900 at pixel ratio 2, or 390 by 844 at 3 with --mobile.
+import puppeteer from 'puppeteer-core';
+import { mkdirSync, statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const args = process.argv.slice(2);
+const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null; };
+const at = get('--at');
+const outArg = get('--out');
+const mobile = args.includes('--mobile');
+const base = get('--url') || process.env.MG_URL;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const usage = 'usage: node tools/shot.mjs --at <film:SEC|home|deaths|select:ID> --out <png> [--mobile] [--url U]';
+if (!at || !outArg) { console.error(usage); process.exit(2); }
+if (!base) { console.error('shot: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).'); process.exit(2); }
+let filmSec = null, selectId = null;
+if (at.startsWith('film:')) {
+  filmSec = Number(at.slice(5));
+  if (!Number.isFinite(filmSec) || filmSec < 0) { console.error(`bad film time: ${at}`); process.exit(2); }
+} else if (at.startsWith('select:')) {
+  selectId = at.slice(7);
+  if (!selectId) { console.error(usage); process.exit(2); }
+} else if (at !== 'home' && at !== 'deaths') {
+  console.error(`unknown moment: ${at}\n${usage}`); process.exit(2);
+}
+const out = resolve(process.cwd(), outArg);
+
+const VIEW = mobile
+  ? { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
+  : { width: 1440, height: 900, deviceScaleFactor: 2 };
+
+const browser = await puppeteer.launch({
+  executablePath: CHROME, headless: 'new',
+  args: [`--window-size=${VIEW.width},${VIEW.height}`, '--use-gl=angle'],
+});
+let code = 0;
+try {
+  const [page] = await browser.pages();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewport(VIEW);
+  await page.goto(base, { waitUntil: 'networkidle2', timeout: 60000 });
+  await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
+  // Leave the title screen the way the other harness scripts do.
+  await page.evaluate(() => {
+    const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
+    if (el) el.click(); else window._store.getState().setIntroStarted();
+  });
+
+  if (filmSec != null) {
+    await page.waitForFunction('window.__overture !== undefined', { timeout: 20000 });
+    await page.evaluate((t) => window.__overture.seek(t), filmSec);
+    await wait(1200);
+  } else {
+    // Home: skip and finish the film, then end the automatic tour.
+    await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
+    await page.evaluate(() => {
+      const s = window._store.getState();
+      if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); }
+    });
+    await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
+    // The tour arms 1.5 s after the film ends. Wait for it, then stop it; if
+    // it never starts, there is nothing to stop.
+    await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
+    await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
+    await page.waitForFunction(
+      'window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))',
+      { timeout: 20000, polling: 100 },
+    );
+    // The film's release tween carries the camera to its rest seat; wait for
+    // it to land so the still is the settled view.
+    await page.waitForFunction(`(() => {
+      const p = window.__scene.camera.position;
+      const prev = window.__shotCamPrev || null;
+      window.__shotCamPrev = [p.x, p.y, p.z];
+      return !!prev && Math.hypot(p.x - prev[0], p.y - prev[1], p.z - prev[2]) < 0.05;
+    })()`, { timeout: 30000, polling: 250 });
+    await wait(2000);
+    if (at === 'deaths') {
+      await page.evaluate(() => window._store.getState().setSizeMode('mortality'));
+      await wait(2000);
+    } else if (selectId != null) {
+      const idx = await page.evaluate((id) => window._store.getState().idMap[id], selectId);
+      if (idx == null) throw new Error(`no disease with id "${selectId}" in idMap`);
+      await page.evaluate((i) => window._store.getState().selectDisease(i), idx);
+      await wait(2500);
+    }
+  }
+
+  mkdirSync(dirname(out), { recursive: true });
+  await page.screenshot({ path: out, type: 'png', fullPage: true });
+  const size = statSync(out).size;
+  if (!size) throw new Error('empty PNG');
+  console.log(`saved ${out} (${size} bytes)${errors.length ? `; page errors: ${errors.join(' | ')}` : ''}`);
+} catch (e) {
+  console.error(`shot: ${e.message}`);
+  code = 1;
+} finally {
+  await browser.close();
+}
+process.exit(code);
