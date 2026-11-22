@@ -9,8 +9,12 @@ import { TIER, CFG } from '../utils/tiers';
 import { DUR } from '../utils/motion';
 import { FLAGS } from '../utils/urlFlags';
 import { bloomWanted, dofWanted, createBloomLatch, makeRestable } from '../utils/postfxGate';
+import { focusFor } from '../utils/dofFocus';
+import { nR } from '../utils/helpers';
 
 const _target = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _focus = { distance: 0, range: 1 };
 
 // Tier-based bokeh caps
 const MAX_BOKEH = TIER === 'HIGH' ? 3.0 : 2.0;
@@ -137,7 +141,16 @@ export default function PostFX() {
     if (selectedNode && cam && !suppress) {
       const pos = curPos[selectedNode.index];
       _target.set(pos[0], pos[1], pos[2]);
-      if (effect.target) effect.target.copy(_target);
+      // Focus on the selected disease. The effect has no target of its own
+      // (the component is given none), so the focus distance and range are
+      // set here every frame; left at the component's defaults the focus sat
+      // at the camera and the whole frame was blurred, the subject included.
+      const nf = sceneRefs.nodeFrame;
+      const rRing = selectedNode.disease ? nR(selectedNode.disease.papers) : 0;
+      const rDrawn = nf ? nf.data[selectedNode.index * 4 + 3] : rRing;
+      focusFor(cam.getWorldPosition(_camPos).distanceTo(_target), rDrawn, rRing, _focus);
+      effect.cocMaterial.focusDistance = _focus.distance;
+      effect.cocMaterial.focusRange = _focus.range;
       curBokeh.current += (MAX_BOKEH - curBokeh.current) * k;
     } else {
       curBokeh.current += (0 - curBokeh.current) * k;
@@ -158,7 +171,7 @@ export default function PostFX() {
     <EffectComposer ref={composerRef} resolutionScale={DOF_RES_SCALE}>
       <Bloom ref={bloomRef} mipmapBlur intensity={CFG.bloom.intensity} levels={CFG.bloom.levels}
         luminanceThreshold={1.0} luminanceSmoothing={0.05} />
-      <DepthOfField ref={dofRef} focusDistance={0} focalLength={0.04}
+      <DepthOfField ref={dofRef} focusDistance={0} focusRange={1}
         bokehScale={0} resolutionScale={DOF_RES_SCALE} />
       <Vignette eskil={false} offset={0.28} darkness={0.62} />
     </EffectComposer>
