@@ -75,6 +75,30 @@ export default function NodeLabels() {
     const cands = [];
     const byPriority = (a, b) => b.pri - a.pri;
 
+    // The canvas rectangle, measured when the canvas first appears and again
+    // whenever it or the window resizes, not every frame: only its width and
+    // height are read below, and getBoundingClientRect in a 60 fps loop is a
+    // forced layout on every frame.
+    const rc = { width: 0, height: 0 };
+    let measured = null;
+    let ro = null;
+    const measure = () => {
+      if (!measured) return;
+      const r = measured.getBoundingClientRect();
+      rc.width = r.width;
+      rc.height = r.height;
+    };
+    const watch = (canvas) => {
+      if (ro) ro.disconnect();
+      measured = canvas;
+      measure();
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(measure);
+        ro.observe(canvas);
+      }
+    };
+    window.addEventListener('resize', measure);
+
     function update() {
       if (!running) return;
 
@@ -107,7 +131,7 @@ export default function NodeLabels() {
       const rouletteActive = rPhase !== 'idle';
       const ringSet = rouletteActive && ringNodes.length > 0 ? new Set(ringNodes) : null;
       const introScales = sceneRefs.introScales;
-      const rc = canvas.getBoundingClientRect();
+      if (canvas !== measured) watch(canvas);
       const kids = container.children;
       const tmActive = storeState.tmPhase !== 'idle';
       // Round 3 (finding 1): while the Time Machine is up, the node itself
@@ -247,8 +271,12 @@ export default function NodeLabels() {
         }
 
         el.style.display = '';
-        el.style.left = sxA[i] + 'px';
-        el.style.top = topA[i] + 'px';
+        // Placed by transform from a fixed left 0 / top 0, so moving a label
+        // is a composite-only change, not a layout. The trailing
+        // translateX(-50%) is the centring the element always carried; with
+        // width max-content the box is the same size at any left, so this
+        // lays out exactly where left: sx / top: top did.
+        el.style.transform = 'translate(' + sxA[i] + 'px,' + topA[i] + 'px) translateX(-50%)';
 
         let op = i === hovIdx || i === selIdx ? 1 : 0.75;
         // Finale isolation: everything that is not the subject steps back.
@@ -277,6 +305,8 @@ export default function NodeLabels() {
     requestAnimationFrame(update);
     return () => {
       running = false;
+      window.removeEventListener('resize', measure);
+      if (ro) ro.disconnect();
     };
   }, [diseases, mob]);
 
@@ -290,9 +320,13 @@ export default function NodeLabels() {
           key={d.id}
           className="absolute"
           style={{
+            left: 0,
+            top: 0,
             transform: 'translateX(-50%)',
             // Same shrink-to-fit width bug as HintChips/OvertureCaption/
-            // TimeRail (Task 17 report section 2): `el.style.left` below sets
+            // TimeRail (Task 17 report section 2). Labels now sit at left 0
+            // and move by transform, but max-content stays: it is what makes
+            // the box the same at any offset. Originally `el.style.left` set
             // a per-node pixel offset (not the literal `50%` the other fixed
             // components use), but the mechanism is identical — an
             // absolutely positioned box with `width` auto and `right` auto

@@ -12,6 +12,7 @@ import { lagFactor, staggeredEase, springStepInto, DUR, AMBIENT } from '../utils
 import { ASM, fogRangeAt } from '../utils/assembly';
 import { STAGE } from '../utils/stage';
 import { bakeCraterMap } from '../utils/craterMap';
+import { raySpheres } from '../utils/raySpheres';
 import plasmaVert from '../shaders/plasma.vert.glsl?raw';
 import plasmaFrag from '../shaders/plasma.frag.glsl?raw';
 import pulseVert from '../shaders/pulse.vert.glsl?raw';
@@ -27,6 +28,47 @@ const _s3 = new THREE.Vector3();
 const _spring = [0, 0];
 // Scratch [near, far] for the beat-0 fog range.
 const _fog = [0, 0];
+// Scratch for the sphere pick (pickSpheres below).
+const _pickInv = new THREE.Matrix4();
+const _pickRay = new THREE.Ray();
+const _pickO = [0, 0, 0];
+const _pickD = [0, 0, 0];
+
+// The hover and click pick: one analytic sphere per instance instead of the
+// stock InstancedMesh raycast, which tests the ray against every triangle of
+// every instance. Each sphere is read straight from the instance matrix the
+// mesh is drawn with (translation = centre, length of the first column = the
+// radius the frame loop composed, breathe and hover spring included), so the
+// pickable sphere is the visible sphere. A ray that starts inside a sphere
+// skips that sphere, exactly as the old FrontSide triangle test did (it only
+// ever met the back faces from in there). Called with `this` = the mesh.
+function pickSpheres(raycaster, intersects, centers, radii) {
+  const n = Math.min(this.count, radii.length);
+  const m = this.instanceMatrix.array;
+  for (let i = 0; i < n; i++) {
+    const o = i * 16;
+    centers[i * 3] = m[o + 12];
+    centers[i * 3 + 1] = m[o + 13];
+    centers[i * 3 + 2] = m[o + 14];
+    radii[i] = Math.sqrt(m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]);
+  }
+  // Into the mesh's own space, where the instance matrices live.
+  _pickInv.copy(this.matrixWorld).invert();
+  _pickRay.copy(raycaster.ray).applyMatrix4(_pickInv);
+  _pickO[0] = _pickRay.origin.x; _pickO[1] = _pickRay.origin.y; _pickO[2] = _pickRay.origin.z;
+  _pickD[0] = _pickRay.direction.x; _pickD[1] = _pickRay.direction.y; _pickD[2] = _pickRay.direction.z;
+  const hits = raySpheres(_pickO, _pickD, centers, radii, n);
+  for (let k = 0; k < hits.length; k++) {
+    const h = hits[k];
+    if (h.distance === 0) continue;
+    const point = new THREE.Vector3()
+      .copy(_pickRay.direction).multiplyScalar(h.distance).add(_pickRay.origin)
+      .applyMatrix4(this.matrixWorld);
+    const distance = raycaster.ray.origin.distanceTo(point);
+    if (distance < raycaster.near || distance > raycaster.far) continue;
+    intersects.push({ distance, point, object: this, instanceId: h.index });
+  }
+}
 
 // Category index lookup for aCatId attribute
 const CAT_INDEX = {};
@@ -539,6 +581,15 @@ export default function DiseaseNodes() {
     }
   });
 
+  // The mesh's own raycast (see pickSpheres): scratch sized to this list.
+  const raycast = useMemo(() => {
+    const centers = new Float32Array(count * 3);
+    const radii = new Float32Array(count);
+    return function raycast(raycaster, intersects) {
+      pickSpheres.call(this, raycaster, intersects, centers, radii);
+    };
+  }, [count]);
+
   const onPointerOver = (e) => {
     e.stopPropagation();
     if (useStore.getState().roulettePhase !== 'idle') return;
@@ -566,6 +617,7 @@ export default function DiseaseNodes() {
       key={shaderMode}
       ref={meshRef}
       args={[geo, mat, count]}
+      raycast={raycast}
       onPointerOver={onPointerOver}
       onPointerOut={onPointerOut}
       onClick={onClick}

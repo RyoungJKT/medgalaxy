@@ -29,6 +29,13 @@ export default function CompareCards() {
   const [interactive, setInteractive] = useState(false);
   const rafRef = useRef(null);
   const cardRef = useRef(null);
+  // The last position the tracker handed to React, rounded to whole pixels.
+  // A frame that lands on the same pixel and visibility sets no state, so a
+  // still camera costs no render at all.
+  const lastPosRef = useRef({ x: NaN, y: NaN, visible: false });
+  // The card's measured height (see the layout effect below the early return).
+  const cardHRef = useRef(null);
+  const [, bumpH] = useState(0);
 
   const reducedMotion = useMemo(
     () => typeof window !== 'undefined' && !!window.matchMedia &&
@@ -40,6 +47,7 @@ export default function CompareCards() {
   useEffect(() => {
     if (!selectedNode) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      lastPosRef.current = { x: NaN, y: NaN, visible: false };
       setPos(p => ({ ...p, visible: false }));
       return;
     }
@@ -60,7 +68,13 @@ export default function CompareCards() {
         const screenR = nodeR * rc.height / (2 * nodeDist * tanHalfFov);
         const sx = (pv.x * 0.5 + 0.5) * rc.width;
         const sy = (-pv.y * 0.5 + 0.5) * rc.height;
-        setPos({ x: sx - screenR - 16, y: sy + screenR * 0.5 + 20, visible: true });
+        const x = Math.round(sx - screenR - 16);
+        const y = Math.round(sy + screenR * 0.5 + 20);
+        const last = lastPosRef.current;
+        if (x !== last.x || y !== last.y || !last.visible) {
+          lastPosRef.current = { x, y, visible: true };
+          setPos({ x, y, visible: true });
+        }
       }
       rafRef.current = requestAnimationFrame(track);
     }
@@ -184,18 +198,29 @@ export default function CompareCards() {
     return out;
   }, [selectedNode, diseases, displayEdges]);
 
+  // The vertical clamp below reads the card's real height off the last
+  // commit. It used to self-correct because the card re-rendered every
+  // tracked frame; now that a still card does not re-render, a commit whose
+  // height differs from the one the clamp used (first paint after the
+  // estimate, a new selection with more or fewer blocks) asks for one more
+  // render, and only then.
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (el && el.offsetHeight !== cardHRef.current) bumpH((v) => v + 1);
+  });
+
   if (isMob() || storyActive || !selectedNode || !pos.visible || blocks.length === 0) return null;
 
   // Keep the card fully on screen: never past the left edge, and — measured
   // against its real rendered height, since it runs one to three blocks —
-  // never over the header rows or the story-chip band. The card re-renders
-  // every tracked frame, so the ref-measured height self-corrects right
-  // after first paint.
+  // never over the header rows or the story-chip band. The ref-measured
+  // height self-corrects right after first paint (the layout effect above).
   const right = Math.min(
     Math.max(12, window.innerWidth - pos.x),
     window.innerWidth - CARD_W - 12
   );
   const cardH = cardRef.current ? cardRef.current.offsetHeight : H_ESTIMATE;
+  cardHRef.current = cardH;
   const topMin = TOP_CLEAR + cardH / 2;
   const topMax = window.innerHeight - BOTTOM_CLEAR - cardH / 2;
   const top = topMax >= topMin
