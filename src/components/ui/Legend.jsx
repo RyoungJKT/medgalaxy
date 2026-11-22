@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import useStore from '../../store';
 import { isMob } from '../../utils/helpers';
 import { TM_EXIT } from '../../utils/motion';
+import { legendKey } from '../../utils/legendKey';
 import meta from '../../../data/meta.json';
 
 // How long after the exit begins the rail is off the frame, taken from the
@@ -18,6 +19,8 @@ export default function Legend() {
   const setMethodologyOpen = useStore(s => s.setMethodologyOpen);
   const tmPhase = useStore(s => s.tmPhase);
   const tmExitAt = useStore(s => s.tmExitAt);
+  const storyView = useStore(s => s.storyView);
+  const loadLevel = useStore(s => s.loadLevel);
   const mob = isMob();
 
   // tmPhase goes idle on the exit's first frame while the rail is still
@@ -32,8 +35,14 @@ export default function Legend() {
   }, [tmExitAt]);
   const railUp = tmPhase !== 'idle' || railLeaving;
 
+  // The key follows the view: the rail's own meaning while it is up, else the
+  // story view when one is set, else the size toggle. Items after the first
+  // hide under 1280px (index.css) so the row keeps the height it was tuned at.
+  const view = tmPhase !== 'idle' ? 'tm' : (storyView || (sizeMode === 'papers' ? 'papers' : 'deaths'));
+  const keyItems = legendKey({ view, level: loadLevel });
+
   return (
-    <div style={{
+    <div data-legend style={{
       position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 40,
       padding: mob ? '8px 12px' : '8px 16px', display: 'flex', gap: mob ? 8 : 16,
       fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: '#cbd5e1',
@@ -44,7 +53,12 @@ export default function Legend() {
         <span>Tap to explore &middot; Pinch to zoom</span>
       ) : (
         <>
-          <span>Node size = {sizeMode === 'papers' ? 'publications' : 'mortality'}</span>
+          <span>
+            {keyItems[0]}
+            {keyItems.slice(1).map(item => (
+              <span key={item} className="legend-key-more"> &middot; {item}</span>
+            ))}
+          </span>
           <span>Drag to rotate &middot; Scroll to zoom &middot; Right-drag to pan &middot; Double-click to re-center</span>
         </>
       )}

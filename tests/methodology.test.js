@@ -1,13 +1,52 @@
-import { describe, it, expect } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, it, expect, vi } from 'vitest';
 import diseases from '../data/diseases.json';
 import meta from '../data/meta.json';
 import searchOverrides from '../data/search-overrides.json';
 import { nonDefaultMortalitySources, timeMachineMapping } from '../src/components/ui/MethodologyPanel';
+import MethodologyPanel from '../src/components/ui/MethodologyPanel';
+import { fmt } from '../src/utils/helpers';
+import { MAX_PAPERS, MAX_MORT } from '../src/utils/constants';
 import {
   buildTimeMachineData, KNEE_PCT, KNEE_SHARE, BULK_EXP, MXY, MIN_RY, nRY,
 } from '../src/utils/timeMachineData';
 import { isNoGlobalEstimate, isRegistryFigure } from '../src/utils/mortalityLabel';
 import { pubmedTermFor } from '../src/utils/pubmedTerms';
+
+let mockState;
+vi.mock('../src/store', () => ({
+  default: (selector) => selector(mockState),
+}));
+
+function panelHtml(extra = {}) {
+  mockState = {
+    methodologyOpen: true,
+    setMethodologyOpen: () => {},
+    diseases,
+    displayEdges: [],
+    loadLevel: 0,
+    ...extra,
+  };
+  return renderToStaticMarkup(React.createElement(MethodologyPanel));
+}
+
+describe('methodology "Reading the picture" block', () => {
+  it('carries the three verbatim lines and the scale line', () => {
+    const html = panelHtml();
+    expect(html).toContain('Reading the picture');
+    expect(html).toContain('Dashed ring: no global death estimate.');
+    expect(html).toContain('Ring with no sphere: no deaths attributed directly to this cause.');
+    expect(html).toContain('Red rim: the lowest tenth by papers per death, among diseases with a death figure.');
+    expect(html).toContain(`rings against the most papers (about ${fmt(MAX_PAPERS)}), spheres in the Mortality view against the most deaths (about ${fmt(MAX_MORT)}). A sphere larger than its ring does not mean more deaths than papers.`);
+  });
+
+  it('states the mote and ember counts from the load level, and drops them at level 2', () => {
+    expect(panelHtml({ loadLevel: 0 })).toContain('1 mote = 1,000 papers. 1 ember = 10,000 deaths a year, for the diseases with a global death figure.');
+    expect(panelHtml({ loadLevel: 1 })).toContain('1 mote = 2,000 papers. 1 ember = 20,000 deaths a year');
+    expect(panelHtml({ loadLevel: 2 })).not.toContain('1 mote =');
+  });
+});
 
 describe('methodology non-default mortality source table', () => {
   const rows = nonDefaultMortalitySources(diseases, meta.mortalityDefaultSource);

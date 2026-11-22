@@ -8,6 +8,7 @@ import { isNoGlobalEstimate, isRegistryFigure } from '../../utils/mortalityLabel
 import {
   buildTimeMachineData, KNEE_PCT, KNEE_SHARE, BULK_EXP, MXY, MIN_RY,
 } from '../../utils/timeMachineData';
+import { perParticle } from '../../utils/lookState';
 import meta from '../../../data/meta.json';
 
 // The one disease whose search term changed under this edition: the colon row
@@ -88,6 +89,8 @@ export default function MethodologyPanel() {
   const setMethodologyOpen = useStore(s => s.setMethodologyOpen);
   const diseases = useStore(s => s.diseases);
   const displayEdges = useStore(s => s.displayEdges);
+  const loadLevel = useStore(s => s.loadLevel);
+  const per = perParticle(loadLevel);
   const mob = isMob();
 
   const close = useCallback(() => setMethodologyOpen(false), [setMethodologyOpen]);
@@ -302,6 +305,24 @@ export default function MethodologyPanel() {
             </div>
             <div style={SP}>
               The ceiling for each mode is set close to this edition's real maximum, about {fmt(MAX_PAPERS)} papers or {fmt(MAX_MORT)} deaths, not a shrunk-down cap. The single largest node in each mode is sized by its actual value, unclamped at the top as of this edition.
+            </div>
+          </div>
+
+          {/* 5a. Reading the picture */}
+          <div style={{ marginBottom: 20 }}>
+            <div style={SH}>Reading the picture</div>
+            <div style={SP}>Sphere: papers on record in the Papers view, deaths a year in the Mortality view.</div>
+            <div style={SP}>Ring: papers on record, at the size the sphere has in the Papers view. Rings show in the Mortality view.</div>
+            <div style={SP}>Dashed ring: no global death estimate.</div>
+            <div style={SP}>Ring with no sphere: no deaths attributed directly to this cause.</div>
+            <div style={SP}>Red rim: the lowest tenth by papers per death, among diseases with a death figure.</div>
+            {!mob && per && (
+              <div style={SP}>
+                1 mote = {per.papers.toLocaleString('en-US')} papers. 1 ember = {per.deaths.toLocaleString('en-US')} deaths a year, for the diseases with a global death figure.
+              </div>
+            )}
+            <div style={SP}>
+              Each scale is relative to its own largest value: rings against the most papers (about {fmt(MAX_PAPERS)}), spheres in the Mortality view against the most deaths (about {fmt(MAX_MORT)}). A sphere larger than its ring does not mean more deaths than papers.
             </div>
           </div>
 

@@ -29,6 +29,8 @@ function renderWith(state) {
     setMethodologyOpen: () => {},
     tmPhase: 'idle',
     tmExitAt: 0,
+    storyView: null,
+    loadLevel: 0,
     ...state,
   };
   return renderToStaticMarkup(React.createElement(Legend));
@@ -62,7 +64,60 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
     // is down.
     const up = renderWith({ tmPhase: 'tour' });
     const down = renderWith({ tmPhase: 'idle' });
-    const spans = (h) => (h.match(/<span/g) || []).length;
+    // The key's inner legend-key-more spans depend on the view (the rail's own
+    // key has one item, the others two or three), so they are left out of the
+    // count; they are not row items.
+    const spans = (h) => (h.replace(/<span class="legend-key-more"/g, '').match(/<span/g) || []).length;
     expect(spans(down) - spans(up)).toBe(1);
+  });
+});
+
+describe('Legend key (changes with the view)', () => {
+  const papersKey = 'Sphere = papers on record';
+  const deathsKey = 'Sphere = deaths a year';
+
+  it('shows the papers key in the Papers view', () => {
+    const html = renderWith({ sizeMode: 'papers' });
+    expect(html).toContain(papersKey);
+    expect(html).toContain('1 mote = 1,000 papers');
+  });
+
+  it('shows the deaths key in the Mortality view', () => {
+    const html = renderWith({ sizeMode: 'mortality' });
+    expect(html).toContain(deathsKey);
+    expect(html).toContain('Ring = papers on record');
+    expect(html).toContain('1 ember = 10,000 deaths a year');
+  });
+
+  it('shows the deaths key when the story view is deaths', () => {
+    const html = renderWith({ sizeMode: 'papers', storyView: 'deaths' });
+    expect(html).toContain(deathsKey);
+  });
+
+  it('shows the Time Machine key while the rail is up', () => {
+    expect(renderWith({ tmPhase: 'scrub' })).toContain('Sphere = papers that year');
+  });
+
+  it('never says Node size', () => {
+    for (const sizeMode of ['papers', 'mortality']) {
+      expect(renderWith({ sizeMode })).not.toContain('Node size');
+    }
+  });
+
+  it('leaves the phone legend unchanged', () => {
+    const g = globalThis;
+    const prevWindow = g.window;
+    const prevMM = g.matchMedia;
+    g.window = { innerWidth: 390 };
+    g.matchMedia = () => ({ matches: true });
+    try {
+      const html = renderWith({ sizeMode: 'mortality' });
+      expect(html).toContain('Tap to explore');
+      expect(html).not.toContain('Sphere =');
+      expect(html).not.toContain('legend-key-more');
+    } finally {
+      if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
+      if (prevMM === undefined) delete g.matchMedia; else g.matchMedia = prevMM;
+    }
   });
 });
