@@ -44,6 +44,16 @@ describe('plasma craters come from the baked map', () => {
     expect(src).toMatch(/const float CRATER_SCALE = 5\.5;/);
     expect(src).toMatch(/float hash\(vec3 p\)/);
   });
+
+  it('the map stores the floor value after its smoothstep, and main() uses it as is', () => {
+    // Mips must average the lit quantity, not its input (fix round 1).
+    const src = craterBakeSource();
+    expect(src).toMatch(/const float CRATER_BOWL = 0\.45;/);
+    expect(src).toMatch(/smoothstep\(0\.0, CRATER_BOWL, hC\)/);
+    const body = mainBody(FRAG);
+    expect(body).toMatch(/craterBowl = crater\.a;/);
+    expect(body).not.toMatch(/smoothstep\([^)]*crater\.a/);
+  });
 });
 
 describe('a context that cannot bake (Review Focus 4)', () => {

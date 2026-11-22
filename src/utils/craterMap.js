@@ -9,7 +9,11 @@
 //
 //   rgb = the finite-difference gradient of the nearest-cell distance, in the
 //         voronoi's own (object) axes, exactly as the shader computed it
-//   a   = the nearest-cell distance itself (the crater floor value)
+//   a   = the crater floor value the lighting uses, smoothstep(0, CRATER_BOWL,
+//         nearest-cell distance). Stored after the smoothstep, not before,
+//         so the mip chain averages the lit quantity: filtering the raw
+//         distance and applying the smoothstep afterwards would wash out the
+//         dark floors on mid and far spheres and make them brighter.
 //
 // Layout: a 512 px per face RGBA16F cube map with a full mip chain and
 // trilinear filtering. A cube map has no seam (WebGL2 always filters across
@@ -32,14 +36,16 @@ export const CRATER_MAP_SIZE = 512;
 export function craterBakeSource() {
   const hash = plasmaFrag.match(/^float hash\(vec3 p\).*$/m);
   const scale = plasmaFrag.match(/^const float CRATER_SCALE\s*=[^;]*;/m);
+  const bowl = plasmaFrag.match(/^const float CRATER_BOWL\s*=[^;]*;/m);
   const v0 = plasmaFrag.indexOf('vec2 voronoi(');
   const v1 = plasmaFrag.indexOf('void main');
-  if (!hash || !scale || v0 < 0 || v1 < v0) throw new Error('craterMap: plasma.frag.glsl no longer has hash/CRATER_SCALE/voronoi');
+  if (!hash || !scale || !bowl || v0 < 0 || v1 < v0) throw new Error('craterMap: plasma.frag.glsl no longer has hash/CRATER_SCALE/CRATER_BOWL/voronoi');
   const voronoi = plasmaFrag.slice(v0, v1).trim();
   return [
     'varying vec3 vDir;',
     hash[0],
     scale[0],
+    bowl[0],
     voronoi,
     'void main(){',
     '  vec3 cp = normalize(vDir) * CRATER_SCALE;',
@@ -48,7 +54,7 @@ export function craterBakeSource() {
     '  float hX = voronoi(cp + vec3(eps, 0.0, 0.0)).x;',
     '  float hY = voronoi(cp + vec3(0.0, eps, 0.0)).x;',
     '  float hZ = voronoi(cp + vec3(0.0, 0.0, eps)).x;',
-    '  gl_FragColor = vec4(vec3(hX - hC, hY - hC, hZ - hC) / eps, hC);',
+    '  gl_FragColor = vec4(vec3(hX - hC, hY - hC, hZ - hC) / eps, smoothstep(0.0, CRATER_BOWL, hC));',
     '}',
   ].join('\n');
 }
@@ -170,7 +176,7 @@ function bake(gl) {
 
 // Reads the centre texel of face +X back. This waits for the bake to finish
 // (so the measured time is the real time) and catches a driver that rendered
-// nothing or garbage: the distance must be finite and inside the unit cell.
+// nothing or garbage: every channel finite, the floor value inside [0, 1].
 function readBackSane(gl, rt) {
   const ctx = gl.getContext();
   const prev = gl.getRenderTarget();
@@ -186,5 +192,5 @@ function readBackSane(gl, rt) {
   }
   if (ctx.getError() !== ctx.NO_ERROR) return false;
   probe = Array.from(px);
-  return px.every(Number.isFinite) && px[3] > 0 && px[3] < 2;
+  return px.every(Number.isFinite) && px[3] >= 0 && px[3] <= 1;
 }

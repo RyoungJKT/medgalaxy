@@ -7,7 +7,7 @@ uniform float igniteAmount;   // overture beat 2 stage two: 0 = cold, 1 = full b
 uniform float desatAmount;    // overture beat 2 stage one: 0 = category color, 1 = graphite
 uniform float emberAmount;    // beat 3 onward: standing scar on the overlooked decile
 uniform float igniteContrast; // exponent on each node's own ignite weight (1 = raw weights)
-uniform samplerCube uCraterMap; // baked crater pattern: rgb = bump gradient, a = nearest distance (src/utils/craterMap.js)
+uniform samplerCube uCraterMap; // baked crater pattern: rgb = bump gradient, a = crater floor value (src/utils/craterMap.js)
 uniform float uCrater;          // 1 when the map exists (HIGH tier), else 0: lit without craters
 uniform float uAnimate;         // 1 at load level 0, else 0: the animated surface holds still
 
@@ -28,7 +28,8 @@ const float PLASMA_MIX  = 0.55;
 const float SSS_INT     = 0.12;
 const float CRATER_DEPTH = 0.35;                             // crater shadow depth
 const float CRATER_SCALE = 5.5;                              // crater density
-const float CRATER_LOD_BIAS = -1.0;                         // crater map mip bias (see section 1)
+const float CRATER_BOWL = 0.45;                              // crater floor width: smoothstep(0, CRATER_BOWL, distance), baked into the map
+const float CRATER_LOD_BIAS = 0.0;                           // crater map mip bias (see section 1)
 
 // ── Noise ──
 float hash(vec3 p){ p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
@@ -72,13 +73,10 @@ void main(){
     vec3 objN = normalize(vObjPos);
     float ca = vCraterRot.x, sa = vCraterRot.y, cb = vCraterRot.z, sb = vCraterRot.w;
     mat3 R = mat3(ca, 0.0, -sa,  sa * sb, cb, ca * sb,  sa * cb, -sb, ca * cb);
-    // The -1 LOD bias: at the mip level the hardware picks on its own, the
-    // crater floors came out visibly softer and lower in contrast than the
-    // per-pixel pattern on mid-distance spheres (Heart Disease on the home
-    // view). One level finer matches it, and far spheres still read filtered
-    // mips, so they do not sparkle.
+    // The map holds the floor value already through its smoothstep, so the
+    // mips average what the lighting uses and far spheres keep their tone.
     vec4 crater = textureCube(uCraterMap, R * objN, CRATER_LOD_BIAS);
-    craterBowl = smoothstep(0.0, 0.45, crater.a);
+    craterBowl = crater.a;
     vec3 grad = crater.rgb * R;
     bumpN = normalize(N - grad * 0.35);
   }
