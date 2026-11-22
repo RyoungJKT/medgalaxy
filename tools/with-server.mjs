@@ -7,19 +7,34 @@
 //
 //   node tools/with-server.mjs [--port N] [--preview] -- <script> [args]
 //
-// Dev mode uses Vite's default dependency cache (node_modules/.vite), shared by
-// every port; nothing in this project changes dependencies, so concurrent
-// servers only read it. Before the child starts, the entry module and its
-// static imports are transformed and the dependency optimiser is left to
-// settle, so a cold cache never makes Vite reload the page under the script.
+// Dev mode:
+// - uses Vite's default dependency cache (node_modules/.vite), shared by every
+//   port; nothing in this project changes dependencies, so concurrent servers
+//   only read it;
+// - runs with hot module replacement and the file watcher off, so an edit to
+//   src/ made while a check runs never reloads or hot-swaps the page the check
+//   is driving: the page keeps the modules it loaded;
+// - before the child starts, transforms the entry and its static imports and
+//   lets the dependency optimiser settle (one 60 s deadline), so a cold cache
+//   never makes Vite reload the page under the script;
+// - counts full reloads sent while the child runs; any reload makes the run
+//   invalid (exit 3 when the child itself exited 0).
+//
+// Exit codes: the child's own code; 128 + signal number when the child was
+// killed by a signal; 1 when the server could not start or warm up; 3 for a
+// run invalidated by a page reload.
 import { createServer, preview } from 'vite';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = '/src/main.jsx';
+const WARMUP_DEADLINE_MS = 60000;
+const CLOSE_DEADLINE_MS = 3000;
+const SETTLE_CHECKS_MAX = 100;
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
 const own = sep >= 0 ? argv.slice(0, sep) : argv;
@@ -36,9 +51,15 @@ if (!rest.length || !Number.isInteger(port) || port <= 0) {
 
 let server = null;
 let closing = null;
+// A hung close must not block the exit: race it against 3 s.
 const closeServer = () => {
   if (!server) return Promise.resolve();
-  if (!closing) closing = Promise.resolve(server.close()).catch(() => {});
+  if (!closing) {
+    closing = Promise.race([
+      Promise.resolve().then(() => server.close()).catch(() => {}),
+      wait(CLOSE_DEADLINE_MS).then(() => console.error(`with-server: server close did not finish in ${CLOSE_DEADLINE_MS / 1000} s; exiting anyway`)),
+    ]);
+  }
   return closing;
 };
 
@@ -58,22 +79,38 @@ const dropViteSignalHandlers = () => {
 // Waits until the client environment's dependency optimiser has nothing left
 // in flight: the initial scan done, every discovered dependency bundled, and
 // that state holding across two checks 300 ms apart (a commit after the crawl
-// can discover more).
+// can discover more). Promises already seen to settle stop counting.
 const settleOptimizer = async (env) => {
   const opt = env.depsOptimizer;
-  if (!opt) return;
+  if (!opt) { console.error('with-server: warning: environments.client.depsOptimizer is missing; not waiting for the optimiser'); return; }
+  // Vite creates scanProcessing only when it starts without a current
+  // dependency cache, and sets it back to undefined once the scan ends, so an
+  // undefined value is normal. The field is missing (API drift) only when the
+  // key was never created on a cold start.
   if (opt.scanProcessing) await opt.scanProcessing;
-  let quiet = 0;
-  for (let i = 0; i < 100 && quiet < 2; i++) {
-    const pending = Object.values(opt.metadata.discovered || {}).map((d) => d.processing).filter(Boolean);
-    if (pending.length) { quiet = 0; await Promise.all(pending).catch(() => {}); }
-    else quiet++;
+  else if (!cacheWasWarm && !('scanProcessing' in opt)) console.error('with-server: warning: depsOptimizer.scanProcessing is missing on a cold cache; not waiting for the initial scan');
+  if (!opt.metadata || !opt.metadata.discovered) {
+    console.error('with-server: warning: depsOptimizer.metadata.discovered is missing; not waiting for discovered dependencies');
+    return;
+  }
+  const settled = new WeakSet();
+  let quiet = 0, checks = 0;
+  for (; checks < SETTLE_CHECKS_MAX && quiet < 2; checks++) {
+    const pending = Object.values(opt.metadata.discovered)
+      .map((d) => d && d.processing)
+      .filter((p) => p && typeof p.then === 'function' && !settled.has(p));
+    if (pending.length) {
+      quiet = 0;
+      await Promise.all(pending.map((p) => p.catch(() => {}).then(() => settled.add(p))));
+    } else quiet++;
     await wait(300);
   }
+  if (quiet < 2) console.error(`with-server: warning: optimiser still busy after ${SETTLE_CHECKS_MAX} checks; starting the script anyway`);
 };
 
 let reloads = 0;
 let childRunning = false;
+const cacheWasWarm = existsSync(resolve(ROOT, 'node_modules/.vite/deps/_metadata.json'));
 try {
   if (usePreview) {
     server = await preview({
@@ -83,7 +120,7 @@ try {
   } else {
     server = await createServer({
       root: ROOT, logLevel: 'warn',
-      server: { port, strictPort: true, host: 'localhost' },
+      server: { port, strictPort: true, host: 'localhost', hmr: false, watch: null },
     });
     await server.listen();
     const env = server.environments.client;
@@ -94,9 +131,22 @@ try {
       if (childRunning && payload && payload.type === 'full-reload') reloads++;
       return send(payload, ...more);
     };
-    await server.warmupRequest(ENTRY);
-    await env.waitForRequestsIdle();
-    await settleOptimizer(env);
+    let timer;
+    const deadline = new Promise((_, rej) => {
+      timer = setTimeout(() => rej(new Error(`warm-up did not finish within ${WARMUP_DEADLINE_MS / 1000} s`)), WARMUP_DEADLINE_MS);
+    });
+    try {
+      await Promise.race([
+        (async () => {
+          await server.warmupRequest(ENTRY);
+          await env.waitForRequestsIdle();
+          await settleOptimizer(env);
+        })(),
+        deadline,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   dropViteSignalHandlers();
 } catch (e) {
@@ -106,7 +156,7 @@ try {
 }
 
 const url = `http://localhost:${port}`;
-console.log(`with-server: ${usePreview ? 'preview of dist/' : 'dev server'} at ${url}`);
+console.log(`with-server: ${usePreview ? 'preview of dist/' : 'dev server (no HMR, no file watcher)'} at ${url}`);
 
 childRunning = true;
 const child = spawn(process.execPath, rest, {
@@ -115,9 +165,16 @@ const child = spawn(process.execPath, rest, {
 
 const finish = async (code) => {
   childRunning = false;
-  if (!usePreview) console.log(`with-server: full reloads sent while the script ran: ${reloads}`);
+  let out = code;
+  if (!usePreview) {
+    console.log(`with-server: full reloads sent while the script ran: ${reloads}`);
+    if (reloads > 0) {
+      console.error(`RUN INVALID: the page reloaded ${reloads} time(s) during the run`);
+      if (code === 0) out = 3;
+    }
+  }
   await closeServer();
-  process.exit(code);
+  process.exit(out);
 };
 // A child killed by a signal exits 128 plus the signal number, as a shell does.
 const signalCode = (sig) => 128 + (constants.signals[sig] || 0);
