@@ -13,6 +13,10 @@ import { ASM, fogRangeAt } from '../utils/assembly';
 import { STAGE } from '../utils/stage';
 import { bakeCraterMap } from '../utils/craterMap';
 import { raySpheres } from '../utils/raySpheres';
+import { FLAGS } from '../utils/urlFlags';
+import { GROUP, ringGroup, ringVisibility, pickRadius } from '../utils/lookState';
+import { createNodeFrame, writeNode, writeNodeColor } from '../utils/nodeFrame';
+import { hazeRange, fieldRadiusOf } from '../utils/haze';
 import plasmaVert from '../shaders/plasma.vert.glsl?raw';
 import plasmaFrag from '../shaders/plasma.frag.glsl?raw';
 import pulseVert from '../shaders/pulse.vert.glsl?raw';
@@ -28,6 +32,13 @@ const _s3 = new THREE.Vector3();
 const _spring = [0, 0];
 // Scratch [near, far] for the beat-0 fog range.
 const _fog = [0, 0];
+// Scratch [near, far] for this frame's rest haze range (src/utils/haze.js).
+const _haze = [0, 0];
+// Where the light and the haze are measured from: the galaxy's centre.
+const CENTRE = new THREE.Vector3(0, 0, 0);
+// The presence fade of the whole field (row 1 `show` of the node frame):
+// seconds from 1 to 0 or back while the fly-in or the Time Machine owns it.
+const FIELD_FADE_S = 0.4;
 // Scratch for the sphere pick (pickSpheres below).
 const _pickInv = new THREE.Matrix4();
 const _pickRay = new THREE.Ray();
@@ -39,18 +50,25 @@ const _pickD = [0, 0, 0];
 // every instance. Each sphere is read straight from the instance matrix the
 // mesh is drawn with (translation = centre, length of the first column = the
 // radius the frame loop composed, breathe and hover spring included), so the
-// pickable sphere is the visible sphere. A ray that starts inside a sphere
-// skips that sphere, exactly as the old FrontSide triangle test did (it only
-// ever met the back faces from in there). Called with `this` = the mesh.
-function pickSpheres(raycaster, intersects, centers, radii) {
+// pickable sphere is the visible sphere. A disease drawn as a ring with no
+// sphere is pickable across its ring's disc while the ring shows
+// (lookState.pickRadius, with this frame's ring visibility times presence
+// from the node frame). A ray that starts inside a sphere skips that sphere,
+// exactly as the old FrontSide triangle test did (it only ever met the back
+// faces from in there). Called with `this` = the mesh.
+function pickSpheres(raycaster, intersects, centers, radii, groups, ringR) {
   const n = Math.min(this.count, radii.length);
   const m = this.instanceMatrix.array;
+  const frame = sceneRefs.nodeFrame;
+  const fd = frame && frame.count === n ? frame.data : null;
   for (let i = 0; i < n; i++) {
     const o = i * 16;
     centers[i * 3] = m[o + 12];
     centers[i * 3 + 1] = m[o + 13];
     centers[i * 3 + 2] = m[o + 14];
-    radii[i] = Math.sqrt(m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]);
+    const drawn = Math.sqrt(m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]);
+    const vis = fd ? fd[(n + i) * 4 + 1] * fd[(n + i) * 4 + 2] : 0;
+    radii[i] = pickRadius(drawn, ringR[i], vis, groups[i]);
   }
   // Into the mesh's own space, where the instance matrices live.
   _pickInv.copy(this.matrixWorld).invert();
@@ -113,6 +131,16 @@ export function computeLagFactors(diseases) {
 export function morphRadiusAt(disease, morphT, L) {
   const ease = staggeredEase(morphT, L);
   return nR(disease.papers) * (1 - ease) + nRM(disease.mortality) * ease;
+}
+
+// Where the papers/deaths morph is heading: the film's override, else the
+// running story step's sizing, else the size toggle.
+function morphTargetOf(fx, store) {
+  if (fx.morphOverride != null) return fx.morphOverride;
+  const v = store.storyView;
+  if (v === 'deaths') return 1;
+  if (v === 'papers') return 0;
+  return store.sizeMode === 'mortality' ? 1 : 0;
 }
 
 export default function DiseaseNodes() {
@@ -225,7 +253,9 @@ export default function DiseaseNodes() {
       if (i == null || i < 0 || i >= diseases.length) return 0;
       const L = lag ? lag[i] : 1;
       if (resting) {
-        const target = useStore.getState().sizeMode === 'mortality' ? 1 : 0;
+        const st = useStore.getState();
+        const v = st.storyView;
+        const target = v === 'deaths' ? 1 : v === 'papers' ? 0 : (st.sizeMode === 'mortality' ? 1 : 0);
         return morphRadiusAt(diseases[i], target, L);
       }
       const tm = sceneRefs.tm;
@@ -252,6 +282,35 @@ export default function DiseaseNodes() {
     return { phases, freq };
   }, [count]);
 
+  // Per disease, fixed for the list: the ring group (src/utils/lookState.js)
+  // and the two radii the morph blends, so the frame loop evaluates the morph
+  // with one staggeredEase per sphere and keeps the eased value it needs.
+  const look = useMemo(() => {
+    const groups = new Uint8Array(count);
+    // Float64, so the blend below is bit-identical to morphRadiusAt's.
+    const rPap = new Float64Array(count);
+    const rMort = new Float64Array(count);
+    for (let i = 0; i < count; i++) {
+      groups[i] = ringGroup(diseases[i]);
+      rPap[i] = nR(diseases[i].papers);
+      rMort[i] = nRM(diseases[i].mortality);
+    }
+    return { groups, rPap, rMort };
+  }, [count, diseases]);
+
+  // The per-disease state the ring and particle layers read (src/utils/
+  // nodeFrame.js), published as sceneRefs.nodeFrame and written every frame
+  // below, on every tier.
+  const nodeFrame = useMemo(() => createNodeFrame(count), [count]);
+  useEffect(() => {
+    sceneRefs.nodeFrame = nodeFrame;
+    return () => {
+      if (sceneRefs.nodeFrame === nodeFrame) sceneRefs.nodeFrame = null;
+      nodeFrame.texture.dispose();
+    };
+  }, [nodeFrame]);
+  const fieldFadeRef = useRef(1);
+
   const geo = useMemo(() => {
     const g = new THREE.SphereGeometry(1, mobDevice ? 16 : 32, mobDevice ? 16 : 32);
     const phases = breathe.phases;
@@ -273,6 +332,12 @@ export default function DiseaseNodes() {
     const fa = new THREE.InstancedBufferAttribute(flight, 1);
     fa.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aFlight', fa);
+    // The deaths morph progress of each disease whose figure is not a global
+    // estimate (0 for every other disease), for the shaders' dim on those
+    // spheres. Written by the frame loop, uploaded only when a value changes.
+    const da = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+    da.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aDim', da);
     return g;
   }, [count, mobDevice, diseases, breathe]);
 
@@ -281,6 +346,13 @@ export default function DiseaseNodes() {
     fogNear: { value: 400.0 },
     fogFar: { value: 2000.0 },
   }), []);
+
+  // The light from the galaxy's centre: where it sits and whether it is on
+  // (off only for ?light=0). Read by the shaders from a later task.
+  const centreUniforms = () => ({
+    uCentre: { value: CENTRE.clone() },
+    uCentreLight: { value: FLAGS.light === 0 ? 0.0 : 1.0 },
+  });
 
   // Overture grade uniforms — separate objects per material (each material owns
   // its own, both fed from sceneRefs.fx every frame).
@@ -300,7 +372,7 @@ export default function DiseaseNodes() {
     const craterMap = TIER === 'HIGH' ? bakeCraterMap(gl) : null;
     return new THREE.ShaderMaterial({
       uniforms: {
-        time: { value: 0 }, usePlasma: { value: TIER === 'HIGH' ? 1.0 : 0.0 }, ...fogUniforms, ...gradeUniforms(),
+        time: { value: 0 }, usePlasma: { value: TIER === 'HIGH' ? 1.0 : 0.0 }, ...fogUniforms, ...gradeUniforms(), ...centreUniforms(),
         uCraterMap: { value: craterMap }, uCrater: { value: craterMap ? 1.0 : 0.0 }, uAnimate: { value: 1.0 },
       },
       vertexShader: plasmaVert,
@@ -312,7 +384,7 @@ export default function DiseaseNodes() {
   const pulseMat = useMemo(() => {
     if (mobDevice) return null;
     return new THREE.ShaderMaterial({
-      uniforms: { time: { value: 0 }, ...fogUniforms, ...gradeUniforms() },
+      uniforms: { time: { value: 0 }, ...fogUniforms, ...gradeUniforms(), ...centreUniforms() },
       vertexShader: pulseVert,
       fragmentShader: pulseFrag,
       transparent: true,
@@ -373,31 +445,12 @@ export default function DiseaseNodes() {
     sceneRefs.instancedMesh = mesh;
   }, [count, diseases, shaderMode]);
 
-  // Update fog range based on data extent. The settled range; beat 0's fly-in
-  // widens it and hands it back here (see the frame loop).
-  const restFog = useRef([0, 0]);
-  useEffect(() => {
-    const rawMax = useStore.getState().rawMax || 600;
-    const near = rawMax * 0.6;
-    const far = rawMax * 3.0;
-    restFog.current = [near, far];
-    if (plasmaMat) {
-      plasmaMat.uniforms.fogNear.value = near;
-      plasmaMat.uniforms.fogFar.value = far;
-    }
-    if (pulseMat) {
-      pulseMat.uniforms.fogNear.value = near;
-      pulseMat.uniforms.fogFar.value = far;
-    }
-  }, [plasmaMat, pulseMat]);
-
   // Every frame: rebuild matrices from curPos + update shader time
   useFrame((state, delta) => {
     if (!meshRef.current) return;
     const mesh = meshRef.current;
     const store = useStore.getState();
     const curPos = store.curPos;
-    const sizeMode = store.sizeMode;
     const dt = delta > 0.05 ? 0.05 : delta; // clamp so a stalled tab doesn't fling the hover spring
 
     if (mat.uniforms) {
@@ -426,20 +479,23 @@ export default function DiseaseNodes() {
     const asm = sceneRefs.assembly;
     const asmActive = !!(asm && asm.active);
 
-    // The fog has to reach the spawn shell or the whole first frame is black
-    // (see fogRangeAt). Only the shader tiers carry a fog term at all; LOW's
-    // MeshPhongMaterial has none and needs no widening.
-    if (mat.uniforms && (asmActive || asmWasActive.current)) {
-      const [rn, rf] = restFog.current;
-      if (asmActive) {
-        fogRangeAt(store.rawMax || 600, asm.t, rn, rf, _fog);
-        mat.uniforms.fogNear.value = _fog[0];
-        mat.uniforms.fogFar.value = _fog[1];
-      } else {
-        mat.uniforms.fogNear.value = rn;
-        mat.uniforms.fogFar.value = rf;
-      }
+    // The haze follows the camera: every frame the rest range is placed
+    // around the field as seen from where the camera is now (src/utils/
+    // haze.js). The fly-in still widens it to reach the spawn shell (see
+    // fogRangeAt), starting from this frame's rest range. The applied range is
+    // published for the rings and particles. Only the shader tiers carry a fog
+    // term; LOW's MeshPhongMaterial has none, so `on` is false there.
+    hazeRange(state.camera.position.distanceTo(CENTRE), fieldRadiusOf(curPos), _haze);
+    if (asmActive) fogRangeAt(store.rawMax || 600, asm.t, _haze[0], _haze[1], _fog);
+    else { _fog[0] = _haze[0]; _fog[1] = _haze[1]; }
+    if (mat.uniforms) {
+      mat.uniforms.fogNear.value = _fog[0];
+      mat.uniforms.fogFar.value = _fog[1];
     }
+    const haze = sceneRefs.haze;
+    haze.near = _fog[0];
+    haze.far = _fog[1];
+    haze.on = !!mat.uniforms;
 
     // Intro scale logic
     if (!asmActive && !introDoneRef.current) {
@@ -487,8 +543,9 @@ export default function DiseaseNodes() {
     const scales = introScalesRef.current;
     const fx = sceneRefs.fx;
     const tm = sceneRefs.tm;
-    // smooth sizeMode toggle: drift stored morph toward target
-    const morphTarget = fx.morphOverride ?? (sizeMode === 'mortality' ? 1 : 0);
+    // smooth sizeMode toggle: drift stored morph toward target (a story step's
+    // own sizing outranks the toggle while it runs)
+    const morphTarget = morphTargetOf(fx, store);
     morphRef.current += (morphTarget - morphRef.current) * (fx.morphOverride != null ? 1 : 0.06);
     const morphT = fx.morphOverride ?? morphRef.current;
 
@@ -514,6 +571,24 @@ export default function DiseaseNodes() {
     const bPhase = breathe.phases;
     const bFreq = breathe.freq;
 
+    // The node frame (row 0 centre + drawn radius, row 1 deaths / ring /
+    // show / dim, row 2 colour). While the Time Machine owns radius there is
+    // no papers-to-deaths progress and no ring; the field's presence fades out
+    // over FIELD_FADE_S during the fly-in and the Time Machine, and back in.
+    const tmOwns = !!(tm && (tm.active || tm.exit > 0));
+    const fadeTarget = asmActive || tmOwns ? 0 : 1;
+    const fadeStep = dt / FIELD_FADE_S;
+    let fieldFade = fieldFadeRef.current;
+    if (fieldFade < fadeTarget) fieldFade = Math.min(fadeTarget, fieldFade + fadeStep);
+    else if (fieldFade > fadeTarget) fieldFade = Math.max(fadeTarget, fieldFade - fadeStep);
+    fieldFadeRef.current = fieldFade;
+    const nodeDim = sceneRefs.nodeDim;
+    const dimOk = !!(nodeDim && nodeDim.length >= count);
+    const { groups, rPap, rMort } = look;
+    const dimAttr = mesh.geometry.getAttribute('aDim');
+    const dimArr = dimAttr ? dimAttr.array : null;
+    let dimChanged = false;
+
     for (let i = 0; i < count; i++) {
       if (asmActive) {
         _v3.set(asm.pos[i * 3], asm.pos[i * 3 + 1], asm.pos[i * 3 + 2]);
@@ -523,12 +598,18 @@ export default function DiseaseNodes() {
         _v3.set(curPos[i][0], curPos[i][1], curPos[i][2]);
         _q4.set(0, 0, 0, 1);
       }
+      // The morph, evaluated here rather than through morphRadiusAt so the
+      // eased progress `e` is kept: the same staggeredEase and the same blend,
+      // so `r` is exactly morphRadiusAt(diseases[i], morphT, lag[i]).
+      const e = staggeredEase(morphT, lag ? lag[i] : 1);
       let r;
       if (tm && tm.active) {
         r = tm.radiusAt(i); // Task 12
       } else {
-        r = morphRadiusAt(diseases[i], morphT, lag ? lag[i] : 1);
+        r = rPap[i] * (1 - e) + rMort[i] * e;
       }
+      const eNode = tmOwns ? 0 : e;
+      const ring = tmOwns ? 0 : ringVisibility(r, rPap[i]);
       springStepInto(_spring, hoverScaleRef.current[i], hoverVelRef.current[i], i === hoverIdx ? HOVER_SCALE : 1, dt, HOVER_TC);
       hoverScaleRef.current[i] = _spring[0];
       hoverVelRef.current[i] = _spring[1];
@@ -545,6 +626,15 @@ export default function DiseaseNodes() {
       _m4.compose(_v3, _q4, _s3);
       mesh.setMatrixAt(i, _m4);
 
+      const show = (asmActive ? 0 : (scales ? scales[i] : 1)) * fieldFade;
+      writeNode(nodeFrame, i, _v3.x, _v3.y, _v3.z, rr, eNode, ring, show, dimOk ? nodeDim[i] : 1);
+      if (dimArr) {
+        // Compared as stored (float32): the eased value creeps toward 1 for
+        // seconds after it already rounds to 1, and must not upload each frame.
+        const dv = Math.fround(groups[i] === GROUP.NOT_GLOBAL ? eNode : 0);
+        if (dimArr[i] !== dv) { dimArr[i] = dv; dimChanged = true; }
+      }
+
       if (asmActive) {
         const b = asm.bright[i];
         if (mobDevice) {
@@ -560,6 +650,14 @@ export default function DiseaseNodes() {
       }
     }
     mesh.instanceMatrix.needsUpdate = true;
+    if (dimChanged) dimAttr.needsUpdate = true;
+
+    // Row 2: this frame's instance colours (linear), then one upload.
+    const ic = mesh.instanceColor ? mesh.instanceColor.array : null;
+    if (ic) {
+      for (let i = 0; i < count; i++) writeNodeColor(nodeFrame, i, ic[i * 3], ic[i * 3 + 1], ic[i * 3 + 2]);
+    }
+    nodeFrame.texture.needsUpdate = true;
 
     if (asmActive) {
       if (mobDevice) { if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
@@ -585,10 +683,11 @@ export default function DiseaseNodes() {
   const raycast = useMemo(() => {
     const centers = new Float32Array(count * 3);
     const radii = new Float32Array(count);
+    const { groups, rPap } = look;
     return function raycast(raycaster, intersects) {
-      pickSpheres.call(this, raycaster, intersects, centers, radii);
+      pickSpheres.call(this, raycaster, intersects, centers, radii, groups, rPap);
     };
-  }, [count]);
+  }, [count, look]);
 
   const onPointerOver = (e) => {
     e.stopPropagation();

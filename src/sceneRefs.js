@@ -102,6 +102,24 @@ export const sceneRefs = {
   // 'tween' for its whole duration and lost both the rest DPR and the
   // selection depth of field.
   tmExitLive: false,
+  // The look (2026-11-22 plan 2). The per-disease state of the spheres this
+  // frame, `{ count, data, texture }` from src/utils/nodeFrame.js: written
+  // every frame by DiseaseNodes on every tier (null until it mounts), read by
+  // the rings and the particles and by the sphere pick (ring visibility).
+  nodeFrame: null,
+  // Float32Array(count): each sphere's highlight factor, 0..1 (its largest
+  // colour channel after the highlight multiplies over before them). Written
+  // by HighlightSystem whenever it repaints; DiseaseNodes copies it into the
+  // node frame's `dim`. null until HighlightSystem first runs (read as 1).
+  nodeDim: null,
+  // The haze range DiseaseNodes applied to the spheres this frame, written
+  // every frame: `near`/`far` in view depth, `on` false on the LOW tier, whose
+  // spheres carry no fog term. Rings and particles take the same haze.
+  haze: { near: 0, far: 1, on: false },
+  // The rings and the particles, assigned by their own components in later
+  // tasks.
+  rings: null,
+  particles: null,
 };
 
 // Dev hooks: let the verify harness and console drive the grade directly and

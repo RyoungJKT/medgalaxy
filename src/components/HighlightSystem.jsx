@@ -7,6 +7,7 @@ import { neglectColor, nR, matchesSearch } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { igniteWeights } from '../utils/igniteWeights';
+import { GROUP, ringGroup } from '../utils/lookState';
 
 const _color = new THREE.Color();
 const _graphite = new THREE.Color();
@@ -37,6 +38,11 @@ const _ember = new THREE.Color(EMBER_RED);
 const WHITE_HOT = '#fff3e0';
 const _whiteHot = new THREE.Color(WHITE_HOT);
 const HERO_W = 0.999; // ignite weights are normalized: the hero alone hits 1.0
+// LOW tier, Mortality view: a sphere whose death figure is not a global
+// estimate is drawn at this fraction of its colour. The shader tiers dim it
+// in the shader instead (aDim, DiseaseNodes).
+const NOT_GLOBAL_LOW_DIM = 0.4;
+const maxChannel = (c) => (c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b));
 
 /**
  * Logic-only component that updates instanced mesh colors and edge
@@ -74,6 +80,9 @@ export default function HighlightSystem() {
     () => (TIER === 'LOW' ? igniteWeights(diseases).ignite : null),
     [diseases]
   );
+
+  // The ring group of each disease, for the LOW-tier Mortality dim below.
+  const groups = useMemo(() => diseases.map(ringGroup), [diseases]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -115,10 +124,19 @@ export default function HighlightSystem() {
       const rouletteActive = roulettePhase !== 'idle';
       const ringSet = rouletteActive ? new Set(rouletteRingNodes) : null;
 
+      // Each sphere's highlight factor, published for the rings and
+      // particles (sceneRefs.nodeDim, read through the node frame).
+      if (!sceneRefs.nodeDim || sceneRefs.nodeDim.length !== diseases.length) {
+        sceneRefs.nodeDim = new Float32Array(diseases.length).fill(1);
+      }
+      const nodeDim = sceneRefs.nodeDim;
+      const lowDeaths = TIER === 'LOW' && sizeMode === 'mortality';
+
       for (let i = 0; i < diseases.length; i++) {
         const d = diseases[i];
         const ppd = d.mortality > 0 ? d.papers / d.mortality : 0;
         _color.set(neg ? neglectColor(ppd) : CC[d.category]);
+        const before = maxChannel(_color);
 
         const catVis = activeCats.has(d.category);
         const searchMatch = matchesSearch(d, sq);
@@ -192,6 +210,11 @@ export default function HighlightSystem() {
         } else if (sq && !searchMatch) {
           _color.multiplyScalar(0.15);
         }
+
+        const after = maxChannel(_color);
+        const k = before > 0 ? after / before : 1;
+        nodeDim[i] = k < 0 ? 0 : k > 1 ? 1 : k;
+        if (lowDeaths && groups[i] === GROUP.NOT_GLOBAL) _color.multiplyScalar(NOT_GLOBAL_LOW_DIM);
 
         iMesh.setColorAt(i, _color);
 
@@ -305,6 +328,7 @@ export default function HighlightSystem() {
     // firing is what restores every node's real color after the LOW-tier
     // ignite pass below has been overwriting instanceColor every frame.
     overtureActive,
+    groups,
   ]);
 
   // ── LOW tier only: beat 2's desat/ignite grade, driven onto instanceColor
