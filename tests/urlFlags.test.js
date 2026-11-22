@@ -33,9 +33,9 @@ describe('readFlags', () => {
     expect(readFlags('?fps=0&film=yes')).toEqual({ fps: false, level: null, film: false, light: null, links: null, dofres: null });
   });
 
-  it('reads light as 0 only for the exact value 0', () => {
-    expect(readFlags('?light=0').light).toBe(0);
-    expect(readFlags('?light=1').light).toBe(null);
+  it('reads light as 1 only for the exact value 1', () => {
+    expect(readFlags('?light=1').light).toBe(1);
+    expect(readFlags('?light=0').light).toBe(null);
     expect(readFlags('').light).toBe(null);
   });
 

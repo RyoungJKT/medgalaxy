@@ -348,12 +348,13 @@ export default function DiseaseNodes() {
     fogFar: { value: 2000.0 },
   }), []);
 
-  // The light from the galaxy's centre: where it sits and whether it is on
-  // (off only for ?light=0). The plasma shader reads both; the Pulse shader
-  // carries them but does not use the centre light in this stage.
+  // The light from the galaxy's centre: where it sits and whether it is on.
+  // It is off by default (the owner picked the fixed key light on 2026-11-23)
+  // and on only for ?light=1. The plasma shader reads both; the Pulse shader
+  // carries them but has no centre light.
   const centreUniforms = () => ({
     uCentre: { value: CENTRE.clone() },
-    uCentreLight: { value: FLAGS.light === 0 ? 0.0 : 1.0 },
+    uCentreLight: { value: FLAGS.light === 1 ? 1.0 : 0.0 },
   });
 
   // Overture grade uniforms — separate objects per material (each material owns

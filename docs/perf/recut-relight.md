@@ -240,3 +240,15 @@ The random white flash seen in stage 1 came from one term of the sphere
 shader overflowing at sphere edges. It is guarded now: the Time Machine and
 the year drag read 0.000 on every frame, where an earlier run read 0.67 and
 7.7.
+
+### After the owner's review of stage 2 (2026-11-23)
+
+Two changes were made after the tables above and are not measured again here;
+the stage 3 gate measures the result.
+
+- The spheres keep the fixed key light, as on the live site. The light from
+  the centre stays in the code as an option (`?light=1`).
+- With one disease selected, the blur now focuses on that disease. Before, on
+  this branch and on the live site, the blur had no focus point (focus
+  distance 0, range 0.04) and the whole frame was blurred equally, the selected
+  sphere included. The same passes run as before, so the cost is the same.

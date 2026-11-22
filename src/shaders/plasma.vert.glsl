@@ -5,7 +5,7 @@ attribute float aEmber;    // 1.0 for the overlooked decile, else 0
 attribute float aFlight;   // beat 0 fly-in brightness: 0.35 launch -> 1.00 landing (1.0 outside beat 0)
 attribute float aDim;      // 0..1: the deaths morph progress of a disease whose figure is not a global estimate
 uniform vec3 uCentre;      // the galaxy's centre, where the key light sits
-uniform float uCentreLight; // 1: key light from the centre, 0: the fixed key direction (?light=0)
+uniform float uCentreLight; // 0: the fixed key direction (the default), 1: key light from the centre (?light=1)
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
 varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim;
 varying vec4 vCraterRot;
@@ -30,8 +30,9 @@ void main(){
   // The light from the galaxy's centre, per sphere. Centre and radius come
   // from the instance matrix (translation, length of the first column). The
   // light turns from the fixed key toward the centre as the sphere moves out
-  // of it: k is 0 for a sphere sitting on the centre (Heart Disease) and for
-  // ?light=0, so those keep exactly the fixed key.
+  // of it: k is 0 for a sphere sitting on the centre (Heart Disease) and
+  // whenever the centre light is off (the default), so those keep exactly
+  // the fixed key.
   #ifdef USE_INSTANCING
     vec3 sphCentre = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
     float sphRadius = length(instanceMatrix[0].xyz);

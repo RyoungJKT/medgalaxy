@@ -3,8 +3,12 @@
 // read from the scene buffer before bloom (the half-float target the scene is
 // drawn into, resolved from its multisamples), never from a screenshot.
 //
-//   node tools/with-server.mjs --port 5294 -- tools/verify-look-light.mjs [--skip a|b|c|d|e ...]
+//   node tools/with-server.mjs --port 5294 -- tools/verify-look-light.mjs [--skip a|b|c|d|e|f ...]
 //
+// The spheres keep the fixed key light by default (the owner's pick); the
+// light from the centre is an option, ?light=1, and this script loads the page
+// with it so that every check below still measures that option. Check (f)
+// loads the page without it and confirms the option is off by default.
 // The page runs with ?level=0 so the load governor cannot change the picture
 // while the slow full-buffer reads run. Brightness is the 0-255 luma of the
 // scene buffer's values clipped to 1 and encoded to sRGB.
@@ -47,6 +51,9 @@
 //     light the design asks for. (c) keeps its centre patch on purpose: it is
 //     about the darkest point.
 //
+// (f) on a page loaded without light=1 the sphere material's uCentreLight is
+//     0, and with light=1 it is 1.
+//
 // Exit 0 when every check run passes, 4 when any fails, 1 on an error.
 import puppeteer from 'puppeteer-core';
 
@@ -58,7 +65,9 @@ for (let i = 0; i < args.length; i++) if (args[i] === '--skip') skip.add(args[++
 const base = process.env.MG_URL;
 if (!base) { console.error('verify-look-light: run it through tools/with-server.mjs (sets MG_URL)'); process.exit(2); }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const target = (() => { const u = new URL(base); u.searchParams.set('level', '0'); return u.href; })();
+const target = (() => { const u = new URL(base); u.searchParams.set('level', '0'); u.searchParams.set('light', '1'); return u.href; })();
+// The same page without light=1, for the check that the centre light is off by default.
+const targetDefault = (() => { const u = new URL(base); u.searchParams.set('level', '0'); return u.href; })();
 
 // Installed in the page once the composer exists. Wraps the composer's
 // RenderPass so each job runs inside the frame, right after (or around) the
@@ -559,6 +568,26 @@ try {
       }
       if (errors.length) console.log(`page errors: ${errors.join(' | ')}`);
     } finally { await browser.close(); }
+  }
+  // ── (f) the centre light is an option: off by default, on with light=1 ──
+  if (!skip.has('f')) {
+    const readLight = async (url) => {
+      const browser = await launch();
+      try {
+        const [page] = await browser.pages();
+        await page.setViewport(VIEW);
+        await page.goto(url, { waitUntil: 'networkidle2', timeout: 60000 });
+        await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
+        await page.waitForFunction(
+          'window.__scene && window.__scene.instancedMesh && window.__scene.instancedMesh.material && window.__scene.instancedMesh.material.uniforms && window.__scene.instancedMesh.material.uniforms.uCentreLight',
+          { timeout: 20000, polling: 100 },
+        );
+        return await page.evaluate(() => window.__scene.instancedMesh.material.uniforms.uCentreLight.value);
+      } finally { await browser.close(); }
+    };
+    const off = await readLight(targetDefault);
+    const on = await readLight(target);
+    check('f', off === 0 && on === 1, { default: off, withLight1: on });
   }
   console.log(fail.length ? `FAILED: ${fail.join(', ')}` : 'ALL PASS');
   code = fail.length ? 4 : 0;
