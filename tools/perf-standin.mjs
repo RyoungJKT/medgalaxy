@@ -6,6 +6,7 @@
 //
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
 //     [--url U] [--standin] [--label L] [--seconds 80] [--start-tour] [--free] [--uncapped]
+//     [--select ID [--select-seconds 12]]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
@@ -16,6 +17,16 @@
 // --uncapped  launch Chrome with --disable-gpu-vsync --disable-frame-rate-limit
 //             so frame times are not quantised to the display refresh; adds
 //             -uncapped to the default label.
+// --select    after the run's rest phase, select the disease with this id
+//             through the store and hold it; reported as an extra phase,
+//             `selected` (its first 2 s, the fly-to, are left out like rest's).
+// --select-seconds  how long to hold the selection (default 12).
+//
+// Each row also reports the effect chain's render target, read directly from
+// window.__scene.composer.inputBuffer (the largest seen in the phase; "none"
+// where there is no composer, as on the LOW tier), beside the largest
+// gl.viewport. Every change of window.__scene.load.level is logged with its
+// time since the click and printed after the table.
 //
 // Exits 1 when the store was never hooked or no film phase (assembly, beat1,
 // beat2, beat3) recorded a frame: such a run measured nothing. Exits 3 when
@@ -39,6 +50,8 @@ const free = args.includes('--free');
 const startTour = args.includes('--start-tour');
 const uncapped = args.includes('--uncapped');
 const seconds = Number(get('--seconds') || 80);
+const selectId = get('--select');
+const selectSeconds = Number(get('--select-seconds') || 12);
 const label = get('--label') || `${standin ? 'standin' : 'normal'}${uncapped ? '-uncapped' : ''}`;
 const base = get('--url') || process.env.MG_URL;
 if (!base) {
@@ -47,6 +60,14 @@ if (!base) {
 }
 if (!Number.isFinite(seconds) || seconds <= 0) {
   console.error('--seconds expects a positive number');
+  process.exit(2);
+}
+if (args.includes('--select') && !selectId) {
+  console.error('--select expects a disease id');
+  process.exit(2);
+}
+if (!Number.isFinite(selectSeconds) || selectSeconds <= 0) {
+  console.error('--select-seconds expects a positive number');
   process.exit(2);
 }
 const target = new URL(base);
@@ -61,6 +82,8 @@ const PROBE = `(() => {
   const KEYS = ['introStarted', 'introPhase', 'overtureActive', 'overtureBeat', 'overtureDone', 'tmPhase', 'selectedNode'];
   const P = window.__probe = {
     t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
+    cb: [],                                     // per frame: composer input buffer [w, h], or null
+    levels: [],                                 // [time, level] per change of __scene.load.level
     programs: [],                               // createProgram call times
     rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
     log: [],                                    // [time, key, value] per state change
@@ -106,10 +129,20 @@ const PROBE = `(() => {
     st.subscribe((s) => read(s));
   };
   const raf = window.requestAnimationFrame.bind(window);
-  let lastT = 0, frameJs = 0;
+  let lastT = 0, frameJs = 0, lastLevel;
+  // Read after the frame has rendered: the composer's buffer that frame drew
+  // into, and the load level it ran at.
+  const readScene = () => {
+    const sc = window.__scene;
+    const c = sc && sc.composer;
+    const ib = c && c.inputBuffer;
+    const lv = sc && sc.load ? sc.load.level : undefined;
+    if (lv !== undefined && lv !== lastLevel) { lastLevel = lv; P.levels.push([performance.now(), lv]); }
+    return ib ? [ib.width, ib.height] : null;
+  };
   window.requestAnimationFrame = (cb) => raf((t) => {
     if (t !== lastT) {
-      if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); }
+      if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); P.cb.push(readScene()); }
       lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
       if (!P.hooked) hook();
     }
@@ -168,13 +201,23 @@ try {
   }
   await wait(seconds * 1000);
 
+  let tSelect = null;
+  if (selectId) {
+    // The same call tools/shot.mjs makes for select:ID.
+    const idx = await page.evaluate((id) => window._store.getState().idMap[id], selectId);
+    if (idx == null) throw new Error(`no disease with id "${selectId}" in idMap`);
+    tSelect = await page.evaluate((i) => { window._store.getState().selectDisease(i); return performance.now(); }, idx);
+    await wait(selectSeconds * 1000);
+  }
+
   raw = await page.evaluate(() => {
     const P = window.__probe;
     const sc = window.__scene || {};
     const cv = sc.canvasElement || P.canvas;
     const plain = (o) => { try { return o == null ? null : JSON.parse(JSON.stringify(o)); } catch { return String(o); } };
     return {
-      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp },
+      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb },
+      levels: P.levels,
       programs: P.programs, rb: P.rb, log: P.log, maxSamples: P.maxSamples, hooked: P.hooked,
       canvas: cv ? [cv.width, cv.height] : null,
       inner: [innerWidth, innerHeight], devicePixelRatio,
@@ -183,19 +226,20 @@ try {
     };
   });
   raw.tClick = tClick;
+  raw.tSelect = tSelect;
 } finally {
   await browser.close();
 }
 
 // ── phases, from the logged state ──────────────────────────────────────────
 // Replays the state log into segments. A frame belongs to the phase in force
-// at its start time. Rest begins 2 s after the last logged change.
-const PHASES = ['assembly', 'beat1', 'beat2', 'beat3', 'tour', 'rest'];
+// at its start time. Rest (and selected) begin 2 s after the last logged change.
+const PHASES = ['assembly', 'beat1', 'beat2', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : [])];
 const classify = (s) => {
   if (s.tmPhase === 'tour') return 'tour';
   if (s.introStarted && s.introPhase < 5) return 'assembly';
   if (s.overtureActive && s.overtureBeat >= 1 && s.overtureBeat <= 3) return `beat${s.overtureBeat}`;
-  if (s.overtureDone && s.tmPhase === 'idle') return 'rest';
+  if (s.overtureDone && s.tmPhase === 'idle') return s.selectedNode != null ? 'selected' : 'rest';
   return null;
 };
 const segs = [];
@@ -208,7 +252,7 @@ const segs = [];
     while (i < log.length && log[i][0] === t) { s[log[i][1]] = log[i][2]; i++; }
     const t1 = i < log.length ? log[i][0] : raw.end;
     const ph = classify(s);
-    const t0 = ph === 'rest' ? t + 2000 : t;
+    const t0 = ph === 'rest' || ph === 'selected' ? t + 2000 : t;
     if (ph && t1 > t0) segs.push([t0, t1, ph]);
   }
 }
@@ -224,6 +268,16 @@ const rows = PHASES.map((name) => {
   const span = segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0);
   let vp = [0, 0];
   for (const i of idx) if (F.vp[i][0] * F.vp[i][1] > vp[0] * vp[1]) vp = F.vp[i];
+  // The composer's input buffer, read directly: the largest in the phase, and
+  // whether it ever differed (null where no frame had a composer).
+  let cbuf = null;
+  const cbSizes = new Set();
+  for (const i of idx) {
+    const c = F.cb[i];
+    if (!c) continue;
+    cbSizes.add(`${c[0]}x${c[1]}`);
+    if (!cbuf || c[0] * c[1] > cbuf[0] * cbuf[1]) cbuf = c;
+  }
   return {
     phase: name,
     frames: idx.length,
@@ -235,12 +289,14 @@ const rows = PHASES.map((name) => {
     draws: pct(idx.map((i) => F.draws[i]), 0.5),
     programs: raw.programs.filter((t) => phaseAt(t) === name).length,
     viewport: vp,
+    composer: cbuf,
+    composerSizes: [...cbSizes],
   };
 });
 
 const f = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
 console.log(`\n== ${label}: ${target.href}  viewport ${raw.inner.join('x')} at ${raw.devicePixelRatio}  ${seconds} s after the click${uncapped ? '  (uncapped)' : ''}`);
-console.log('phase      frames    secs   fps  med ms  p95 ms  js ms  draws  progs  largest viewport');
+console.log('phase      frames    secs   fps  med ms  p95 ms  js ms  draws  progs  largest viewport  composer buffer');
 for (const r of rows) {
   console.log(
     r.phase.padEnd(9),
@@ -252,9 +308,16 @@ for (const r of rows) {
     f(r.jsMs, 2).padStart(6),
     String(Number.isFinite(r.draws) ? r.draws : 'n/a').padStart(6),
     String(r.programs).padStart(6),
-    ` ${r.viewport.join('x')}`,
+    ` ${r.viewport.join('x')}`.padEnd(17),
+    ` ${r.composer ? r.composer.join('x') : 'none'}${r.composerSizes.length > 1 ? ` (varied: ${r.composerSizes.join(', ')})` : ''}`,
   );
 }
+const levelSteps = (raw.levels || []).map(([t, level]) => ({ sinceClickSec: Math.round((t - raw.tClick) / 10) / 100, level }));
+// The first entry is the starting level, not a step; a step is any later change.
+const steps = levelSteps.slice(1);
+console.log(`load level at start: ${levelSteps.length ? levelSteps[0].level : 'n/a'}; level steps: ${steps.length
+  ? steps.map((x) => `${x.level} at ${x.sinceClickSec.toFixed(2)} s`).join(', ')
+  : 'none'}`);
 const unclassified = F.t.filter((t) => t >= raw.tClick && !phaseAt(t)).length;
 console.log(`frames after the click in no phase (title, tour exit, settling): ${unclassified}`);
 console.log(`programs created in all: ${raw.programs.length}; multisample buffers: ${raw.rb.map(([, s, w, h]) => `${w}x${h}@${s}`).join(' ') || 'none'} (max samples ${raw.maxSamples})`);
@@ -269,7 +332,8 @@ mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
   label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
-  rows, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
+  select: selectId, selectSeconds: selectId ? selectSeconds : null,
+  rows, levelSteps: steps, levelLog: levelSteps, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
 }));
 console.log(`raw result: ${out}`);
 

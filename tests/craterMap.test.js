@@ -94,3 +94,60 @@ describe('a context that cannot bake (Review Focus 4)', () => {
     expect(out).toBeNull();
   });
 });
+
+describe('the bake read-back rejects a blank or broken map', () => {
+  // A renderer stub that survives CubeCamera.update() and answers readPixels
+  // per cube face from `faces` (face index -> [r, g, b, a]).
+  const renderer = (faces) => {
+    let face = 0;
+    const ctx = {
+      RGBA: 0x1908,
+      FLOAT: 0x1406,
+      NO_ERROR: 0,
+      isContextLost: () => false,
+      getError: () => 0,
+      readPixels: (x, y, w, h, f, t, out) => { out.set(faces[face] || [0, 0, 0, 0]); },
+    };
+    const gl = {
+      capabilities: { isWebGL2: true },
+      extensions: { has: (n) => n === 'EXT_color_buffer_float', get: () => null },
+      getContext: () => ctx,
+      coordinateSystem: 2000,
+      xr: { enabled: false },
+      autoClear: true,
+      properties: { get: () => ({}) },
+      getRenderTarget: () => null,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget: (rt, f = 0) => { face = f; },
+      render: () => {},
+      read: [],
+    };
+    const inner = gl.setRenderTarget;
+    gl.setRenderTarget = (rt, f = 0, m = 0) => { if (rt) gl.read.push(f); inner(rt, f, m); };
+    return gl;
+  };
+  const good = [0.3, -0.2, 0.1, 0.6];
+
+  it('a sane read-back on every probed face gives a texture', () => {
+    const gl = renderer({ 0: good, 2: good, 5: good });
+    const tex = bakeCraterMap(gl);
+    expect(tex).not.toBeNull();
+    // +X, +Y and -Z are read back (after the six bake faces).
+    expect(gl.read.slice(-3)).toEqual([0, 2, 5]);
+  });
+
+  it('an all-zero (blank) read-back returns null', () => {
+    expect(bakeCraterMap(renderer({}))).toBeNull();
+  });
+
+  it('one blank probed face is enough to return null', () => {
+    expect(bakeCraterMap(renderer({ 0: good, 2: good, 5: [0, 0, 0, 0] }))).toBeNull();
+    expect(bakeCraterMap(renderer({ 0: good, 2: [0, 0, 0, 0], 5: good }))).toBeNull();
+  });
+
+  it('a non-finite or out-of-range texel returns null', () => {
+    expect(bakeCraterMap(renderer({ 0: good, 2: [NaN, 0, 0, 0.5], 5: good }))).toBeNull();
+    expect(bakeCraterMap(renderer({ 0: good, 2: good, 5: [0.1, 0.1, 0.1, 1.5] }))).toBeNull();
+  });
+});

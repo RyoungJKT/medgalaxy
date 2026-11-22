@@ -110,7 +110,7 @@ export function bakeCraterMap(gl) {
       bytes: tex ? gpuBytes(CRATER_MAP_SIZE) : 0,
       bakeMs: Math.round(ms * 100) / 100,
       drawMs: Math.round(drawMs * 100) / 100,
-      probe, // the +X face centre texel read back after the bake
+      probe, // the +X face centre texel read back after the bake (+Y and -Z are checked too)
       texture: tex,
     };
   }
@@ -174,23 +174,37 @@ function bake(gl) {
   return rt.texture;
 }
 
-// Reads the centre texel of face +X back. This waits for the bake to finish
-// (so the measured time is the real time) and catches a driver that rendered
-// nothing or garbage: every channel finite, the floor value inside [0, 1].
+// Reads back the centre texel of three faces (+X, +Y, -Z). This waits for the
+// bake to finish (so the measured time is the real time) and catches a driver
+// that rendered nothing or garbage: on every probed face each channel is
+// finite, the floor value is inside [0, 1], and the texel is not all zero (a
+// blank target reads back as zeros, and a zero floor everywhere would draw
+// every sphere with a flat dark crater floor). Three 1 x 1 reads, once.
+const PROBE_FACES = [0, 2, 5]; // +X, +Y, -Z in three's cube face order
 function readBackSane(gl, rt) {
   const ctx = gl.getContext();
   const prev = gl.getRenderTarget();
   const prevFace = gl.getActiveCubeFace();
   const prevMip = gl.getActiveMipmapLevel();
-  const px = new Float32Array(4);
+  const reads = [];
   try {
-    gl.setRenderTarget(rt, 0);
     const c = CRATER_MAP_SIZE >> 1;
-    ctx.readPixels(c, c, 1, 1, ctx.RGBA, ctx.FLOAT, px);
+    for (const face of PROBE_FACES) {
+      const px = new Float32Array(4);
+      gl.setRenderTarget(rt, face);
+      ctx.readPixels(c, c, 1, 1, ctx.RGBA, ctx.FLOAT, px);
+      reads.push(px);
+    }
   } finally {
     gl.setRenderTarget(prev, prevFace, prevMip);
   }
   if (ctx.getError() !== ctx.NO_ERROR) return false;
-  probe = Array.from(px);
-  return px.every(Number.isFinite) && px[3] >= 0 && px[3] <= 1;
+  probe = Array.from(reads[0]);
+  return reads.every(texelSane);
+}
+
+function texelSane(px) {
+  return px.every(Number.isFinite)
+    && px[3] >= 0 && px[3] <= 1
+    && px.some((v) => v !== 0);
 }

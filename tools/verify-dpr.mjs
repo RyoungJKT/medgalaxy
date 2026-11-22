@@ -36,6 +36,14 @@
 //   7. Review Focus 2: after page.setViewport with deviceScaleFactor 1 the
 //      canvas and the largest viewport are both 1440x900 within 1 s;
 //   8. a ?level=2 load on a 2x display: canvas 1440x900 and load.level 2.
+//
+// Stage fix round (2026-11-22): the viewport reading is a model (it carries
+// the last gl.viewport across frames three.js makes no call on). The probe
+// now also reads the effect chain's render target directly every frame,
+// window.__scene.composer.inputBuffer.width/height, and checks 1 and 8 assert
+// that it equals the canvas drawing buffer. The viewport stays as a second
+// signal. Where there is no composer (the LOW tier) the reading is -1 x -1
+// and is not asserted.
 // Run through the server wrapper:
 //   node tools/with-server.mjs --port 5283 -- tools/verify-dpr.mjs [--headed] [--fps]
 import puppeteer from 'puppeteer-core';
@@ -84,9 +92,15 @@ const PROBE = `(() => {
     if (t !== lastT) {
       if (lastT && P.canvas) {
         const s = window._store ? window._store.getState() : null;
-        // [time, canvas w, canvas h, viewport w, viewport h, introStarted, tmPhase]
+        // The effect chain's own render target, read directly (-1 when there
+        // is no composer, as on the LOW tier).
+        const c = window.__scene && window.__scene.composer;
+        const ib = c && c.inputBuffer;
+        // [time, canvas w, canvas h, viewport w, viewport h, introStarted, tmPhase,
+        //  composer input w, composer input h]
         P.f.push([lastT, P.canvas.width, P.canvas.height, vpMax[0], vpMax[1],
-          s ? !!s.introStarted : false, s ? s.tmPhase : null]);
+          s ? !!s.introStarted : false, s ? s.tmPhase : null,
+          ib ? ib.width : -1, ib ? ib.height : -1]);
         if (P.f.length > 20000) P.f.splice(0, 5000);
       }
       lastT = t; vpMax = vpCur;
@@ -125,9 +139,17 @@ const fail = [];
     const key = (r) => `${r[1]}x${r[2]}`;
     const canvases = {};
     const mismatched = [];
+    const composerOff = [];
+    const composerSizes = {};
     let noViewport = 0;
+    let noComposer = 0;
     for (const r of span) {
       canvases[key(r)] = (canvases[key(r)] || 0) + 1;
+      if (r[7] < 0) noComposer++;
+      else {
+        composerSizes[`${r[7]}x${r[8]}`] = (composerSizes[`${r[7]}x${r[8]}`] || 0) + 1;
+        if (r[7] !== r[1] || r[8] !== r[2]) composerOff.push(r);
+      }
       if (r[3] === 0 && r[4] === 0) { noViewport++; continue; }
       if (r[3] !== r[1] || r[4] !== r[2]) mismatched.push(r);
     }
@@ -135,6 +157,8 @@ const fail = [];
       frames: span.length, seconds: span.length ? (span[span.length - 1][0] - span[0][0]) / 1000 : 0,
       canvases, noViewport, mismatchedCount: mismatched.length,
       mismatchedSample: mismatched.slice(0, 5).map((r) => `canvas ${r[1]}x${r[2]} viewport ${r[3]}x${r[4]}`),
+      composerSizes, noComposer, composerOffCount: composerOff.length,
+      composerOffSample: composerOff.slice(0, 5).map((r) => `canvas ${r[1]}x${r[2]} composer ${r[7]}x${r[8]}`),
       switches: window.__scene.dprState.switches, load: window.__scene.load,
       vpCalls: window.__probe.vpCalls,
     };
@@ -152,6 +176,12 @@ const fail = [];
   // before any viewport call. Guard against an unarmed probe passing.
   if (!run.vpCalls) fail.push('no gl.viewport call was seen in the whole run (the probe is not armed)');
   if (run.noViewport > run.frames * 0.05) fail.push(`${run.noViewport} of ${run.frames} frames had no viewport in effect`);
+  // The direct reading: the composer's input buffer is the canvas's size on
+  // every frame of the run (this desktop run always has a composer).
+  if (run.noComposer) fail.push(`${run.noComposer} of ${run.frames} frames had no composer to read`);
+  if (run.composerOffCount) {
+    fail.push(`${run.composerOffCount} frames had a composer input buffer unlike the canvas (${run.composerOffSample.join('; ')})`);
+  }
   if (run.switches !== 0) fail.push(`${run.switches} pixel ratio switches across the film and tour (expected 0; load ${JSON.stringify(run.load)})`);
 }
 
@@ -472,13 +502,31 @@ const lastFrame = () => page.evaluate(() => {
   await wait(1500);
   const lv = await page.evaluate(() => {
     const cv = window.__scene.canvasElement || window.__probe.canvas;
-    return { canvas: [cv.width, cv.height], load: window.__scene.load, switches: window.__scene.dprState.switches };
+    // Every probe frame since the load: the composer reading against the canvas.
+    const f = window.__probe.f;
+    let withComposer = 0;
+    const off = [];
+    for (const r of f) {
+      if (r[7] < 0) continue;
+      withComposer++;
+      if (r[7] !== r[1] || r[8] !== r[2]) off.push(`canvas ${r[1]}x${r[2]} composer ${r[7]}x${r[8]}`);
+    }
+    const ib = window.__scene.composer && window.__scene.composer.inputBuffer;
+    return {
+      canvas: [cv.width, cv.height], load: window.__scene.load, switches: window.__scene.dprState.switches,
+      composer: ib ? [ib.width, ib.height] : null,
+      frames: f.length, withComposer, offCount: off.length, offSample: off.slice(0, 5),
+    };
   });
   const r = await lastFrame();
   console.log(`?level=2 load: ${JSON.stringify(lv)} viewport ${r ? `${r[3]}x${r[4]}` : 'none'}`);
   if (lv.canvas[0] !== 1440 || lv.canvas[1] !== 900) fail.push(`?level=2 canvas ${lv.canvas.join('x')}, not 1440x900`);
   if (lv.load.level !== 2) fail.push(`?level=2 gave load.level ${lv.load.level}`);
   if (r && (r[3] !== 1440 || r[4] !== 900)) fail.push(`?level=2 largest viewport ${r[3]}x${r[4]}, not 1440x900`);
+  if (!lv.composer) fail.push('?level=2 load has no composer to read');
+  else if (lv.composer[0] !== 1440 || lv.composer[1] !== 900) fail.push(`?level=2 composer input buffer ${lv.composer.join('x')}, not 1440x900`);
+  if (!lv.withComposer) fail.push('?level=2 load: no probe frame carried a composer reading');
+  if (lv.offCount) fail.push(`?level=2 load: ${lv.offCount} of ${lv.withComposer} frames had a composer input buffer unlike the canvas (${lv.offSample.join('; ')})`);
 }
 
 await browser.close();
