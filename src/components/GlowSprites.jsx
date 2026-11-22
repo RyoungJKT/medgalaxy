@@ -33,14 +33,19 @@ attribute vec3 iCenter;
 attribute float iScale;
 attribute vec3 iColor;
 attribute float iOpacity;
+uniform float uFogNear;
+uniform float uFogFar;
+uniform float uHaze;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vOpacity;
 void main() {
   vUv = uv;
   vColor = iColor;
-  vOpacity = iOpacity;
   vec4 mvPosition = modelViewMatrix * vec4(iCenter, 1.0);
+  // The halo takes the haze its sphere takes: the same range, read at the
+  // node's own view depth (src/utils/haze.js, sceneRefs.haze).
+  vOpacity = iOpacity * (1.0 - uHaze * smoothstep(uFogNear, uFogFar, -mvPosition.z));
   mvPosition.xy += position.xy * iScale;
   gl_Position = projectionMatrix * mvPosition;
 }
@@ -65,6 +70,10 @@ void main() {
 const _args = { group: 0, suppress: 0, flying: false, bright: 1, boost: 0 };
 
 const BOOST = { charge: 0.8, burst: 1.0, linkwave: 0.5, prefocus: 0.5 };
+
+// How much of a halo the full haze takes away (the sphere itself fades to the
+// stage colour; its additive halo fades toward nothing).
+const HALO_HAZE = 0.85;
 
 export default function GlowSprites() {
   const diseases = useStore(s => s.diseases);
@@ -103,7 +112,12 @@ export default function GlowSprites() {
     geo.setAttribute('iOpacity', opacity);
 
     const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: makeGlowTexture() } },
+      uniforms: {
+        map: { value: makeGlowTexture() },
+        uFogNear: { value: 400 },
+        uFogFar: { value: 2000 },
+        uHaze: { value: 0 },
+      },
       vertexShader,
       fragmentShader,
       transparent: true,
@@ -141,6 +155,13 @@ export default function GlowSprites() {
     const visible = group * (1 - suppress) > 0.005;
     if (groupRef.current) groupRef.current.visible = visible;
     if (!visible) return;
+
+    // This frame's haze, as the spheres apply it (none on the phone tier).
+    const haze = sceneRefs.haze;
+    const hu = mesh.material.uniforms;
+    hu.uFogNear.value = haze ? haze.near : 400;
+    hu.uFogFar.value = haze ? haze.far : 2000;
+    hu.uHaze.value = haze && haze.on ? HALO_HAZE : 0;
 
     // Beat 0's fly-in (ADDENDUM 1 section 3): the halos wake at phase 4, with
     // the last giants still in the air. A halo parked at an empty seat while

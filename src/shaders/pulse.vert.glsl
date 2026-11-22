@@ -3,8 +3,9 @@ attribute float aCatId;
 attribute float aIgnite;   // 0..1 attention/death divergence weight
 attribute float aEmber;    // 1.0 for the overlooked decile, else 0
 attribute float aFlight;   // beat 0 fly-in brightness: 0.35 launch -> 1.00 landing (1.0 outside beat 0)
+attribute float aDim;      // 0..1: the deaths morph progress of a disease whose figure is not a global estimate
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal;
-varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight;
+varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim;
 
 void main(){
   vPhase = aPhase;
@@ -12,6 +13,7 @@ void main(){
   vIgnite = aIgnite;
   vEmber = aEmber;
   vFlight = aFlight;
+  vDim = aDim;
   #ifdef USE_INSTANCING_COLOR
     vColor = instanceColor;
   #else

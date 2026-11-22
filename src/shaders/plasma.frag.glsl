@@ -12,14 +12,26 @@ uniform float uCrater;          // 1 when the map exists (HIGH tier), else 0: li
 uniform float uAnimate;         // 1 at load level 0, else 0: the animated surface holds still
 
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
-varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight;
+varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim;
 varying vec4 vCraterRot; // cos/sin of this sphere's two crater-pattern angles, from aPhase
+varying vec3 vKeyDir;    // key light direction: the fixed key turned toward the galaxy's centre (plasma.vert)
+varying float vKeyK;     // how far it has turned: 0 = the fixed key exactly, 1 = from the centre
 
 // ── Tuning constants ──
 const vec3  KEY_DIR    = normalize(vec3(0.6, 0.8, 0.5));
 const float KEY_INT    = 1.0;
 const float FILL_INT   = 0.18;
 const float AMB_INT    = 0.12;
+// With the light from the centre a near-side sphere shows the camera its
+// unlit face, so fill and ambient rise with the turn (mix by vKeyK).
+const float FILL_LIT   = 0.34;
+const float AMB_LIT    = 0.16;
+// The dimmed 21 (aDim): toward the stage colour, and a little transparent.
+const float DIM_TOWARD = 0.65;
+const float DIM_ALPHA  = 0.35;
+// Highest value any channel may write: no single sample can carry thousands
+// of units into the half-float buffer and the bloom (the ignite peak is ~6).
+const float OUT_CAP    = 16.0;
 const float SPEC_POW   = 32.0;
 const float SPEC_INT   = 0.25;
 const float FRESNEL_POW = 3.5;
@@ -30,6 +42,9 @@ const float CRATER_DEPTH = 0.35;                             // crater shadow de
 const float CRATER_SCALE = 5.5;                              // crater density
 const float CRATER_BOWL = 0.45;                              // crater floor width: smoothstep(0, CRATER_BOWL, distance), baked into the map
 const float CRATER_LOD_BIAS = 0.0;                           // crater map mip bias: 0.0 keeps the hardware's own mip choice
+
+// normalize() that never divides by zero.
+vec3 safeNormalize(vec3 v, vec3 fallback){ float l = length(v); return l > 1e-6 ? v / l : fallback; }
 
 // ── Noise ──
 float hash(vec3 p){ p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
@@ -57,9 +72,18 @@ vec2 voronoi(vec3 p) {
 }
 
 void main(){
-  vec3 N = normalize(vWorldNormal);
-  vec3 V = normalize(-vViewPos);
-  float NdotV = max(dot(vNormal, V), 0.0);
+  // Guarded inputs. With multisampling the fragment stage runs at the pixel
+  // centre, which on a silhouette edge can lie outside the triangle, so the
+  // varyings arrive extrapolated: an edge-on triangle hands vNormal a length
+  // far above 1. Unclamped, dot(vNormal, V) went past 1, the ember rim's
+  // pow(1 - NdotV, 3) took a negative base and one sample wrote up to the
+  // half-float maximum (the film's ignition blob and the rest-state spikes).
+  // Every vector is renormalized here and NdotV is held to 0..1.
+  vec3 V = safeNormalize(-vViewPos, vec3(0.0, 0.0, 1.0));
+  vec3 N = safeNormalize(vWorldNormal, V);
+  float NdotV = clamp(dot(safeNormalize(vNormal, V), V), 0.0, 1.0);
+  vec3 L = safeNormalize(vKeyDir, KEY_DIR);
+  float keyK = clamp(vKeyK, 0.0, 1.0);
 
   // ── 1. Crater texture + bump normal (HIGH tier only) ──
   // Sampled from the baked map: the crater floor value and the bump gradient
@@ -78,27 +102,29 @@ void main(){
     vec4 crater = textureCube(uCraterMap, R * objN, CRATER_LOD_BIAS);
     craterBowl = crater.a;
     vec3 grad = crater.rgb * R;
-    bumpN = normalize(N - grad * 0.35);
+    bumpN = safeNormalize(N - grad * 0.35, N);
   }
 
   // ── 2. Directional lighting ──
-  float NdotL = max(dot(bumpN, KEY_DIR), 0.0);
-  float wrap = max(dot(bumpN, KEY_DIR) * 0.5 + 0.5, 0.0);
+  // L is the fixed KEY_DIR wherever vKeyK is 0, so those spheres are lit
+  // exactly as before the centre light.
+  float NdotL = max(dot(bumpN, L), 0.0);
+  float wrap = clamp(dot(bumpN, L) * 0.5 + 0.5, 0.0, 1.0);
   float key = pow(wrap, 1.3) * KEY_INT;
-  float fill = max(dot(bumpN, -KEY_DIR) * 0.5 + 0.5, 0.0) * FILL_INT;
-  float diffuse = (key + fill + AMB_INT) * mix(1.0 - CRATER_DEPTH, 1.0, craterBowl);
+  float fill = clamp(dot(bumpN, -L) * 0.5 + 0.5, 0.0, 1.0) * mix(FILL_INT, FILL_LIT, keyK);
+  float diffuse = (key + fill + mix(AMB_INT, AMB_LIT, keyK)) * mix(1.0 - CRATER_DEPTH, 1.0, clamp(craterBowl, 0.0, 1.0));
 
   // ── 3. Specular ──
-  vec3 H = normalize(KEY_DIR + V);
+  vec3 H = safeNormalize(L + V, bumpN);
   float NdotH = max(dot(bumpN, H), 0.0);
   float spec = pow(NdotH, SPEC_POW) * SPEC_INT * NdotL;
   vec3 specCol = mix(vColor, vec3(1.0), 0.3) * spec;
 
   // ── 4. Fresnel rim ──
-  float fresnel = pow(1.0 - NdotV, FRESNEL_POW) * FRESNEL_INT;
+  float fresnel = pow(max(1.0 - NdotV, 0.0), FRESNEL_POW) * FRESNEL_INT;
 
   // ── 5. Subsurface scattering ──
-  float sss = pow(max(dot(V, -KEY_DIR), 0.0), 2.0) * SSS_INT * (1.0 - NdotV);
+  float sss = pow(max(dot(V, -L), 0.0), 2.0) * SSS_INT * (1.0 - NdotV);
 
   // ── 6. Surface texture ──
   vec3 baseCol = vColor * diffuse;
@@ -115,7 +141,7 @@ void main(){
   if (usePlasma > 0.5 && uAnimate > 0.5) {
     vec3 np = vWorldPos * 1.8 + vec3(time * 0.35 + vPhase);
     float plasma = fbm(np) + fbm(np * 1.5 + vec3(0.0, time * 0.25, 0.0));
-    plasma = pow(plasma * 0.5, 0.7);
+    plasma = pow(max(plasma * 0.5, 0.0), 0.7);
     col = mix(col, col * (0.7 + plasma * 0.6), PLASMA_MIX);
   }
 
@@ -132,6 +158,13 @@ void main(){
 
   col = min(col, vColor * 1.15);
 
+  // The dimmed 21: a death figure that is not a global estimate steps back,
+  // toward the stage colour and a little transparent, as the deaths view
+  // comes in (vDim is that view's eased progress for these spheres, else 0).
+  float dim = clamp(vDim, 0.0, 1.0);
+  col = mix(col, fogColor, DIM_TOWARD * dim);
+  alpha *= 1.0 - DIM_ALPHA * dim;
+
   // ── 8. Overture grade: suppression → ignite → ember ──
   // Everything below the clamp on purpose: only the ignite ramp is allowed to
   // exceed the bloom threshold (1.0), so glow always means divergence.
@@ -146,7 +179,7 @@ void main(){
   // it, so raising the exponent damps the competitors only (review gate F4,
   // beat-2 ignition ambiguity). Outside the film igniteAmount is 0 and this
   // whole block is skipped, so the curve is a film-only statement.
-  float ig = pow(vIgnite, igniteContrast) * igniteAmount;
+  float ig = pow(clamp(vIgnite, 0.0, 1.0), max(igniteContrast, 1e-3)) * igniteAmount;
   if (ig > 0.001) {
     float core = pow(NdotV, 2.2);                       // radial: rim 0, core 1
     // Temperature is radial position TIMES divergence weight, so a node only
@@ -181,7 +214,7 @@ void main(){
   }
 
   // Persistent ember rim on the overlooked decile (post-release standing scar)
-  float rim = pow(1.0 - NdotV, 3.0);
+  float rim = pow(max(1.0 - NdotV, 0.0), 3.0);
   col += vec3(1.0, 0.23, 0.08) * rim * vEmber * emberAmount
          * (0.30 + 0.05 * sin(time * 3.14159 + vPhase));
 
@@ -194,5 +227,10 @@ void main(){
   // composer's bloom threshold, which remains reserved for the ignite ramp.
   col *= vFlight;
 
+  // Last line of defence: no NaN or Inf, nothing negative, nothing above
+  // OUT_CAP in any channel, alpha in 0..1, whatever came before.
+  if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
+  col = clamp(col, 0.0, OUT_CAP);
+  alpha = clamp(alpha, 0.0, 1.0);
   gl_FragColor = vec4(col, alpha);
 }

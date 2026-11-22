@@ -8,7 +8,7 @@ uniform float emberAmount;    // beat 3 onward: standing scar on the overlooked 
 uniform float igniteContrast; // exponent on each node's own ignite weight (1 = raw weights)
 
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal;
-varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight;
+varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim;
 
 // ── Tuning constants (matched to plasma shader) ──
 const vec3  KEY_DIR    = normalize(vec3(0.6, 0.8, 0.5));
@@ -21,27 +21,38 @@ const float FRESNEL_POW = 3.5;
 const float FRESNEL_INT = 0.3;
 const float PULSE_MIX   = 0.2;
 const float SSS_INT     = 0.12;
+// The dimmed 21 and the output cap (matched to plasma shader).
+const float DIM_TOWARD = 0.65;
+const float DIM_ALPHA  = 0.35;
+const float OUT_CAP    = 16.0;
+
+// normalize() that never divides by zero.
+vec3 safeNormalize(vec3 v, vec3 fallback){ float l = length(v); return l > 1e-6 ? v / l : fallback; }
 
 void main(){
-  vec3 N = normalize(vWorldNormal);
-  vec3 V = normalize(-vViewPos);
-  float NdotV = max(dot(vNormal, V), 0.0);
+  // Guarded inputs (see plasma.frag): multisampled edge samples arrive with
+  // extrapolated varyings, so every vector is renormalized and NdotV held to
+  // 0..1 before any pow() sees it.
+  vec3 V = safeNormalize(-vViewPos, vec3(0.0, 0.0, 1.0));
+  vec3 N = safeNormalize(vWorldNormal, V);
+  vec3 Nv = safeNormalize(vNormal, V);
+  float NdotV = clamp(dot(Nv, V), 0.0, 1.0);
 
   // ── 1. Directional lighting ──
-  float wrap = max(dot(N, KEY_DIR) * 0.5 + 0.5, 0.0);
+  float wrap = clamp(dot(N, KEY_DIR) * 0.5 + 0.5, 0.0, 1.0);
   float NdotL = max(dot(N, KEY_DIR), 0.0);
   float key = pow(wrap, 1.3) * KEY_INT;
-  float fill = max(dot(N, -KEY_DIR) * 0.5 + 0.5, 0.0) * FILL_INT;
+  float fill = clamp(dot(N, -KEY_DIR) * 0.5 + 0.5, 0.0, 1.0) * FILL_INT;
   float diffuse = key + fill + AMB_INT;
 
   // ── 2. Specular ──
-  vec3 H = normalize(KEY_DIR + V);
-  float NdotH = max(dot(vNormal, H), 0.0);
+  vec3 H = safeNormalize(KEY_DIR + V, Nv);
+  float NdotH = max(dot(Nv, H), 0.0);
   float spec = pow(NdotH, SPEC_POW) * SPEC_INT * NdotL;
   vec3 specCol = mix(vColor, vec3(1.0), 0.3) * spec;
 
   // ── 3. Fresnel rim ──
-  float fresnel = pow(1.0 - NdotV, FRESNEL_POW) * FRESNEL_INT;
+  float fresnel = pow(max(1.0 - NdotV, 0.0), FRESNEL_POW) * FRESNEL_INT;
 
   // ── 4. Subsurface scattering ──
   float sss = pow(max(dot(V, -KEY_DIR), 0.0), 2.0) * SSS_INT * (1.0 - NdotV);
@@ -50,7 +61,7 @@ void main(){
   float lat = asin(clamp(N.y, -1.0, 1.0));
   float ring = lat * 3.0 - time * 2.5 - vPhase;
   float pulse = 0.5 + 0.5 * sin(ring);
-  pulse = pow(pulse, 3.0);
+  pulse = pow(clamp(pulse, 0.0, 1.0), 3.0);
   float breath = 0.5 + 0.5 * sin(time * 1.2 + vPhase);
 
   // Pulse modulates diffuse subtly
@@ -71,6 +82,11 @@ void main(){
 
   col = min(col, vColor * 1.15);
 
+  // The dimmed 21 (matched to plasma.frag).
+  float dim = clamp(vDim, 0.0, 1.0);
+  col = mix(col, fogColor, DIM_TOWARD * dim);
+  alpha *= 1.0 - DIM_ALPHA * dim;
+
   // ── 7. Overture grade: suppression → ignite → ember (identical to plasma.frag) ──
   // Everything below the clamp on purpose: only the ignite ramp is allowed to
   // exceed the bloom threshold (1.0), so glow always means divergence.
@@ -85,7 +101,7 @@ void main(){
   // it, so raising the exponent damps the competitors only (review gate F4,
   // beat-2 ignition ambiguity). Outside the film igniteAmount is 0 and this
   // whole block is skipped, so the curve is a film-only statement.
-  float ig = pow(vIgnite, igniteContrast) * igniteAmount;
+  float ig = pow(clamp(vIgnite, 0.0, 1.0), max(igniteContrast, 1e-3)) * igniteAmount;
   if (ig > 0.001) {
     float core = pow(NdotV, 2.2);                       // radial: rim 0, core 1
     // Temperature is radial position TIMES divergence weight (see plasma.frag).
@@ -108,7 +124,7 @@ void main(){
   }
 
   // Persistent ember rim on the overlooked decile (post-release standing scar)
-  float rim = pow(1.0 - NdotV, 3.0);
+  float rim = pow(max(1.0 - NdotV, 0.0), 3.0);
   col += vec3(1.0, 0.23, 0.08) * rim * vEmber * emberAmount
          * (0.30 + 0.05 * sin(time * 3.14159 + vPhase));
 
@@ -121,5 +137,9 @@ void main(){
   // composer's bloom threshold, which remains reserved for the ignite ramp.
   col *= vFlight;
 
+  // Last line of defence (matched to plasma.frag).
+  if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
+  col = clamp(col, 0.0, OUT_CAP);
+  alpha = clamp(alpha, 0.0, 1.0);
   gl_FragColor = vec4(col, alpha);
 }

@@ -3,9 +3,16 @@ attribute float aCatId;
 attribute float aIgnite;   // 0..1 attention/death divergence weight
 attribute float aEmber;    // 1.0 for the overlooked decile, else 0
 attribute float aFlight;   // beat 0 fly-in brightness: 0.35 launch -> 1.00 landing (1.0 outside beat 0)
+attribute float aDim;      // 0..1: the deaths morph progress of a disease whose figure is not a global estimate
+uniform vec3 uCentre;      // the galaxy's centre, where the key light sits
+uniform float uCentreLight; // 1: key light from the centre, 0: the fixed key direction (?light=0)
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
-varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight;
+varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim;
 varying vec4 vCraterRot;
+varying vec3 vKeyDir;      // this sphere's key light direction (world)
+varying float vKeyK;       // 0: the fixed key, 1: fully lit from the centre
+
+const vec3 KEY_DIR = normalize(vec3(0.6, 0.8, 0.5));
 
 void main(){
   vPhase = aPhase;
@@ -18,6 +25,29 @@ void main(){
   vIgnite = aIgnite;
   vEmber = aEmber;
   vFlight = aFlight;
+  vDim = aDim;
+
+  // The light from the galaxy's centre, per sphere. Centre and radius come
+  // from the instance matrix (translation, length of the first column). The
+  // light turns from the fixed key toward the centre as the sphere moves out
+  // of it: k is 0 for a sphere sitting on the centre (Heart Disease) and for
+  // ?light=0, so those keep exactly the fixed key.
+  #ifdef USE_INSTANCING
+    vec3 sphCentre = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+    float sphRadius = length(instanceMatrix[0].xyz);
+  #else
+    vec3 sphCentre = modelMatrix[3].xyz;
+    float sphRadius = 1.0;
+  #endif
+  vec3 toCentre = uCentre - sphCentre;
+  float centreDist = length(toCentre);
+  float k = uCentreLight * smoothstep(sphRadius, 2.0 * sphRadius, centreDist);
+  vec3 centreDir = centreDist > 1e-4 ? toCentre / centreDist : KEY_DIR;
+  vec3 keyMix = mix(KEY_DIR, centreDir, k);
+  float keyLen = length(keyMix);
+  vKeyDir = keyLen > 1e-4 ? keyMix / keyLen : centreDir;
+  vKeyK = k;
+
   #ifdef USE_INSTANCING_COLOR
     vColor = instanceColor;
   #else

@@ -4,15 +4,17 @@ import { hazeRange, hazeAt, fieldRadiusOf } from '../src/utils/haze';
 const R = 800;
 
 describe('haze: depth fog that follows the camera', () => {
+  // Bounds widened with the stronger haze that carries the depth cue under the
+  // centre light (HAZE_NEAR 0.4, HAZE_FAR 0.7): the far edge now reaches full.
   it('from 1.4 R: clear at the near edge, light at the centre, strong at the far edge', () => {
     const [near, far] = hazeRange(1.4 * R, R, [0, 0]);
     expect(hazeAt(0.4 * R, near, far)).toBe(0);
     const mid = hazeAt(1.4 * R, near, far);
     expect(mid).toBeGreaterThanOrEqual(0.10);
-    expect(mid).toBeLessThanOrEqual(0.30);
+    expect(mid).toBeLessThanOrEqual(0.35);
     const back = hazeAt(2.4 * R, near, far);
     expect(back).toBeGreaterThanOrEqual(0.55);
-    expect(back).toBeLessThanOrEqual(0.90);
+    expect(back).toBeLessThanOrEqual(1.0);
   });
 
   it('never decreases with depth', () => {
