@@ -3,11 +3,16 @@
 //
 //   node tools/with-server.mjs --port 5290 -- tools/shot.mjs --at <moment> --out <png>
 //     [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion]
+//     [--returning]
 //
 // Moments:
-//   film:SEC    the film held at SEC on its own clock (which starts after the
-//               5.2 s assembly), through window.__overture.seek(SEC)
-//   home        the settled home view after the opening, tour stopped, +2 s
+//   title:SEC   the title screen SEC seconds (real time) after the fly-in
+//               began behind it, nothing clicked
+//   film:SEC    the film held at SEC on its own clock, which starts at the
+//               title click, through window.__overture.seek(SEC) (the seek
+//               starts the film itself and lands a fly-in still in flight)
+//   home        the settled home view after the opening, +2 s (nothing starts
+//               a tour any more, so there is none to wait for)
 //   deaths      home with the size toggle on mortality, +2 s
 //   select:ID   home, then the disease with this id selected, +2.5 s
 //   deaths-select:ID  home with the size toggle on mortality, +2 s, then the
@@ -20,6 +25,9 @@
 //   --dpr N     pixel ratio. Default 2, or 3 with --mobile.
 //   --reduced-motion  emulates prefers-reduced-motion: reduce before the page
 //               loads (the app reads the media query at start).
+//   --returning local storage holds the film's seen mark before the page
+//               loads, so the page opens as a returning visitor's (at home,
+//               no title). The key is read from src/utils/filmSeen.js.
 // Unknown options and a malformed --size exit 2 with the usage line.
 //
 // Prints window.__scene.load.level when there is one.
@@ -29,7 +37,7 @@
 // turns on isMobile and hasTouch is not counted, because the listener is
 // attached after setViewport.
 import puppeteer from 'puppeteer-core';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, statSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -39,16 +47,17 @@ const at = get('--at');
 const outArg = get('--out');
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced-motion');
+const returning = args.includes('--returning');
 const queryArg = get('--query');
 const sizeArg = get('--size');
 const dprArg = get('--dpr');
 const base = get('--url') || process.env.MG_URL;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const usage = 'usage: node tools/shot.mjs --at <film:SEC|home|deaths|select:ID|deaths-select:ID> --out <png> [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion]';
+const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|select:ID|deaths-select:ID> --out <png> [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion] [--returning]';
 {
   const VALUE = new Set(['--at', '--out', '--url', '--query', '--size', '--dpr']);
-  const FLAG = new Set(['--mobile', '--reduced-motion']);
+  const FLAG = new Set(['--mobile', '--reduced-motion', '--returning']);
   for (let i = 0; i < args.length; i++) {
     if (VALUE.has(args[i])) { if (args[i + 1] == null) { console.error(`${args[i]} expects a value\n${usage}`); process.exit(2); } i++; }
     else if (!FLAG.has(args[i])) { console.error(`unknown option: ${args[i]}\n${usage}`); process.exit(2); }
@@ -56,8 +65,11 @@ const usage = 'usage: node tools/shot.mjs --at <film:SEC|home|deaths|select:ID|d
 }
 if (!at || !outArg) { console.error(usage); process.exit(2); }
 if (!base) { console.error('shot: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).'); process.exit(2); }
-let filmSec = null, selectId = null, deathsFirst = false;
-if (at.startsWith('film:')) {
+let filmSec = null, titleSec = null, selectId = null, deathsFirst = false;
+if (at.startsWith('title:')) {
+  titleSec = Number(at.slice(6));
+  if (!at.slice(6) || !Number.isFinite(titleSec) || titleSec < 0) { console.error(`bad title time: ${at}`); process.exit(2); }
+} else if (at.startsWith('film:')) {
   filmSec = Number(at.slice(5));
   if (!Number.isFinite(filmSec) || filmSec < 0) { console.error(`bad film time: ${at}`); process.exit(2); }
 } else if (at.startsWith('select:')) {
@@ -106,6 +118,20 @@ try {
   // blank start page, and that is not a navigation of the page under test.
   await page.setViewport(VIEW);
   if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  if (returning) {
+    const m = /FILM_SEEN_KEY\s*=\s*'([^']+)'/.exec(readFileSync(new URL('../src/utils/filmSeen.js', import.meta.url), 'utf8'));
+    if (!m) throw new Error('FILM_SEEN_KEY not found in src/utils/filmSeen.js');
+    await page.evaluateOnNewDocument((k) => { try { localStorage.setItem(k, '1'); } catch (e) { /* storage blocked */ } }, m[1]);
+  }
+  // When the fly-in began, on the page's clock (for title:SEC).
+  await page.evaluateOnNewDocument(() => {
+    const tick = () => {
+      const st = window._store;
+      if (st && st.getState().introStarted) { window.__shotIntroAt = performance.now(); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
   page.on('framenavigated', (fr) => { if (fr === page.mainFrame()) navigations++; });
   await page.goto(target, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
@@ -122,13 +148,15 @@ try {
     await Promise.all([400, 500, 600, 700].map((w) => document.fonts.load(`${w} 16px "IBM Plex Mono"`)));
     await document.fonts.ready;
   });
-  // Leave the title screen the way the other harness scripts do.
-  await page.evaluate(() => {
-    const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
-    if (el) el.click(); else window._store.getState().setIntroStarted();
-  });
-
-  if (filmSec != null) {
+  if (titleSec != null) {
+    // The title over the fly-in (and then its sway), nothing clicked.
+    await page.waitForFunction('window.__shotIntroAt !== undefined', { timeout: 30000, polling: 16 });
+    const has = await page.evaluate(() => !!document.querySelector('[data-title-root]'));
+    if (!has) throw new Error('no title on this load (a returning visitor, or reduced motion)');
+    await page.waitForFunction((ms) => performance.now() - window.__shotIntroAt >= ms, { timeout: titleSec * 1000 + 30000, polling: 16 }, titleSec * 1000);
+    const fs = await page.evaluate(() => window._store.getState().filmStarted);
+    if (fs) throw new Error('the film started without a click');
+  } else if (filmSec != null) {
     await page.waitForFunction('window.__overture !== undefined', { timeout: 20000 });
     await page.evaluate((t) => window.__overture.seek(t), filmSec);
     await wait(1200);
@@ -138,28 +166,36 @@ try {
       throw new Error(`film not held at ${filmSec} s: __overture.state() reports ${JSON.stringify(st)}`);
     }
   } else {
-    // Home: skip and finish the film, then end the automatic tour.
+    // Home: a returning visitor is there already; otherwise start the film
+    // (the title click) and finish it at once.
+    await page.evaluate(() => {
+      const s = window._store.getState();
+      if (!s.overtureDone && !s.filmStarted) s.startFilm();
+    });
     await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
     await page.evaluate(() => {
       const s = window._store.getState();
-      if (!s.overtureDone) { s.skipOverture(); window._store.getState().finishOverture(); }
+      if (!s.overtureDone) s.finishOverture();
     });
     await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
-    // The tour arms 1.5 s after the film ends. Wait for it, then stop it; if
-    // it never starts, there is nothing to stop.
-    await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 5000, polling: 50 }).catch(() => {});
-    await page.evaluate(() => { const s = window._store.getState(); if (s.tmPhase !== 'idle') s.stopTimeMachine(); });
+    // Nothing starts a tour after the film any more; a still with one running
+    // would not be home.
     await page.waitForFunction(
       'window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))',
       { timeout: 20000, polling: 100 },
     );
     // The film's release tween carries the camera to its rest seat; wait for
-    // it to land so the still is the settled view.
+    // it to land so the still is the settled view. At rest the camera keeps
+    // turning about the orbit centre (autoRotate), so "landed" is: nothing
+    // but the ambient motion owns the camera, and its distance from the
+    // orbit centre holds.
     await page.waitForFunction(`(() => {
-      const p = window.__scene.camera.position;
-      const prev = window.__shotCamPrev || null;
-      window.__shotCamPrev = [p.x, p.y, p.z];
-      return !!prev && Math.hypot(p.x - prev[0], p.y - prev[1], p.z - prev[2]) < 0.05;
+      const sc = window.__scene;
+      const p = sc.camera.position, t = sc.controls ? sc.controls.target : { x: 0, y: 0, z: 0 };
+      const r = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
+      const prev = window.__shotCamPrev;
+      window.__shotCamPrev = r;
+      return prev != null && sc.cameraOwner === 'ambient' && Math.abs(r - prev) < 0.5;
     })()`, { timeout: 30000, polling: 250 });
     await wait(2000);
     if (at === 'deaths' || deathsFirst) {
