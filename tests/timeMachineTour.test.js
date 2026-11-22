@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, basename } from 'node:path';
 import diseases from '../data/diseases.json';
 import { buildTimeMachineData } from '../src/utils/timeMachineData';
 import {
@@ -14,8 +16,6 @@ import {
   HIV_FADE_SEAT,
   DETONATION_SEAT,
   layoutRadius,
-  tourPreempted,
-  tourGate,
 } from '../src/components/TimeMachine';
 import { ACCENT_MAX_RATE } from '../src/utils/timeMachineData';
 import { captionNames } from '../src/utils/captions';
@@ -643,65 +643,47 @@ describe('buildTourCaptions', () => {
   });
 });
 
-// The auto-tour's one-shot slot. The bug this pins (review gate F1b): arming
-// the timer used to be what spent the tour, so a viewer who happened to have a
-// node selected when it came due lost the narrated tour for the whole session
-// without ever seeing a frame of it.
-describe('tourGate: consumed vs preempted', () => {
-  const free = {
-    selectedNode: null, activeMode: null, spotlightActive: false, storyActive: null,
-    tmPhase: 'idle', roulettePhase: 'idle', supernovaPhase: 'idle',
-  };
+// No automatic tour. The Time Machine tour starts only when a visitor asks for
+// it. These read the sources, so a later edit that brings the arming timer or
+// an unprompted startTimeMachine(true) back fails here.
+const SRC = join(__dirname, '..', 'src');
+const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
+function walk(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else if (/\.(jsx?|mjs|ts|tsx)$/.test(name)) out.push(full);
+  }
+  return out;
+}
 
-  it('runs when the field is free', () => {
-    expect(tourPreempted(free)).toBe(false);
-    expect(tourGate(free, false)).toBe('run');
-  });
-
-  it('reads every takeover as a preemption, not a consumption', () => {
-    const busy = [
-      { ...free, selectedNode: { index: 3 } },
-      { ...free, activeMode: 'velocity' },
-      { ...free, spotlightActive: true },
-      { ...free, storyActive: 'mismatch' },
-      { ...free, tmPhase: 'scrub' },
-      { ...free, roulettePhase: 'spinup' },
-      { ...free, supernovaPhase: 'burst' },
-    ];
-    for (const s of busy) {
-      expect(tourPreempted(s)).toBe(true);
-      expect(tourGate(s, false)).toBe('preempted');
+describe('no automatic tour', () => {
+  it('TimeMachine.jsx and sceneRefs.js carry no arming code', () => {
+    for (const file of ['components/TimeMachine.jsx', 'sceneRefs.js']) {
+      const text = read(file);
+      for (const word of ['TOUR_ARM_DELAY', 'tourArmPending', 'tourGate']) {
+        expect(text.includes(word), `${file} still contains ${word}`).toBe(false);
+      }
     }
   });
 
-  it('does not treat a settled supernova as a takeover', () => {
-    expect(tourPreempted({ ...free, supernovaPhase: 'complete' })).toBe(false);
-    expect(tourGate({ ...free, supernovaPhase: 'complete' }, false)).toBe('run');
+  it('only a visitor handler, the dev hook and the store name startTimeMachine(true) or startTimeMachine(!', () => {
+    // TimeRail.jsx is the rail's replay button (a visitor's click).
+    const allowed = new Set(['Header.jsx', 'HintChips.jsx', 'TimeMachine.jsx', 'TimeRail.jsx', 'store.js']);
+    const found = walk(SRC)
+      .filter((f) => /startTimeMachine\((true|!)/.test(readFileSync(f, 'utf8')))
+      .map((f) => basename(f))
+      .sort();
+    expect(found.filter((f) => !allowed.has(f))).toEqual([]);
   });
 
-  it('leaves the slot unspent after a preemption, so the tour re-arms', () => {
-    // The exact session the fix is about: preempted by a selection, then the
-    // viewer deselects. Nothing has consumed the tour, so it can still run.
-    let consumed = false;
-    const preempted = { ...free, selectedNode: { index: 3 } };
-    const first = tourGate(preempted, consumed);
-    expect(first).toBe('preempted');
-    if (first === 'run') consumed = true;   // the caller's rule: only 'run' spends it
-    expect(consumed).toBe(false);
-
-    const second = tourGate(free, consumed);
-    expect(second).toBe('run');
-    if (second === 'run') consumed = true;
-    expect(consumed).toBe(true);
-
-    // ...and it is a one-shot: once spent, never again, whatever the field says.
-    expect(tourGate(free, consumed)).toBe('consumed');
-  });
-
-  it('is consumed by a Time Machine the viewer opened themselves', () => {
-    // startTimeMachine flips tmPhase, which is what latches `consumed` in the
-    // component; the gate then refuses regardless of the field being free again.
-    expect(tourGate(free, true)).toBe('consumed');
+  it('inside TimeMachine.jsx the call sits in the __tour dev hook', () => {
+    const text = read('components/TimeMachine.jsx');
+    const hook = text.slice(text.indexOf('window.__tour = {'));
+    const calls = text.match(/startTimeMachine\((true|!)/g) || [];
+    const hookCalls = hook.match(/startTimeMachine\((true|!)/g) || [];
+    expect(calls.length).toBe(hookCalls.length);
   });
 });
 

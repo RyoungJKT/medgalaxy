@@ -148,8 +148,6 @@ const GLOW_RAMP = 0.48;
 
 export const TOUR_HOLDS = [3.0, 3.5, 3.0, 4.0, 3.0, 4.5];
 
-// How long the film's hand-off waits before the auto-tour offers itself.
-const TOUR_ARM_DELAY = 1500;
 // How long the finale's closing shot holds after the flatline cue before the
 // exit begins (ADDENDUM 1 section 1). This replaces FINALE_HANDOVER = 2.5 and
 // the "Scrub the decades." chip, which is deleted from the automatic path
@@ -451,40 +449,6 @@ export function scrubRate(dtSinceCross, lead) {
   return dtSinceCross > 0 ? 1 / dtSinceCross : Infinity;
 }
 
-// ─── The auto-tour's gate ────────────────────────────────────────────────────
-// Pure so the one rule that matters is testable without a scene: a tour that
-// never ran is not a tour that was spent.
-
-/**
- * True while something else owns the field, so the auto-tour must not open.
- * @param {object} s a store snapshot
- */
-export function tourPreempted(s) {
-  if (!s) return true;
-  if (s.selectedNode || s.activeMode || s.spotlightActive || s.storyActive) return true;
-  if (s.tmPhase !== 'idle') return true;
-  if (s.roulettePhase !== 'idle') return true;
-  if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return true;
-  return false;
-}
-
-/**
- * The three outcomes the auto-tour's timer can have, kept apart on purpose
- * (review gate F1b). Before this, arming the timer was itself treated as
- * spending the tour: if the viewer happened to have a node selected, a mode up
- * or the spotlight on when it came due, the guard clauses returned and the
- * narrated tour was marked run without a single frame of it ever playing —
- * and, since the film only arms once, it could never play again in that
- * session. 'preempted' leaves the slot unspent so the tour re-arms when
- * whatever preempted it lets go; only 'run' consumes it.
- * @returns {'consumed'|'preempted'|'run'}
- */
-export function tourGate(state, consumed) {
-  if (consumed) return 'consumed';
-  if (tourPreempted(state)) return 'preempted';
-  return 'run';
-}
-
 /** Year (as a fractional year index) at time t. Holds park on the pause year. */
 export function tourYearAt(segs, t) {
   if (!segs.length) return 0;
@@ -663,11 +627,6 @@ export default function TimeMachine({ camDist = 900 }) {
   // clock the exit began at; `fired` guards the staged channels; `glide` is the
   // camera segment the velocity-matched handover is computed from.
   const exitRef = useRef(null);
-  // The auto-tour's one-shot slot. Spent only when the tour actually opens (or
-  // when the viewer opens the Time Machine themselves) — never by a timer that
-  // came due and found the field busy. See tourGate above.
-  const tourConsumedRef = useRef(false);
-  const tourTimerRef = useRef(null);
   const glowRef = useRef(0);
   // The accent engine's bookkeeping. `detent` is the integer year the field is
   // standing on, which is the edge gate G1 watches; `crossedAt` is when it last
@@ -820,61 +779,9 @@ export default function TimeMachine({ camDist = 900 }) {
     if (typeof window !== 'undefined') window.__tm = tm;
   }
 
-  // ── The auto-tour offers itself 1.5 s after the film hands over ──
-  // Skipped if the viewer already took the instrument (a selection, a mode, the
-  // spotlight, or a Time Machine they started themselves) — but only *skipped*,
-  // not spent: a tour the field preempted re-arms the moment the field is free
-  // again (review gate F1b).
-  useEffect(() => {
-    // Anyone who has already been in the Time Machine has spent the auto-tour's
-    // slot, even if they left again before the timer came due.
-    const unsubSeen = useStore.subscribe(
-      (s) => s.tmPhase,
-      (phase) => { if (phase !== 'idle') tourConsumedRef.current = true; }
-    );
-    // Fix round (2026-09-10, Task 1 review): the pending window is published
-    // on sceneRefs so AdaptiveDpr can hold the rest DPR back for exactly this
-    // 1.5 s gap, rather than a settle window long enough to cover it applied
-    // to every return to rest. Set the instant the timer is scheduled, and
-    // cleared the instant it fires (whether or not it goes on to arm the
-    // tour) or is torn down.
-    const arm = () => {
-      if (tourConsumedRef.current || tourTimerRef.current) return;
-      sceneRefs.tourArmPending = true;
-      tourTimerRef.current = setTimeout(() => {
-        tourTimerRef.current = null;
-        sceneRefs.tourArmPending = false;
-        const s = useStore.getState();
-        // 'preempted' returns without consuming, so the re-arm below can try
-        // again; 'run' is the only branch that spends the slot.
-        if (tourGate(s, tourConsumedRef.current) !== 'run') return;
-        tourConsumedRef.current = true;
-        s.startTimeMachine(true);
-      }, TOUR_ARM_DELAY);
-    };
-    if (useStore.getState().overtureDone) arm();
-    const unsubDone = useStore.subscribe((s) => s.overtureDone, (done) => { if (done) arm(); });
-    // The re-arm. Fires on the edge where the field stops being busy (a
-    // deselect, a mode closed, the spotlight off), and the same 1.5 s pause
-    // then applies, so the invitation never lands on top of the gesture that
-    // freed the frame.
-    const unsubFree = useStore.subscribe(
-      (s) => tourPreempted(s),
-      (busy) => { if (!busy && useStore.getState().overtureDone) arm(); }
-    );
-    return () => {
-      clearTimeout(tourTimerRef.current);
-      tourTimerRef.current = null;
-      sceneRefs.tourArmPending = false;
-      // Both published flags are this component's to clear on unmount: with
-      // no frame loop left to refresh it, a stale tmExitLive would hold the
-      // camera in 'tween' forever.
-      sceneRefs.tmExitLive = false;
-      unsubDone();
-      unsubSeen();
-      unsubFree();
-    };
-  }, []);
+  // Unmount: clear the published exit flag. With no frame loop left to refresh
+  // it, a stale tmExitLive would hold the camera in 'tween' forever.
+  useEffect(() => () => { sceneRefs.tmExitLive = false; }, []);
 
   // ── Any input during the tour hands the scrubber over, at the year on screen ──
   // The same guard also covers the finale's held frame: the tour can end
@@ -976,7 +883,6 @@ export default function TimeMachine({ camDist = 900 }) {
         // restarts it on the next frame otherwise, and its takeover would tear
         // the seeked tour straight back down.
         if (!s.overtureDone) s.finishOverture();
-        tourConsumedRef.current = true; // the harness owns the tour from here
         tourRef.current.tl = null;
         tourRef.current.exitAt = null;
         exitRef.current = null;

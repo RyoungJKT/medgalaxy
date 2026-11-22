@@ -84,15 +84,6 @@ export const sceneRefs = {
   // AdaptiveDpr, which resizes its buffers when the pixel ratio changes. Stays
   // null on the LOW tier, where PostFX renders nothing.
   composer: null,
-  // Fix round (2026-09-10, Task 1 review): true while TimeMachine's own
-  // auto-tour arming timer (TOUR_ARM_DELAY, 1.5 s after the film hands over
-  // or after a deselect frees the field) is pending, published by
-  // TimeMachine.jsx. The camera reads 'ambient' for that whole pause since
-  // nothing has claimed it yet, but the tour is about to. AdaptiveDpr used it
-  // to hold the rest DPR back for that gap; since Task 3 (2026-11-22 plan)
-  // there is one ratio in every phase and nothing reads it. TimeMachine still
-  // writes it until a later stage removes it.
-  tourArmPending: false,
   // Fix round (2026-09-11, whole-branch review): true only while the Time
   // Machine's 2.6 s exit choreography is actually running, published by
   // TimeMachine.jsx from the same `exiting` term its frame loop already
