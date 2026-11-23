@@ -167,7 +167,8 @@ describe('the tour labels', () => {
     return c;
   };
   const subject = 57;
-  const caption = { lines: ['Then a new disease detonated.', 'COVID-19: 290 papers in 2019, 94,614 in 2020.'] };
+  // Placeholder copy the length of a real tour card (no data figures typed in).
+  const caption = { lines: ['x'.repeat(29), 'y'.repeat(45)] };
   const band = tourCaptionRect(caption, W, H, false, true);
   const disc = { x: 700, y: 420, r: 90 };
 

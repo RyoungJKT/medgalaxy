@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import diseases from '../data/diseases.json';
 import { PAPERS_PER_MOTE } from '../src/utils/lookState';
 import {
-  DET, FLASH, BURST,
-  detonationPush, detonationSpring, burstCount, burstSeeds, flashAt, flashColor,
+  DET, FLASH, FLASH_BEFORE, BURST,
+  detonationPush, detonationSpring, burstCount, burstSeeds, flashAt, flashColor, flashScale,
+  burstProgress, detonationMoment,
 } from '../src/utils/detonation';
 import { buildTourTimeline } from '../src/components/TimeMachine';
 import { buildTimeMachineData } from '../src/utils/timeMachineData';
@@ -140,8 +141,8 @@ describe('burstCount', () => {
     const papers2020 = covid.yearlyPapers[2020 - covid.yearStart];
     expect(burstCount(papers2020)).toBe(Math.round(papers2020 / PAPERS_PER_MOTE));
     expect(burstCount(0)).toBe(0);
-    expect(burstCount(499)).toBe(0);
-    expect(burstCount(1500)).toBe(2);
+    expect(burstCount(PAPERS_PER_MOTE * 0.499)).toBe(0);
+    expect(burstCount(PAPERS_PER_MOTE * 1.5)).toBe(2);
     expect(burstCount(NaN)).toBe(0);
     expect(burstCount(-10)).toBe(0);
   });
@@ -172,9 +173,11 @@ describe('the flash', () => {
     expect(peak).toBeLessThanOrEqual(1);
   });
 
-  it('is twice the size it was (1.4 radii and a floor of 2, doubled)', () => {
-    expect(FLASH.radii).toBeCloseTo(2.8, 9);
-    expect(FLASH.minScale).toBe(4);
+  it('is twice the size it was: max(2, 1.4 r) before, doubled', () => {
+    expect(FLASH_BEFORE).toEqual({ radii: 1.4, minScale: 2 });
+    for (const r of [0, 0.5, 1, 1.42, 3, 20.75, 26]) {
+      expect(flashScale(r)).toBeCloseTo(2 * Math.max(FLASH_BEFORE.minScale, FLASH_BEFORE.radii * r), 9);
+    }
   });
 
   it('keeps its colour under the bloom threshold, with room for the sphere under it', () => {
@@ -188,5 +191,67 @@ describe('the flash', () => {
     expect(FLASH.opacity * lum + (1 - FLASH.opacity) * under).toBeLessThan(0.9);
     // Still warm white: red leads blue.
     expect(c[0]).toBeGreaterThan(c[2]);
+  });
+});
+
+describe('a held tour time is the same frame as playback at that time', () => {
+  // The flash, the burst and the push are pure functions of the tour clock:
+  // a seek that holds tour time t shows exactly what playback shows at t.
+  const detAt = 17.07;
+  const m1 = { detT: 0, flash: 0, burst: -1 };
+  const m2 = { detT: 0, flash: 0, burst: -1 };
+  const o1 = new Float32Array(n * 3);
+  const o2 = new Float32Array(n * 3);
+
+  it('flash opacity, burst progress and push offsets agree, held or played', () => {
+    // "Played": the clock passes through every frame at 60 Hz; "held": the
+    // same tour times reached directly, in a scrambled order, repeatedly.
+    const times = [];
+    for (let t = detAt - 0.5; t < detAt + 2; t += 1 / 60) times.push(t);
+    const played = times.map((t) => {
+      detonationMoment(t, detAt, m1);
+      detonationPush(positions, covidIdx, m1.detT, o1);
+      return [m1.flash, m1.burst, Array.from(o1)];
+    });
+    const order = times.map((_, i) => i).sort((a, b) => ((a * 7919) % 97) - ((b * 7919) % 97));
+    for (const i of order) {
+      for (let rep = 0; rep < 2; rep++) {
+        detonationMoment(times[i], detAt, m2);
+        detonationPush(positions, covidIdx, m2.detT, o2);
+        expect(m2.flash).toBe(played[i][0]);
+        expect(m2.burst).toBe(played[i][1]);
+        expect(Array.from(o2)).toEqual(played[i][2]);
+      }
+    }
+  });
+
+  it('reads the tour clock: flash in milliseconds of tour time, burst over 1.2 tour seconds', () => {
+    detonationMoment(detAt + 0.03, detAt, m1);
+    expect(m1.flash).toBeCloseTo(flashAt(30), 12);
+    expect(m1.flash).toBeCloseTo(FLASH.opacity, 6);
+    detonationMoment(detAt + DET.peakT, detAt, m1);
+    expect(m1.flash).toBeCloseTo(flashAt(DET.peakT * 1000), 12);
+    expect(m1.burst).toBeCloseTo(DET.peakT / BURST.dur, 12);
+    detonationMoment(detAt + 0.6, detAt, m1);
+    expect(m1.flash).toBe(0);
+    expect(m1.burst).toBeCloseTo(0.5, 12);
+    for (const t of [detAt - 0.01, detAt + BURST.dur + 1e-9, detAt + 5]) {
+      detonationMoment(t, detAt, m1);
+      expect(m1.flash).toBe(0);
+      expect(m1.burst).toBe(-1);
+    }
+    // No cue on this timeline: nothing.
+    detonationMoment(detAt, -1, m1);
+    expect(m1.flash).toBe(0);
+    expect(m1.burst).toBe(-1);
+    expect(m1.detT).toBe(-1);
+  });
+
+  it('burstProgress is 0..1 over the flight and -1 outside it', () => {
+    expect(burstProgress(-0.001)).toBe(-1);
+    expect(burstProgress(0)).toBe(0);
+    expect(burstProgress(BURST.dur / 2)).toBeCloseTo(0.5, 12);
+    expect(burstProgress(BURST.dur)).toBe(-1);
+    expect(burstProgress(NaN)).toBe(-1);
   });
 });

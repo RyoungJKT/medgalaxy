@@ -96,6 +96,16 @@ export const FLASH = {
   hex: 0xfff3e0,
 };
 
+// The flash it replaces: max(2, 1.4 r), additive. Kept as data so the size
+// rule ("twice today's") is checked against it rather than restated.
+export const FLASH_BEFORE = { radii: 1.4, minScale: 2 };
+
+/** The flash sphere's scale for a sphere drawn at radius `r`. */
+export function flashScale(r) {
+  const s = (r > 0 ? r : 0) * FLASH.radii;
+  return s > FLASH.minScale ? s : FLASH.minScale;
+}
+
 /** The flash's opacity `ms` milliseconds after the detonation. */
 export function flashAt(ms) {
   if (!(ms >= 0) || ms >= FLASH.ms) return 0;
@@ -142,4 +152,33 @@ export function burstSeeds(count) {
     for (let k = 0; k < 4; k++) s[i * 4 + k] = hashAt(i, BURST_SALT + k);
   }
   return s;
+}
+
+/** The burst's progress, 0..1 over BURST.dur seconds after the detonation, else -1. */
+export function burstProgress(detT) {
+  if (!(detT >= 0) || detT >= BURST.dur) return -1;
+  return detT / BURST.dur;
+}
+
+/**
+ * The 2020 moment at tour time `tourT`, for a detonation cue at tour time
+ * `detAt` (-1 when the timeline has none), written into `m` (no allocation):
+ * `detT` seconds since the cue (-1 when there is no cue), the flash's opacity
+ * and the burst's progress. All three come from the tour clock alone, so a
+ * held (seeked) tour time is the same frame as playback at that time; the push
+ * reads the same `detT` (detonationPush).
+ * @param {number} tourT
+ * @param {number} detAt
+ * @param {{detT:number, flash:number, burst:number}} m
+ */
+export function detonationMoment(tourT, detAt, m) {
+  if (!(detAt >= 0) || !Number.isFinite(tourT)) {
+    m.detT = -1; m.flash = 0; m.burst = -1;
+    return m;
+  }
+  const detT = tourT - detAt;
+  m.detT = detT;
+  m.flash = flashAt(detT * 1000);
+  m.burst = burstProgress(detT);
+  return m;
 }

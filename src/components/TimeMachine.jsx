@@ -19,7 +19,7 @@ import { fireGhosts, clearGhosts } from './GhostShells';
 import { showMoverLabel, hideMoverLabel, syncMoverLabel } from './ui/MoverLabel';
 import { morphRadiusAt, computeLagFactors } from './DiseaseNodes';
 import TourBurst from './TourBurst';
-import { DET, FLASH, detonationPush, flashAt, flashColor, burstCount } from '../utils/detonation';
+import { DET, detonationPush, detonationMoment, flashColor, flashScale, burstCount } from '../utils/detonation';
 // The exit's camera glide is the film's release glide, literally: same seat,
 // same easeGlide, same residual, same arming window and decay. "The second
 // handover must be indistinguishable from the first" (ADDENDUM 1 section 1) is
@@ -702,15 +702,13 @@ export default function TimeMachine({ camDist = 900 }) {
       !!window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }, []);
-  // Carry-over D (direction, deferred from Task 13): the 2020 detonation's
-  // white-core flash. `t0` is the clock (seconds) the cue fired at, -1 when
-  // none is live; its age in milliseconds drives flashAt().
-  const flashRef = useRef({ idx: -1, t0: -1 });
-  // The burst of motes (TourBurst): the same clock stamp, read by its own
-  // frame callback. -1 when none is live.
-  const burstRef = useRef({ idx: -1, t0: -1 });
-  // This frame's clock in seconds, for cues that stamp a start time.
-  const nowRef = useRef(0);
+  // The 2020 moment (stage 4, review fix): the flash, the burst and the push
+  // all read the tour clock through detonationMoment, so a held (seeked) tour
+  // time holds all three. `momentRef` is this frame's reading, reused.
+  const momentRef = useRef({ detT: -1, flash: 0, burst: -1 });
+  // The burst of motes (TourBurst reads it): COVID-19's index and this frame's
+  // progress, 0..1, or -1 when none is in flight.
+  const burstRef = useRef({ idx: -1, p: -1 });
   const flashMeshRef = useRef(null);
   // Fix (review): the flash fires once per tour (occasionally replayed by the
   // verify harness's seek), not every frame, so its geometry/material are
@@ -878,6 +876,34 @@ export default function TimeMachine({ camDist = 900 }) {
       tm.pushOut.fill(0);
       sceneRefs.nodeOffset = null;
     }
+  };
+  // The flash at this frame's opacity: its geometry and material exist only
+  // while the tour clock is inside its 200 ms (allocated on the way in,
+  // disposed on the way out), and bloom's gate is told while it draws.
+  const stepFlash = (opacity, idx, store, tm) => {
+    const mesh = flashMeshRef.current;
+    const p = idx >= 0 ? store.curPos[idx] : null;
+    if (!(opacity > 0) || !p || !mesh) {
+      if (mesh && mesh.visible) mesh.visible = false;
+      if (flashResRef.current) disposeFlash();
+      return;
+    }
+    if (!flashResRef.current) {
+      flashResRef.current = allocFlash();
+      mesh.geometry = flashResRef.current.geo;
+      mesh.material = flashResRef.current.mat;
+    }
+    sceneRefs.postfx.flash = true;
+    mesh.visible = true;
+    mesh.renderOrder = FLASH_ORDER;
+    mesh.position.set(p[0], p[1], p[2]);
+    mesh.scale.setScalar(flashScale(tm.radiusAt ? tm.radiusAt(idx) : 0));
+    flashResRef.current.mat.uniforms.uOpacity.value = opacity;
+  };
+  // Ends the flash and the burst at once (a skip, a scrub, an exit).
+  const clearMoment = (store, tm) => {
+    stepFlash(0, -1, store, tm);
+    burstRef.current.p = -1;
   };
   const stepPush = (detT, curPos, covidIdx) => {
     const tm = tmRef.current;
@@ -1049,23 +1075,10 @@ export default function TimeMachine({ camDist = 900 }) {
         const idx = s.idMap['covid-19'];
         if (idx !== undefined) {
           fireRipple(idx, COVID_EMBER);
-          // Carry-over D: the white-core flash rides the same cue as the ring.
-          // disposeFlash() first: a re-fired shockwave (a harness seek that
-          // replays this cue) before the previous flash's 12 frames finished
-          // must not leak the earlier geometry/material.
-          disposeFlash();
-          flashResRef.current = allocFlash();
-          const mesh = flashMeshRef.current;
-          if (mesh) { mesh.geometry = flashResRef.current.geo; mesh.material = flashResRef.current.mat; }
-          flashRef.current.idx = idx;
-          flashRef.current.t0 = nowRef.current;
-          sceneRefs.postfx.flash = true;
-          // The burst of motes: not on the phone tier (no particles there) and
-          // not under reduced motion (held frames).
-          if (TIER !== 'LOW' && !reduced) {
-            burstRef.current.idx = idx;
-            burstRef.current.t0 = nowRef.current;
-          }
+          // The white-core flash, the burst and the push are not started here:
+          // they are functions of the tour clock past this cue's time
+          // (detonationMoment, read every tour frame below), so a seek that
+          // holds a tour time shows exactly what playback shows at it.
         }
         // The muffled 2020 boom (DIRECTION section 5, moment 4): smaller than
         // the thesis ignition, history rhymes but does not shout.
@@ -1500,44 +1513,12 @@ export default function TimeMachine({ camDist = 900 }) {
     const nowMs = state.clock.getElapsedTime() * 1000;
     tm.clockMs = nowMs;
 
-    nowRef.current = state.clock.getElapsedTime();
-
     // Outside the tour the 2020 moment owns nothing: no push, no subject, and
     // a live flash or burst (a skip, a scrub, an exit mid-moment) ends now.
     if (tmPhase !== 'tour') {
       clearPush();
+      clearMoment(store, tm);
       tm.subjectIdx = -1;
-      burstRef.current.t0 = -1;
-      if (flashRef.current.t0 >= 0) flashRef.current.t0 = nowRef.current - 1;
-    }
-
-    // Carry-over D, stage 4: the flash runs 200 ms on the clock, independent
-    // of the tour's pause, so a held frame still lets it play out and end.
-    const fl = flashRef.current;
-    if (fl.t0 >= 0) {
-      const ms = (nowRef.current - fl.t0) * 1000;
-      const mesh = flashMeshRef.current;
-      if (ms >= FLASH.ms) {
-        // Over: the flash has no further use for its geometry and material
-        // until the next shockwave cue allocates a fresh pair.
-        fl.t0 = -1;
-        if (mesh) mesh.visible = false;
-        disposeFlash();
-      } else {
-        sceneRefs.postfx.flash = true;
-        const p = store.curPos[fl.idx];
-        const res = flashResRef.current;
-        if (mesh && p && res) {
-          mesh.visible = true;
-          mesh.renderOrder = FLASH_ORDER;
-          mesh.position.set(p[0], p[1], p[2]);
-          const r0 = tm.radiusAt ? tm.radiusAt(fl.idx) : 2;
-          mesh.scale.setScalar(Math.max(FLASH.minScale, r0 * FLASH.radii));
-          res.mat.uniforms.uOpacity.value = flashAt(ms);
-        }
-      }
-    } else if (flashMeshRef.current && flashMeshRef.current.visible) {
-      flashMeshRef.current.visible = false;
     }
 
     // The exit choreography, run before anything else this frame: it owns the
@@ -1698,8 +1679,8 @@ export default function TimeMachine({ camDist = 900 }) {
       if (store.tmSkipRequested) {
         tm.targetYear = Math.round(tm.yearFloat);
         clearPush();
+        clearMoment(store, tm);
         tm.subjectIdx = -1;
-        burstRef.current.t0 = -1;
         beginExit(clock);
         useStore.getState().tmExitSkip();
         return;
@@ -1712,7 +1693,17 @@ export default function TimeMachine({ camDist = 900 }) {
         const si = sid ? store.idMap[sid] : undefined;
         tm.subjectIdx = si !== undefined ? si : -1;
       }
-      stepPush(r.detAt >= 0 ? t - r.detAt : -1, store.curPos, r.covidIdx != null ? r.covidIdx : -1);
+      // The 2020 moment, all three parts off one reading of the tour clock.
+      {
+        const m = detonationMoment(t, r.detAt, momentRef.current);
+        const ci = r.covidIdx != null ? r.covidIdx : -1;
+        stepPush(m.detT, store.curPos, ci);
+        stepFlash(m.flash, ci, store, tm);
+        // The burst: not on the phone tier (no particles there) and not under
+        // reduced motion (held frames).
+        burstRef.current.idx = ci;
+        burstRef.current.p = TIER !== 'LOW' && !reducedRef.current ? m.burst : -1;
+      }
 
       if (r.paused != null) { tm.rate = 0; return; }
 

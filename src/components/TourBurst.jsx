@@ -6,8 +6,9 @@
 // own material, visible (one draw call) only while it flies; nothing on the
 // phone tier, where there are no particles.
 //
-// TimeMachine.jsx stamps `burstRef.current = { idx, t0 }` (t0 the clock in
-// seconds, -1 for none) on the shockwave cue; this reads it every frame.
+// TimeMachine.jsx writes `burstRef.current = { idx, p }` every frame: p is the
+// flight's progress 0..1 off the tour clock (detonationMoment), -1 for none,
+// so a held tour time holds the burst too.
 import { useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -146,9 +147,8 @@ export default function TourBurst({ burstRef, count }) {
     if (!points) return;
     const b = burstRef.current;
     const frame = sceneRefs.nodeFrame;
-    const p = b.t0 >= 0 ? (state.clock.getElapsedTime() - b.t0) / BURST.dur : -1;
-    if (!frame || !(p >= 0) || p >= 1 || sceneRefs.load.level >= 2) {
-      if (p >= 1) b.t0 = -1;
+    const p = b.p;
+    if (!frame || !(p >= 0) || p >= 1 || b.idx < 0 || sceneRefs.load.level >= 2) {
       if (points.visible) points.visible = false;
       return;
     }
