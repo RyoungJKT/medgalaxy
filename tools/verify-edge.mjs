@@ -10,7 +10,9 @@
 // modules, imported through Vite, over the store's diseases. The stops are
 // worked out a second time here by their written rule (rank by research
 // papers; the centre; the inner and the outer half's most deadly disease with
-// a worldwide death count, the opening film's hero skipped; the last rank),
+// a worldwide death count, the opening film's hero skipped; the last rank);
+// only the hero itself is taken from the story's module (edgeStory.js
+// filmHero, the disease the film flies to),
 // the script and its cues from src/utils/edgeStory.js (edgeTimeline,
 // edgeCues), the names and descriptions from src/content/plainWords.js
 // (plainName, glossOf), the numbers from the data through the site's own
@@ -44,7 +46,8 @@
 //   names    held by __minute.seek at moments of every shot: at each stop (three
 //            moments in its hold) the stop is the subject (state().labels),
 //            its name (plainName) and its description (glossOf) are on screen
-//            beside its sphere (the name's box within max(40 px, a quarter of
+//            and visible (the opacity of the name, of the layer and of every
+//            element above them, multiplied, 0.5 or more) beside its sphere (the name's box within max(40 px, a quarter of
 //            the sphere's drawn radius) of the sphere's disc), inside the
 //            frame, not meeting the caption block; at the look back (four
 //            moments) the four stops' names are pinned and on screen, except,
@@ -71,16 +74,19 @@
 //                       the edge plays on, the "Play one minute" button is
 //                       not on screen); then Escape
 //   reduced  prefers-reduced-motion (its own browser), in windows of real
-//            playback: no motion inside any held frame (the camera, or the
-//            camera less the drift of the sphere a stop's hold rides, moves
-//            less than 0.5 over the window); each place change (the
+//            playback: no motion inside any held frame (each hold played
+//            whole, from just after its dip to just before the next, in
+//            windows of at most 1 s: the camera, or the camera less the drift
+//            of the sphere a stop's hold rides, moves less than 0.5 over all
+//            of it); each place change (the
 //            times of the plan's held frames: each stop's seat, the look
 //            back, home) is one jump on the dip's darkest frame (within one
 //            frame of its peak, the sheet at 0.8 or more); the distinct poses
 //            seen are exactly the plan's (the press, each stop, the look back,
 //            home); Escape, then rest
 //   phone    only with --mobile (exit 2 without it): TIER is 'LOW', no
-//            composer (no bloom), and the captions are the desktop's
+//            composer (no bloom), and the script has captions (play, run with
+//            --mobile, checks the phone shows exactly them)
 //   home     the three buttons of the home band ([data-mg-start] tour, minute
 //            and edge) are on screen inside the frame and none meets the hint
 //            chips ([data-hint-chips], each chip) or the legend ([data-legend])
@@ -138,6 +144,9 @@ const browsers = [];
 async function openHome({ reduced = false } = {}) {
   const br = await puppeteer.launch({
     executablePath: CHROME, headless: 'new',
+    // Above every in-page wait of this script (the play's own guard is the
+    // story's length plus 30 s), so a check prints its own FAIL first.
+    protocolTimeout: 600000,
     args: [`--window-size=${VIEW.width},${VIEW.height}`, '--use-gl=angle'],
   });
   browsers.push(br);
@@ -164,7 +173,11 @@ async function openHome({ reduced = false } = {}) {
     const order = D.map((d, i) => i).sort((a, b) => D[b].papers - D[a].papers || a - b);
     const rankOf = new Map(order.map((i, k) => [i, k + 1]));
     const isGlobal = (i) => ls.ringGroup(D[i]) === ls.GROUP.GLOBAL;
-    const hero = ms.minuteSubjects(D).hero;
+    // The film's hero is the one input taken from the story's module: the
+    // disease the opening film flies to (filmHero: its fixed id, the
+    // largest worldwide death count only when that id is missing). The
+    // ranking, the halves and the skip rule are worked out here.
+    const hero = es.filmHero(D, window._store.getState().idMap);
     const half = Math.floor(n / 2);
     const first = order[0], last = n > 1 ? order[n - 1] : -1;
     const most = (from, to, skip) => {
@@ -312,7 +325,8 @@ async function play(page) {
   await settleHome(page);
   const ok = await page.evaluate(() => { const b = document.querySelector('[data-mg-start="edge"]'); if (!b) return false; b.click(); return true; });
   if (!ok) { check('play: the "Fly to the edge" button is on home', false); return; }
-  const r = await page.evaluate(() => new Promise((res) => {
+  const guardS = ve.T.end + 30;
+  const r = await page.evaluate((guardS) => new Promise((res) => {
     const sc = window.__scene, M = window.__veMinute;
     const caps = [], dom = [], morph = [];
     let startAt = null, endAt = null, lastCap = 'unset', lastDom = null, lastMorph = 'unset', frames = 0, end = null;
@@ -340,7 +354,9 @@ async function play(page) {
         const mv = mo == null ? null : Math.round(mo * 100) / 100;
         if (mv !== lastMorph) { lastMorph = mv; morph.push([t, mv]); }
       }
-      const stuck = startAt == null ? now - t00 > 10000 : now - startAt > 200000;
+      // Never started within 10 s, or still running 30 s past its end: the
+      // check's own FAIL (the browser's protocol timeout is set well above).
+      const stuck = startAt == null ? now - t00 > 10000 : now - startAt > guardS * 1000;
       if (endAt != null || stuck) {
         res({ ms: endAt == null ? null : endAt - startAt, started: startAt != null, caps, dom, morph, frames, end, kindBad, sawT });
         return;
@@ -348,7 +364,7 @@ async function play(page) {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }));
+  }), guardS);
   if (!r.started) { check('play: the story started after the press', false, 'useMinute.active never went true within 10 s'); return; }
   const T = ve.T;
   check('play length: start to end is the story\'s end within 0.2 s, and the story is "edge" all through',
@@ -364,7 +380,8 @@ async function play(page) {
   const got = r.caps.filter((c, k) => !(k === 0 && c[1] === 'null'));
   const gotCut = got.length > exp.length && got[got.length - 1][1] === 'null' ? got.slice(0, exp.length) : got;
   let capBad = null;
-  if (gotCut.length !== exp.length) capBad = `${gotCut.length} caption changes, expected ${exp.length}`;
+  if (!exp.length || !gotCut.length) capBad = `${exp.length} captions expected, ${gotCut.length} seen`;
+  else if (gotCut.length !== exp.length) capBad = `${gotCut.length} caption changes, expected ${exp.length}`;
   else for (let k = 0; k < exp.length; k++) {
     if (gotCut[k][1] !== exp[k][1]) { capBad = `#${k + 1} reads ${gotCut[k][1]}, expected ${exp[k][1]}`; break; }
     if (Math.abs(gotCut[k][0] - exp[k][0]) > 0.25) { capBad = `#${k + 1} at ${gotCut[k][0].toFixed(2)} s, cue ${exp[k][0]} s`; break; }
@@ -412,10 +429,14 @@ async function play(page) {
   const rise = r.morph.find(([t, x]) => x != null && x > 0.02);
   const full = r.morph.find(([t, x]) => x != null && x >= 0.98);
   const drop = full ? r.morph.find(([t, x]) => t > full[0] && (x == null || x < 0.98)) : null;
+  // Back at the research-paper sizes by the end (the last value read while
+  // the story ran: null, the visitor's own sizes, or 0.02 at most).
+  const atEnd = r.morph.length ? r.morph[r.morph.length - 1][1] : null;
   const okSizes = !early.length && !!rise && rise[0] >= T.lookSeat && rise[0] >= T.morph0 - 0.05
-    && !!full && full[0] <= T.pull0 + 0.05 && (!drop || drop[0] >= T.pull0 - 0.05) && (mv(T.pull0 - 0.2) ?? 0) >= 0.98;
-  check('play sizes: research-paper sizes until the look back, deaths sizes inside it, back only on the flight home', okSizes,
-    `look back ${T.lookSeat.toFixed(2)} to ${T.pull0.toFixed(2)} s (morph ${T.morph0.toFixed(2)} to ${T.morph1.toFixed(2)}); ${early.length ? `changed early at ${early[0][0].toFixed(2)} s (${early[0][1]})` : 'unchanged before'}; rise ${rise ? rise[0].toFixed(2) : '-'} s, whole ${full ? full[0].toFixed(2) : '-'} s, back from ${drop ? drop[0].toFixed(2) : '-'} s`);
+    && !!full && full[0] <= T.pull0 + 0.05 && (!drop || drop[0] >= T.pull0 - 0.05) && (mv(T.pull0 - 0.2) ?? 0) >= 0.98
+    && (atEnd == null || atEnd <= 0.02);
+  check('play sizes: research-paper sizes until the look back, deaths sizes inside it, back only on the flight home and back by the end', okSizes,
+    `look back ${T.lookSeat.toFixed(2)} to ${T.pull0.toFixed(2)} s (morph ${T.morph0.toFixed(2)} to ${T.morph1.toFixed(2)}); ${early.length ? `changed early at ${early[0][0].toFixed(2)} s (${early[0][1]})` : 'unchanged before'}; rise ${rise ? rise[0].toFixed(2) : '-'} s, whole ${full ? full[0].toFixed(2) : '-'} s, back from ${drop ? drop[0].toFixed(2) : '-'} s, ${atEnd == null ? 'the visitor\'s own sizes' : atEnd} at the end`);
 }
 
 // ── names ──
@@ -423,16 +444,34 @@ const NAMES = `(() => {
   const n = window.__ve.n;
   const layer = [...document.querySelectorAll('div')].find((d) => d.children.length === n && /pointer-events-none/.test(d.className) && /inset-0/.test(d.className));
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
-  const out = { layer: !!layer, faded: layer ? Number(getComputedStyle(layer).opacity) < 0.5 : true, shown: [] };
+  // How visible an element is: the product of the computed opacity of it and
+  // every element above it (0 when any is hidden). The layer's chain is read
+  // once; a name counts as on screen only when its own chain is 0.5 or more.
+  const opOf = (el, stop) => {
+    let a = 1;
+    for (let e = el; e && e !== stop; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.visibility === 'hidden' || cs.display === 'none') return 0;
+      a *= Number(cs.opacity);
+    }
+    return a;
+  };
+  const layerOp = layer ? opOf(layer, null) : 0;
+  const out = { layer: !!layer, layerOp, faded: layerOp < 0.5, shown: [] };
   if (layer) {
     for (let i = 0; i < layer.children.length; i++) {
       const el = layer.children[i];
       if (el.style.display === 'none' || Number(el.style.opacity || 1) <= 0) continue;
       const b = box(el);
       if (!(b.r > b.l) || b.r < 0 || b.l > innerWidth || b.b < 0 || b.t > innerHeight) continue;
+      const nm = el.children[0] || el;
       const g = el.children[1];
+      const op = layerOp * opOf(nm, layer);
+      const gop = g ? layerOp * opOf(g, layer) : 0;
       const gloss = g && g.style.display !== 'none' ? g.textContent.trim() : null;
-      out.shown.push({ i, name: el.children[0] ? el.children[0].textContent.trim() : el.textContent.trim(), gloss, box: b });
+      // Every box drawn counts for the caption overlap; vis and glossVis say
+      // whether a reader can see the name and its description.
+      out.shown.push({ i, name: nm.textContent.trim(), gloss, box: b, op, vis: op >= 0.5, glossVis: gloss != null && gop >= 0.5 });
     }
   }
   out.caption = box(document.querySelector('[data-mg-overture-caption]'));
@@ -500,6 +539,7 @@ async function names(page) {
       const subj = s.labels && s.labels.subject === st.i;
       if (!subj) bad.push(`${t} s: subject ${s.labels ? s.labels.subject : 'none'}`);
       if (!x) { bad.push(`${t} s: "${ve.names[st.i]}" not on screen`); continue; }
+      if (!x.vis || !x.glossVis) { bad.push(`${t} s: "${ve.names[st.i]}" drawn but not visible (opacity ${x.op.toFixed(2)}, the layer ${s.layerOp.toFixed(2)})`); continue; }
       if (x.name !== ve.names[st.i] || x.gloss !== ve.glosses[st.i]) bad.push(`${t} s: reads "${x.name}" / "${x.gloss}"`);
       const g = gapTo(x.box, sp);
       const room = Math.max(40, sp.rpx / 4);
@@ -523,13 +563,13 @@ async function names(page) {
     const inDeaths = t >= T.morph0;
     const missing = [], excused = [];
     S.forEach((st, k) => {
-      if (s.shown.some((x) => x.i === st.i && x.name === ve.names[st.i])) return;
+      if (s.shown.some((x) => x.i === st.i && x.vis && x.name === ve.names[st.i])) return;
       if (inDeaths && !ve.deathsSphere[k]) excused.push(`${ve.names[st.i]} (drawn radius ${s.spheres[k].r.toFixed(2)})`);
       else missing.push(ve.names[st.i]);
     });
     const pinsOk = s.labels && S.every((st, k) => s.labels.pinned.includes(st.i) || (inDeaths && !ve.deathsSphere[k]));
     check(`names the look back (${t} s${inDeaths ? ', deaths sizes' : ''}): the stops pinned and named on screen`, !missing.length && pinsOk,
-      `${missing.length ? `not on screen: ${missing.join(', ')}` : 'all on screen'}${excused.length ? `; no sphere in the deaths sizes: ${excused.join(', ')}` : ''}; pinned ${s.labels ? JSON.stringify(s.labels.pinned) : 'none'}; ${s.shown.length} names`);
+      `${missing.length ? `not visible on screen: ${missing.join(', ')} (the layer's opacity ${s.layerOp.toFixed(2)})` : 'all on screen'}${excused.length ? `; no sphere in the deaths sizes: ${excused.join(', ')}` : ''}; pinned ${s.labels ? JSON.stringify(s.labels.pinned) : 'none'}; ${s.shown.length} names`);
   }
   // The flight home: no names left on the caption either.
   overlap('the flight home', await namesAt(page, r2((T.pull0 + T.pull1) / 2)));
@@ -699,14 +739,24 @@ async function reducedCheck() {
   const bounds = [0, ...places, T.end];
   const seen = [{ raw: [...fromPose, -1], still: [...fromPose, -1] }];
   const holdBad = [], jumpBad = [], jumps = [], holdNotes = [];
+  // The whole of each hold, from just after its dip to just before the next,
+  // played in windows of at most 1 s; the spread is taken over all the
+  // frames of the hold, so a drift that starts late in it is seen.
+  const BOUND = 0.5;
+  let windows = 0;
   for (let k = 0; k < bounds.length - 1; k++) {
-    const a = bounds[k] + 0.4, z = Math.min(bounds[k + 1] - 0.4, a + 1);
+    const a = bounds[k] + 0.4, z = bounds[k + 1] - 0.4;
     if (z <= a) continue;
-    const r = await windowRun(a, z);
-    r.raw.forEach((p, j) => seen.push({ raw: p, still: r.still[j] }));
-    const sr = spread(r.raw), ss = spread(r.still);
-    holdNotes.push(`${a.toFixed(1)} s: ${Math.min(sr, ss).toFixed(2)}`);
-    if (Math.min(sr, ss) > 0.5) holdBad.push(`${a.toFixed(1)} to ${z.toFixed(1)} s: the camera moved ${sr.toFixed(2)} (${ss.toFixed(2)} less its sphere's drift)`);
+    const raw = [], still = [];
+    for (let w0 = a; w0 < z - 1e-6; w0 += 1) {
+      const r = await windowRun(w0, Math.min(z, w0 + 1));
+      windows++;
+      r.raw.forEach((p, j) => seen.push({ raw: p, still: r.still[j] }));
+      raw.push(...r.raw); still.push(...r.still);
+    }
+    const sr = spread(raw), ss = spread(still);
+    holdNotes.push(`${a.toFixed(1)} to ${z.toFixed(1)} s: ${Math.min(sr, ss).toFixed(2)}`);
+    if (Math.min(sr, ss) > BOUND) holdBad.push(`${a.toFixed(1)} to ${z.toFixed(1)} s: the camera moved ${sr.toFixed(2)} (${ss.toFixed(2)} less its sphere's drift)`);
   }
   for (const c of places) {
     const r = await windowRun(c - 0.8, Math.min(T.end - 0.05, c + 0.8));
@@ -718,7 +768,8 @@ async function reducedCheck() {
     jumps.push(`${c.toFixed(2)} s: dip ${m ? m.dip.toFixed(2) : '-'} at the jump, peak ${peak.toFixed(2)}`);
     if (!okJ) jumpBad.push(`${c.toFixed(2)} s: ${r.moves.length} moves${r.moves.length ? ` (dip ${r.moves.map((x) => x.dip.toFixed(2)).join(', ')}, peak ${peak.toFixed(2)} ${m ? Math.abs(m.k - peakK) : '-'} frames away)` : ''}`);
   }
-  check('reduced: no motion inside any of the held frames (a stop\'s hold may ride its sphere\'s drift)', !holdBad.length, holdBad.join('; ') || `${bounds.length - 1} holds; the largest move in each: ${holdNotes.join(', ')}`);
+  check('reduced: no motion inside any of the held frames, each sampled whole (a stop\'s hold may ride its sphere\'s drift)', !holdBad.length,
+    `${holdBad.join('; ') || `${bounds.length - 1} holds in ${windows} windows; the largest move in each: ${holdNotes.join(', ')}`}; bound ${BOUND} (the home distance is ${base.dist.toFixed(0)})`);
   check('reduced: each place change is one jump on the dip\'s darkest frame (0.8 or more)', !jumpBad.length, jumpBad.join('; ') || jumps.join('; '));
   const known = (x) => expDistinct.some((q) => near(x.raw, q) || near(x.still, q));
   const unknown = seen.filter((x) => !known(x));
@@ -739,7 +790,7 @@ async function reducedCheck() {
 // ── phone ──
 async function phone(page) {
   const r = await page.evaluate(() => ({ tier: window.__ve.tier, composer: !!window.__scene.composer, captions: window.__ve.captions.length }));
-  check('phone: the LOW tier, no composer, the same script as the desktop', r.tier === 'LOW' && !r.composer && r.captions > 0, JSON.stringify(r));
+  check('phone: the LOW tier, no composer (no bloom), and a script with captions (the play check compares what the phone shows with it)', r.tier === 'LOW' && !r.composer && r.captions > 0, JSON.stringify(r));
 }
 
 // ── home ──

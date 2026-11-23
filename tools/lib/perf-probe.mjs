@@ -15,7 +15,7 @@ export const PROBE = `(() => {
     cb: [],                                     // per frame: composer input buffer [w, h], or null
     mn: [],                                     // per frame: window.__scene.story.on (a cinematic story plays)
     sk: [],                                     // per frame: which one, 'minute' or 'edge' (null when none)
-    kind: null,                                 // the story last started from its home button (data-mg-start)
+    kind: null,                                 // the story started from its home button (data-mg-start), cleared when it ends
     levels: [],                                 // [time, level] per change of __scene.load.level
     programs: [],                               // createProgram call times
     rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
@@ -82,7 +82,7 @@ export const PROBE = `(() => {
     st.subscribe((s) => read(s));
   };
   const raf = window.requestAnimationFrame.bind(window);
-  let lastT = 0, frameJs = 0, lastLevel;
+  let lastT = 0, frameJs = 0, lastLevel, lastOn = false;
   // Read after the frame has rendered: the composer's buffer that frame drew
   // into, and the load level it ran at.
   const readScene = () => {
@@ -96,7 +96,13 @@ export const PROBE = `(() => {
   window.requestAnimationFrame = (cb) => raf((t) => {
     if (t !== lastT) {
       if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); P.cb.push(readScene());
-        const sc = window.__scene; const on = !!(sc && sc.story && sc.story.on); P.mn.push(on); P.sk.push(on ? (P.kind || 'minute') : null); }
+        const sc = window.__scene; const on = !!(sc && sc.story && sc.story.on); P.mn.push(on); P.sk.push(on ? (P.kind || 'minute') : null);
+        // The story ended: its kind goes with it, so a story started any
+        // other way (a seek, a store call) reads as the minute, not as the
+        // last button pressed. Cleared on the end only: between a press and
+        // the story's first frame the kind must stay.
+        if (lastOn && !on) P.kind = null;
+        lastOn = on; }
       lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
       if (!P.hooked) hook();
     }

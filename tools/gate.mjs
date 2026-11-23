@@ -1,7 +1,7 @@
 // tools/gate.mjs
 // One command for the whole gate: the unit suite, every browser check, then
-// the build and its size check. Steps run strictly one at a time: 26 in all
-// (the suite, 24 browser steps, the build); --list prints their names.
+// the build and its size check. Steps run strictly one at a time; --list
+// prints their names, and the summary line counts them.
 //
 //   node tools/gate.mjs [--port 5293] [--only a,b] [--skip-build] [--list]
 //

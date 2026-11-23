@@ -245,7 +245,7 @@ async function begin() {
     if (!b) throw new Error('no "Play one minute" button on home');
     b.click();
     await poll(() => window.__scene.story && window.__scene.story.on, 50, 10000, 'One minute starting');
-    // The story with its prologue is about 94 s; 150 s leaves room.
+    // 150 s leaves room for the story's length with its prologue (about 95 s), which follows the data.
     await poll(() => !window.__scene.story.on, 250, 150000, 'the end of One minute');
     await wait(2000);
   }
@@ -260,7 +260,7 @@ async function begin() {
     await poll(() => !(window.__scene.story && window.__scene.story.on) && !!document.querySelector('[data-mg-start="edge"]'), 100, 20000, 'the "Fly to the edge" button on home');
     document.querySelector('[data-mg-start="edge"]').click();
     await poll(() => window.__scene.story && window.__scene.story.on, 50, 10000, 'To the edge starting');
-    // The story is about 74 s; 150 s leaves room.
+    // 150 s leaves room for the story's length (about 80 s), which follows the data.
     await poll(() => !window.__scene.story.on, 250, 150000, 'the end of To the edge');
     await wait(2000);
   }
