@@ -10,10 +10,13 @@
 // purpose, so bloom rests only at home with nothing selected, in the Time
 // Machine (outside the 2020 white-core flash) and in the film before the
 // burn. `s` is the store state; `fx` carries `ignite` (sceneRefs.fx.ignite)
-// and `flash` (sceneRefs.postfx.flash, true while TimeMachine's flash draws).
+// and `flash` (sceneRefs.postfx.flash, true while TimeMachine's flash draws),
+// and `litMax` (sceneRefs.story.litMax while the story is on, else 0: the
+// story's ignition is the only thing it adds above the threshold).
 export function bloomWanted(s, fx) {
   return (
     (!!fx && fx.ignite > 0.001) ||
+    (!!fx && fx.litMax > 0.001) ||
     (!!fx && !!fx.flash) ||
     // 'complete' counts as idle, the same test every supernova consumer uses
     // (GlowSprites, HighlightSystem, SupernovaDust): it draws nothing, and a

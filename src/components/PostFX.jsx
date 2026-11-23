@@ -34,7 +34,7 @@ export default function PostFX() {
   const bloomRef = useRef();
   const bloomLatch = useRef(null);
   if (!bloomLatch.current) bloomLatch.current = createBloomLatch();
-  const gateIn = useRef({ ignite: 0, flash: false });
+  const gateIn = useRef({ ignite: 0, flash: false, litMax: 0 });
   const gl = useThree((st) => st.gl);
 
   // Development aid for tools/scan-bloom.mjs: the largest colour value in the
@@ -102,6 +102,8 @@ export default function PostFX() {
     const gin = gateIn.current;
     gin.ignite = sceneRefs.fx.ignite;
     gin.flash = !!pfx.flash;
+    const story = sceneRefs.story;
+    gin.litMax = story.on ? story.litMax : 0;
     const bloomGate = bloomLatch.current.step(bloomWanted(useStore.getState(), gin), state.clock.elapsedTime);
     // forceBloom: harness only (tools/scan-bloom.mjs --always), keeps bloom
     // rendering so bloomPeak() stays meaningful while the gate is recorded.

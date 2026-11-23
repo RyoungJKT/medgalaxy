@@ -52,6 +52,7 @@ export default function DataParticles() {
         uPxRatio: { value: 1 },
         uFilm: { value: 0 },
         uDesat: { value: 0 },
+        uStory: { value: 0 },
         uMotes: { value: 1 },
         uEmbers: { value: 1 },
         uProbe: { value: 0 },
@@ -108,6 +109,7 @@ export default function DataParticles() {
     u.uPxRatio.value = ratio;
     u.uFilm.value = useStore.getState().overtureActive ? 1 : 0;
     u.uDesat.value = fx.desat;
+    u.uStory.value = sceneRefs.story.on ? 1 : 0;
     u.uHazeNear.value = haze.near;
     u.uHazeFar.value = haze.far;
     u.uHazeOn.value = haze.on ? 1 : 0;

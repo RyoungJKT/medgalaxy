@@ -3,6 +3,8 @@
 // frame comes from the node frame (src/utils/nodeFrame.js):
 //   row 0: x, y, z, r      centre and the radius the sphere is drawn with
 //   row 1: deaths, ring, show, dim
+//   row 3: flash, spark, lit   (a spark, one new paper, swells the ring by up
+//                              to SPARK_SWELL and widens its line by 1 px)
 // The quad sits at the centre's depth, so the ring's outline on screen is
 // the papers sphere's outline, but every fragment takes the depth of the
 // sphere's nearest point: the line lies on its own sphere's face, in front of
@@ -26,11 +28,19 @@ varying float vDashed;
 varying float vDashN;
 varying float vAlpha;
 varying float vHaze;
+varying float vSpark;
+varying float vLineW;
+
+const float SPARK_SWELL = 0.15;
 
 void main() {
   int i = int(aNode + 0.5);
   vec4 c = texelFetch(uNodes, ivec2(i, 0), 0);
   vec4 s = texelFetch(uNodes, ivec2(i, 1), 0);
+  float spark = clamp(texelFetch(uNodes, ivec2(i, 3), 0).y, 0.0, 1.0);
+  vSpark = spark;
+  vLineW = uLineW + spark * uPixelRatio;
+  float ringR = aRingR * (1.0 + SPARK_SWELL * spark);
   float a = s.y * s.z * s.w;
   vAlpha = a;
   if (a < 0.002) {
@@ -42,12 +52,12 @@ void main() {
   float depth = max(-mv.z, 1e-3);
   // World units per device pixel at the centre's depth.
   float pxW = 2.0 * depth / (projectionMatrix[1][1] * uBufferH);
-  vec2 off = position.xy * (aRingR + (uLineW + 3.0) * pxW);
+  vec2 off = position.xy * (ringR + (vLineW + 3.0) * pxW);
   vLocal = off;
-  vRingR = aRingR;
+  vRingR = ringR;
   vDashed = aDashed;
   // Dashes keep their length on screen: as many as fit one period each.
-  float ringCss = aRingR / pxW / uPixelRatio;
+  float ringCss = ringR / pxW / uPixelRatio;
   vDashN = clamp(6.2831853 * ringCss / uDashPx, 8.0, 48.0);
 
   vec4 clip = projectionMatrix * vec4(mv.xy + off, mv.z, 1.0);

@@ -46,20 +46,29 @@ const WHITE = hexToLinear(WHITE_HOT);
 const unit = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 const lerp = (a, b, t) => a + (b - a) * t;
 
+// The story's flash (one death): toward ember red at 0.84 of full, the same
+// colour and cap as the shaders' FLASH_RED, so no channel passes 0.85.
+export const FLASH_RED = { r: 1.0 * 0.84, g: 0.23 * 0.84, b: 0.08 * 0.84 };
+
 /**
  * @param {{r:number,g:number,b:number}} c  the node's colour before ignition (0..1 channels)
  * @param {number} weight  the node's ignite weight (igniteWeights)
  * @param {number} ignite  sceneRefs.fx.ignite
  * @param {number} pulse   sceneRefs.fx.pulse
  * @param {{r:number,g:number,b:number}} [out]  written and returned (defaults to a new object)
+ * @param {number} [lit]   the story's ignition of this node (sceneRefs.story.lit), 0..1:
+ *   the shaders' rule ig = max(heroMask * ignite, lit); the pulse lifts the hero only
  */
-export function igniteColor(c, weight, ignite, pulse, out = { r: 0, g: 0, b: 0 }) {
-  const ig = unit(ignite);
-  if (!(weight >= HERO_W) || ig <= 0.001) {
+export function igniteColor(c, weight, ignite, pulse, out = { r: 0, g: 0, b: 0 }, lit = 0) {
+  const hero = weight >= HERO_W;
+  const igHero = hero ? unit(ignite) : 0;
+  const igLit = unit(lit);
+  const ig = igHero > igLit ? igHero : igLit;
+  if (ig <= 0.001) {
     out.r = c.r; out.g = c.g; out.b = c.b;
     return out;
   }
-  const p = unit(pulse);
+  const p = hero ? unit(pulse) : 0;
   const igEff = ig * (IG_REST + (IG_PEAK - IG_REST) * p);
   const w = igEff * igEff * igEff;
   // Between pulses the ignited hero rests at HERO_REST; the scale is 1 at ignite 0.
@@ -68,5 +77,14 @@ export function igniteColor(c, weight, ignite, pulse, out = { r: 0, g: 0, b: 0 }
     const ember = lerp(unit(c[ch]), EMBER[ch], igEff);
     out[ch] = lerp(ember, WHITE[ch], w) * k;
   }
+  return out;
+}
+
+// The flash on a flat instance colour: c toward FLASH_RED by `flash` (0..1).
+export function flashColor(c, flash, out = { r: 0, g: 0, b: 0 }) {
+  const f = unit(flash);
+  out.r = lerp(c.r, FLASH_RED.r, f);
+  out.g = lerp(c.g, FLASH_RED.g, f);
+  out.b = lerp(c.b, FLASH_RED.b, f);
   return out;
 }

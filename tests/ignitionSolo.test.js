@@ -24,8 +24,11 @@ describe('only the hero takes the ignition (shaders)', () => {
         expect(c).toMatch(/float\s+heroMask\s*=\s*step\(\s*0\.999\s*,\s*vIgnite\s*\)\s*;/);
       });
 
-      it('the ignition amount is the mask times the clamped ignite, as a product', () => {
-        expect(c).toMatch(/float\s+ig\s*=\s*heroMask\s*\*\s*clamp\(\s*igniteAmount\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
+      it('the ignition amount is the mask times the clamped ignite, or the story\'s lit, whichever is larger', () => {
+        // The hero's term is still the mask times the clamped ignite, as a
+        // product; the story's per-sphere lit (0 outside it) is the only other
+        // way in (tests/storyChannels.test.js).
+        expect(c).toMatch(/float\s+ig\s*=\s*max\(\s*heroMask\s*\*\s*clamp\(\s*igniteAmount\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*,\s*clamp\(\s*vLit\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*\)\s*;/);
       });
 
       it('reads the ignite weight exactly once (no second vIgnite term elsewhere)', () => {
@@ -50,8 +53,8 @@ describe('only the hero takes the ignition (shaders)', () => {
         expect(+peak[1]).toBeGreaterThan(+rest[1]);
         expect(+peak[1]).toBeLessThan(1);    // part of the way, never the full white burn
         expect(+peak[1]).toBe(IG_PEAK);      // the phone tier lifts by the same constant
-        const m = c.match(/float\s+(\w+)\s*=\s*clamp\(\s*heroPulse\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
-        expect(m, 'a variable assigned from clamp(heroPulse, 0.0, 1.0)').toBeTruthy();
+        const m = c.match(/float\s+(\w+)\s*=\s*heroMask\s*\*\s*clamp\(\s*heroPulse\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
+        expect(m, 'a variable assigned from heroMask * clamp(heroPulse, 0.0, 1.0): the pulse is the hero\'s alone').toBeTruthy();
         expect(c).toMatch(new RegExp(`float\\s+igEff\\s*=\\s*ig\\s*\\*\\s*\\(\\s*IG_REST\\s*\\+\\s*\\(\\s*IG_PEAK\\s*-\\s*IG_REST\\s*\\)\\s*\\*\\s*${m[1]}\\s*\\)\\s*;`));
         // The black-body temperature, the emissive gain and the mix all ride igEff.
         expect(c).toMatch(/float\s+temp\s*=\s*core\s*\*\s*igEff\s*;/);
@@ -63,8 +66,8 @@ describe('only the hero takes the ignition (shaders)', () => {
         const cap = c.match(/const\s+float\s+PULSE_CAP\s*=\s*([\d.]+)\s*;/);
         expect(cap, 'a PULSE_CAP constant').toBeTruthy();
         expect(+cap[1]).toBeLessThan(0.95); // under the bloom's soft knee (threshold 1.0, smoothing 0.05)
-        const m = c.match(/float\s+(\w+)\s*=\s*clamp\(\s*heroPulse\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
-        expect(m, 'a variable assigned from clamp(heroPulse, 0.0, 1.0)').toBeTruthy();
+        const m = c.match(/float\s+(\w+)\s*=\s*heroMask\s*\*\s*clamp\(\s*heroPulse\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/);
+        expect(m, 'a variable assigned from heroMask * clamp(heroPulse, 0.0, 1.0): the pulse is the hero\'s alone').toBeTruthy();
         const mul = new RegExp(`col\\s*=\\s*max\\(\\s*col\\s*,\\s*min\\(\\s*col\\s*\\*\\s*\\(\\s*1\\.0\\s*\\+\\s*PULSE_GAIN\\s*\\*\\s*${m[1]}\\s*\\*\\s*ig\\s*\\)\\s*,\\s*vec3\\(\\s*PULSE_CAP\\s*\\)\\s*\\)\\s*\\)\\s*;`);
         expect(c).toMatch(mul);
         // heroPulse is read nowhere else, so the clamp cannot be bypassed.

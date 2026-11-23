@@ -15,7 +15,7 @@ import { bakeCraterMap } from '../utils/craterMap';
 import { raySpheres } from '../utils/raySpheres';
 import { FLAGS } from '../utils/urlFlags';
 import { GROUP, ringGroup, ringVisibility, pickRadius } from '../utils/lookState';
-import { createNodeFrame, writeNode, writeNodeColor } from '../utils/nodeFrame';
+import { createNodeFrame, writeNode, writeNodeColor, packStory, clearStory } from '../utils/nodeFrame';
 import { hazeRange, fieldRadiusOf } from '../utils/haze';
 import plasmaVert from '../shaders/plasma.vert.glsl?raw';
 import plasmaFrag from '../shaders/plasma.frag.glsl?raw';
@@ -39,6 +39,10 @@ const CENTRE = new THREE.Vector3(0, 0, 0);
 // The presence fade of the whole field (row 1 `show` of the node frame):
 // seconds from 1 to 0 or back while the fly-in or the Time Machine owns it.
 const FIELD_FADE_S = 0.4;
+// The story's flash (one death) may swell its sphere by up to this fraction,
+// so a small, far, drained sphere still shows it (ember red stays the deaths
+// colour; the swell only gives it pixels).
+const FLASH_SWELL = 0.12;
 // Scratch for the sphere pick (pickSpheres below).
 const _pickInv = new THREE.Matrix4();
 const _pickRay = new THREE.Ray();
@@ -311,6 +315,15 @@ export default function DiseaseNodes() {
     };
   }, [nodeFrame]);
   const fieldFadeRef = useRef(1);
+  // The story's arrays, sized to this list so `on: true` plus values is all a
+  // driver (the engine, a harness) needs.
+  useEffect(() => {
+    const st = sceneRefs.story;
+    for (const k of ['flash', 'spark', 'lit']) {
+      if (!(st[k] instanceof Float32Array) || st[k].length !== count) st[k] = new Float32Array(count);
+    }
+  }, [count]);
+  const storyWasOn = useRef(false);
 
   const geo = useMemo(() => {
     const g = new THREE.SphereGeometry(1, mobDevice ? 16 : 32, mobDevice ? 16 : 32);
@@ -339,6 +352,13 @@ export default function DiseaseNodes() {
     const da = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
     da.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aDim', da);
+    // The self-playing story's (flash, lit) per sphere (sceneRefs.story),
+    // uploaded every frame while the story is on and once more, as zeros,
+    // when it stops; never otherwise. The phone tier's material does not read
+    // it (HighlightSystem paints the same rules onto instance colours).
+    const sa = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2);
+    sa.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aStory', sa);
     return g;
   }, [count, mobDevice, diseases, breathe]);
 
@@ -364,6 +384,7 @@ export default function DiseaseNodes() {
     desatAmount: { value: 0 },
     emberAmount: { value: 0 },
     heroPulse: { value: 0 },
+    litGain: { value: 1 },
   });
 
   const gl = useThree(s => s.gl);
@@ -466,6 +487,9 @@ export default function DiseaseNodes() {
       // assumed: only the film writes this channel, and a session that never
       // plays it must read 0, not undefined.
       mat.uniforms.heroPulse.value = fx.pulse ?? 0;
+      // The story's ignition gain, 1 whenever the story is off.
+      const st = sceneRefs.story;
+      mat.uniforms.litGain.value = st.on && st.litGain > 1 ? st.litGain : 1;
       // The fog is the stage: far nodes dissolve into the ground color, not
       // into black (Task 2, 2026-09-10 plan).
       if (mat.uniforms.fogColor.value.getHex() !== fx.ground) mat.uniforms.fogColor.value.setHex(fx.ground);
@@ -592,6 +616,26 @@ export default function DiseaseNodes() {
     const dimAttr = mesh.geometry.getAttribute('aDim');
     const dimArr = dimAttr ? dimAttr.array : null;
     let dimChanged = false;
+    const nodeOff = sceneRefs.nodeOffset;
+    const offOk = !!(nodeOff && nodeOff.length >= count * 3);
+    // The story's channels: packed into node frame row 3 and the sphere
+    // attribute (one small upload) while on; cleared once when it stops.
+    const story = sceneRefs.story;
+    const storyAttr = mesh.geometry.getAttribute('aStory');
+    const storyPairs = storyAttr ? storyAttr.array : null;
+    const storyOn = !!story.on;
+    if (storyOn) {
+      story.litMax = packStory(nodeFrame, story, storyPairs);
+      // The phone tier's material does not read the attribute: no upload.
+      if (storyAttr && !mobDevice) storyAttr.needsUpdate = true;
+      storyWasOn.current = true;
+    } else if (storyWasOn.current) {
+      clearStory(nodeFrame, storyPairs);
+      if (storyAttr && !mobDevice) storyAttr.needsUpdate = true;
+      story.litMax = 0;
+      storyWasOn.current = false;
+    }
+    const swellOn = storyOn && !!storyPairs;
 
     for (let i = 0; i < count; i++) {
       if (asmActive) {
@@ -601,6 +645,14 @@ export default function DiseaseNodes() {
       } else {
         _v3.set(curPos[i][0], curPos[i][1], curPos[i][2]);
         _q4.set(0, 0, 0, 1);
+      }
+      // sceneRefs.nodeOffset: a per-sphere shift written by another owner
+      // (the Time Machine's 2020 moment), added before the matrix and the node
+      // frame so rings, motes and labels follow. null costs one test a frame.
+      if (offOk) {
+        _v3.x += nodeOff[i * 3];
+        _v3.y += nodeOff[i * 3 + 1];
+        _v3.z += nodeOff[i * 3 + 2];
       }
       // The morph, evaluated here rather than through morphRadiusAt so the
       // eased progress `e` is kept: the same staggeredEase and the same blend,
@@ -621,9 +673,10 @@ export default function DiseaseNodes() {
       hoverScaleRef.current[i] = _spring[0];
       hoverVelRef.current[i] = _spring[1];
       const is = (asmActive ? asm.radius[i] : (scales ? scales[i] : 1)) * _spring[0];
-      const rr = bOn && i !== bSel
+      let rr = bOn && i !== bSel
         ? r * is * (1 + bAmp * Math.sin(bFreq[i] * bT + bPhase[i]))
         : r * is;
+      if (swellOn) rr *= 1 + FLASH_SWELL * storyPairs[i * 2];
       // The comet: local +Y is the travel axis (that is what _q4 was built
       // from), so the stretch goes on Y alone. It is exactly 1.000 by p = 0.92
       // and for every landed node, which makes this a sphere again before any

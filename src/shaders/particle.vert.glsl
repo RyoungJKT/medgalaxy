@@ -1,12 +1,13 @@
 // The counted particles: motes (papers) and embers (deaths), one draw call.
 // Every position comes from the node texture the sphere pass writes each
 // frame (src/utils/nodeFrame.js); the `position` attribute is unused.
-uniform sampler2D uNodes;   // count x 3: row 0 x, y, z, r; row 1 deaths, ring, show, dim; row 2 colour
+uniform sampler2D uNodes;   // count x 4: row 0 x, y, z, r; row 1 deaths, ring, show, dim; row 2 colour; row 3 flash, spark, lit
 uniform float uTime;        // seconds, held at 0 under reduced motion
 uniform float uScale;       // 0.5 * viewport height * applied pixel ratio
 uniform float uPxRatio;     // the applied pixel ratio
 uniform float uFilm;        // 1 while the opening film runs: no embers
 uniform float uDesat;       // the film's colour drain, 0..1
+uniform float uStory;       // 1 while the self-playing story is on (sceneRefs.story.on), else 0
 uniform float uMotes;       // 1, or 0 to leave the motes out (harness)
 uniform float uEmbers;      // 1, or 0 to leave the embers out (harness)
 uniform float uOnly;        // -1, or one disease's index to draw its particles alone (harness)
@@ -43,6 +44,17 @@ const float RISE_UP = 0.5;          // mix of outward and world up
 const float CAP = 0.84;             // strictly under the 0.85 limit: never bright enough to bloom
 const vec3 EMBER_COL = vec3(1.0, 0.23, 0.08) * 0.8; // plasma.frag.glsl's ember rim
 const float TAU = 6.28318530718;
+// The story (node frame row 3). A flash (one death) brightens a disease's
+// embers to ember red at the cap and grows them toward the size ceiling; a
+// spark (one new paper) turns its motes white at the cap and lifts them.
+const vec3 EMBER_FLASH = vec3(1.0, 0.23, 0.08) * CAP;
+const float FLASH_ALPHA = 2.5;      // ember alpha times up to this, then held to 1
+const float SPARK_ALPHA = 0.9;      // a sparking mote's alpha, before its tail fade
+const float SPARK_PX = 2.0;         // a sparking mote's CSS px
+// While the story is on the motes drain all the way with the spheres (fx.desat)
+// and dim to this fraction of their strength at a full drain, so the drained
+// field is graphite and the only colour is a flash, a spark or the ignition.
+const float MOTE_STORY_DIM = 0.35;
 
 vec3 sphereDir(float u, float y) {
   float a = u * TAU;
@@ -55,6 +67,8 @@ void main() {
   vec4 n0 = texelFetch(uNodes, ivec2(n, 0), 0);
   vec4 n1 = texelFetch(uNodes, ivec2(n, 1), 0);
   vec4 n2 = texelFetch(uNodes, ivec2(n, 2), 0);
+  vec4 n3 = texelFetch(uNodes, ivec2(n, 3), 0);
+  float flash = clamp(n3.x, 0.0, 1.0), spark = clamp(n3.y, 0.0, 1.0);
   vec3 centre = n0.xyz;
   float r = n0.w;
   float deaths = n1.x, show = n1.z, dim = n1.w;
@@ -75,7 +89,7 @@ void main() {
     wp = centre + d * shell;
     col = min(n2.rgb, vec3(CAP));
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(col, vec3(lum) * vec3(0.72, 0.78, 0.92), uDesat * 0.85);
+    col = mix(col, vec3(lum) * vec3(0.72, 0.78, 0.92), uDesat * mix(0.85, 1.0, uStory));
     // The instance colour already carries the highlight dimming; the alpha
     // takes it too, so a dimmed sphere's dust recedes with it rather than
     // standing as a dark speckle.
@@ -84,8 +98,12 @@ void main() {
     // for all of them), so the dust steps back smoothly with the view's size
     // change, for every disease alike.
     alpha = show * MOTE_ALPHA * (1.0 - TAIL_FADE * aSeed.z) * dim * uMotes
-          * mix(1.0, MORTALITY_DUST, deaths);
+          * mix(1.0, MORTALITY_DUST, deaths)
+          * mix(1.0, MOTE_STORY_DIM, uDesat * uStory);
     px = MOTE_PX;
+    col = mix(col, vec3(CAP), spark);
+    alpha = mix(alpha, show * SPARK_ALPHA * (1.0 - TAIL_FADE * aSeed.z) * dim * uMotes, spark);
+    px = mix(px, SPARK_PX, spark);
   } else {
     // An ember: born on the drawn surface (upper part of the sphere), rising
     // along a mix of outward and world up by half the radius plus 2 units
@@ -101,6 +119,9 @@ void main() {
     col = mix(col, vec3(lum) * vec3(0.72, 0.78, 0.92), uDesat * 0.85);
     alpha = deaths * show * dim * env * (1.0 - uFilm) * uEmbers;
     px = EMBER_PX;
+    col = mix(col, EMBER_FLASH, flash);
+    alpha = min(1.0, alpha * (1.0 + (FLASH_ALPHA - 1.0) * flash));
+    px = mix(px, MAX_PX, flash);
   }
 
   if (uOnly > -0.5 && abs(aNode - uOnly) > 0.5) alpha = 0.0;

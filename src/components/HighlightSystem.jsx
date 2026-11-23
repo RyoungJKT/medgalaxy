@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import useStore from '../store';
@@ -7,7 +7,7 @@ import { neglectColor, nR, matchesSearch } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { igniteWeights } from '../utils/igniteWeights';
-import { igniteColor } from '../utils/igniteColor';
+import { igniteColor, flashColor } from '../utils/igniteColor';
 import { GROUP, ringGroup } from '../utils/lookState';
 
 const _color = new THREE.Color();
@@ -27,6 +27,10 @@ const _s = new THREE.Vector3();
 // estimate is drawn at this fraction of its colour. The shader tiers dim it
 // in the shader instead (aDim, DiseaseNodes).
 const NOT_GLOBAL_LOW_DIM = 0.4;
+// LOW tier: the colours the highlight pass last painted (linear), the base
+// the story's per-frame flash and lit are applied over and what is put back
+// when the story stops. null until the first paint.
+let painted = null;
 const maxChannel = (c) => (c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b));
 
 /**
@@ -244,6 +248,11 @@ export default function HighlightSystem() {
 
       iMesh.instanceColor.needsUpdate = true;
       iMesh.instanceMatrix.needsUpdate = true;
+      if (TIER === 'LOW') {
+        const a = iMesh.instanceColor.array;
+        if (!painted || painted.length !== a.length) painted = new Float32Array(a.length);
+        painted.set(a);
+      }
 
       // ── Edge highlighting (ribbon geometry) ──
       if (edgeMeta && displayEdges) {
@@ -334,27 +343,60 @@ export default function HighlightSystem() {
   // alone ignites) flattened to one color per instance. Follows the write
   // pattern of the main effect above (:142 in the pre-Task-17 file):
   // iMesh.setColorAt(i, _color) then a single instanceColor.needsUpdate flip.
+  const storyWasOn = useRef(false);
   useFrame(() => {
-    if (!overtureActive || TIER !== 'LOW') return;
+    if (TIER !== 'LOW') return;
     const iMesh = sceneRefs.instancedMesh;
     if (!iMesh || !iMesh.instanceColor || !igniteArr) return;
     const fx = sceneRefs.fx;
     const desat = fx.desat || 0;
     const ignite = fx.ignite || 0;
     const pulse = fx.pulse ?? 0;
-    for (let i = 0; i < diseases.length; i++) {
-      const d = diseases[i];
-      _color.set(CC[d.category]);
-      if (desat > 0.001) {
-        const lum = _color.r * 0.299 + _color.g * 0.587 + _color.b * 0.114;
-        _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
-        _color.lerp(_graphite, Math.min(1, desat * 0.85));
+    if (overtureActive) {
+      for (let i = 0; i < diseases.length; i++) {
+        const d = diseases[i];
+        _color.set(CC[d.category]);
+        if (desat > 0.001) {
+          const lum = _color.r * 0.299 + _color.g * 0.587 + _color.b * 0.114;
+          _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
+          _color.lerp(_graphite, Math.min(1, desat * 0.85));
+        }
+        // Only the hero changes with ignite; every other node keeps its colour.
+        igniteColor(_color, igniteArr[i], ignite, pulse, _color);
+        iMesh.setColorAt(i, _color);
       }
-      // Only the hero changes with ignite; every other node keeps its colour.
-      igniteColor(_color, igniteArr[i], ignite, pulse, _color);
-      iMesh.setColorAt(i, _color);
+      iMesh.instanceColor.needsUpdate = true;
+      return;
     }
-    iMesh.instanceColor.needsUpdate = true;
+    // The self-playing story (sceneRefs.story): the shaders' two rules on the
+    // flat instance colour, over what the highlight pass painted. The same
+    // drain toward graphite, then ig = max(hero * ignite, lit) at the resting
+    // level (the pulse is the film hero's alone), then the flash toward ember
+    // red at 0.84. When the story stops the painted colours go back, once.
+    const story = sceneRefs.story;
+    const arr = iMesh.instanceColor.array;
+    const base = painted && painted.length === arr.length ? painted : null;
+    if (story.on) {
+      const lit = story.lit, flash = story.flash;
+      for (let i = 0; i < diseases.length; i++) {
+        if (base) _color.setRGB(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]);
+        else _color.set(CC[diseases[i].category]);
+        if (desat > 0.001) {
+          const lum = _color.r * 0.299 + _color.g * 0.587 + _color.b * 0.114;
+          _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
+          _color.lerp(_graphite, Math.min(1, desat * 0.85));
+        }
+        igniteColor(_color, igniteArr[i], ignite, pulse, _color, lit[i] || 0);
+        flashColor(_color, flash[i] || 0, _color);
+        iMesh.setColorAt(i, _color);
+      }
+      iMesh.instanceColor.needsUpdate = true;
+      storyWasOn.current = true;
+    } else if (storyWasOn.current) {
+      storyWasOn.current = false;
+      if (base) arr.set(base);
+      iMesh.instanceColor.needsUpdate = true;
+    }
   });
 
   return null;

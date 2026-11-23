@@ -118,6 +118,24 @@ export const sceneRefs = {
   // level 2 they stay built and draw none, `drawn` 0).
   rings: null,
   particles: null,
+  // The self-playing story's per-disease channels ("One minute"), written by
+  // its engine every frame while `on`, each 0..1 per disease:
+  //   flash: one death, the sphere and its embers toward ember red
+  //   spark: one new paper, its motes white and its ring brighter and wider
+  //   lit:   the ignition, the film hero's resting look without the pulse
+  // DiseaseNodes sizes the arrays to the disease list on mount, uploads them
+  // (one small attribute and node frame row 3) only while `on`, and keeps
+  // `litMax` (the largest `lit`) for the bloom gate. With `on` false nothing
+  // is read and nothing is uploaded.
+  //   litGain: the story's ignition gain, 1 = the film hero's resting look
+  //     exactly; above 1 a lit sphere's ignition core reaches the bloom from
+  //     far (scaled down on spheres drawn large). The film's hero never reads
+  //     it, and the phone tier (colour only) ignores it.
+  story: { on: false, flash: new Float32Array(0), spark: new Float32Array(0), lit: new Float32Array(0), litMax: 0, litGain: 1 },
+  // null, or Float32Array(count * 3): added to every sphere's position while
+  // set (DiseaseNodes, before the matrix and the node frame, so the rings and
+  // the particles follow). Written and cleared by its owner.
+  nodeOffset: null,
 };
 
 // Dev hooks: let the verify harness and console drive the grade directly and
