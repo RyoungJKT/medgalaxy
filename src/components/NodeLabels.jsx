@@ -4,6 +4,8 @@ import useStore from '../store';
 import { CC } from '../utils/constants';
 import { nR, isMob, neglectColor } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
+import { useMinute } from '../minuteStore';
+import { DUR } from '../utils/motion';
 import {
   labelCap, restCap, labelWidth, labelHeight, cullOverlaps,
   TOUR_LABEL_CAP, tourCaptionRect, cullTourLabels, rectsOverlap,
@@ -59,6 +61,9 @@ export default function NodeLabels() {
 
   useEffect(() => {
     let running = true;
+    // "One minute" owns the frame: the labels fade out and stay out (no
+    // layout work) while it plays, and fade back in when it ends.
+    let minuteHid = false;
 
     // Scratch, allocated once per mount rather than per frame. The pass is
     // split in two because the Time Machine's cap is a comparison across the
@@ -133,6 +138,20 @@ export default function NodeLabels() {
         return;
       }
       if (container.style.visibility === 'hidden') container.style.visibility = '';
+      if (useMinute.getState().active) {
+        if (!minuteHid) {
+          minuteHid = true;
+          container.style.transition = `opacity ${DUR.ui}ms ease`;
+          container.style.opacity = '0';
+        }
+        requestAnimationFrame(update);
+        return;
+      }
+      if (minuteHid) {
+        minuteHid = false;
+        container.style.transition = `opacity ${DUR.slow}ms ease`;
+        container.style.opacity = '';
+      }
 
       const curPos = storeState.curPos;
       const hovIdx = storeState.hoveredNode?.index ?? -1;

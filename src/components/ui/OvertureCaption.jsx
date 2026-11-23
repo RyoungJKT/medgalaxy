@@ -26,13 +26,14 @@ const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : use
 const canMeasure = (el) => !!el && typeof el.getBoundingClientRect === 'function';
 
 // The style of one sentence line, shared by the drawn lines and the copies of
-// lines on their way out.
+// lines on their way out. A line wider than the frame (the minute's last
+// caption at 1440 px) wraps, balanced, inside 92 percent of the width.
 function lineStyle(lead, mob) {
   return {
     fontSize: lead ? LEAD_SIZE : EARLIER_SIZE,
     fontWeight: lead ? 500 : 400,
     color: lead ? '#f1f5f9' : '#cbd5e1',
-    textShadow: GLOW, textWrap: 'balance', lineHeight: 1.25, whiteSpace: mob ? 'normal' : 'nowrap', maxWidth: mob ? '85vw' : 'none',
+    textShadow: GLOW, textWrap: 'balance', lineHeight: 1.25, whiteSpace: 'normal', maxWidth: mob ? '85vw' : '92vw',
     marginBottom: lead ? 0 : 6,
   };
 }
@@ -264,6 +265,7 @@ export default function OvertureCaption() {
             className="mg-overture-line"
             style={{
               fontSize: DATA_SIZE, color: '#cbd5e1', marginTop: 10, textShadow: GLOW,
+              textWrap: 'balance', maxWidth: mob ? '85vw' : '92vw', marginLeft: 'auto', marginRight: 'auto',
               animation: visible ? `overtureLineIn ${IN_MS}ms ease ${lines.length * 90}ms both` : 'none',
             }}
           >

@@ -323,6 +323,10 @@ export default function CameraRig({ camDist }) {
   useFrame((state, delta) => {
     const { introPhase, roulettePhase, supernovaPhase, overtureActive, filmStarted, overtureDone } = useStore.getState();
     const handover = sceneRefs.handover;
+    // "One minute" directs the camera like the film: no breathing, no cursor
+    // parallax, no idle turn while its engine writes the pose (its release
+    // glide included). Published by MinuteStory.jsx.
+    const minuteLive = !!sceneRefs.minuteLive;
 
     // ── Title sway: the fly-in has landed and the film has not started. It
     // starts once any camera tween (the fly-in's drift, a skip's fast-forward)
@@ -377,7 +381,7 @@ export default function CameraRig({ camDist }) {
       // first tour exit in 'tween' for its whole duration.
       const cinematic = overtureActive || introPhase < 5 || s.tmPhase === 'tour' ||
         sceneRefs.tmExitLive ||
-        handoverLive;
+        handoverLive || minuteLive;
       sceneRefs.cameraOwner = d.active || d.quiet < 30 ? 'user' : (tweening || cinematic) ? 'tween' : 'ambient';
     }
 
@@ -391,7 +395,7 @@ export default function CameraRig({ camDist }) {
         idleFrames.current = 999;
       } else if (introPhase < 5) {
         controlsRef.current.autoRotate = false;
-      } else if (overtureActive) {
+      } else if (overtureActive || minuteLive) {
         controlsRef.current.autoRotate = false;
       } else if (supernovaPhase !== 'idle' && supernovaPhase !== 'complete') {
         controlsRef.current.autoRotate = false;
@@ -441,7 +445,7 @@ export default function CameraRig({ camDist }) {
 
       // The film (from the fly-in through the title and every beat) is still
       // where it is not directed: no breathing under any of it.
-      const directed = b.killed || reducedRef.current || introPhase < 5 || overtureActive;
+      const directed = b.killed || reducedRef.current || introPhase < 5 || overtureActive || minuteLive;
       if (flying) {
         b.applied.set(0, 0, 0);
         b.gain = 0;
@@ -478,7 +482,7 @@ export default function CameraRig({ camDist }) {
     }
 
     // Subtle cursor parallax (desktop only, after intro and after the film)
-    if (TIER !== 'LOW' && introPhase >= 5 && !overtureActive) {
+    if (TIER !== 'LOW' && introPhase >= 5 && !overtureActive && !minuteLive) {
       const targetX = mouseRef.current.x * PARALLAX_STRENGTH;
       const targetY = -mouseRef.current.y * PARALLAX_STRENGTH;
       const prev = parallaxOffset.current;

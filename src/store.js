@@ -29,6 +29,14 @@ export const SKIP_GRACE_MS = 600;
 // A press at most this long before startFilm() is the one that started it.
 const PRESS_WINDOW_MS = 1000;
 
+// "One minute" (src/components/MinuteStory.jsx) plays over the whole scene.
+// Anything else that takes the scene, the camera or the story row ends it
+// first, so that the row's visibility it put aside is back before that
+// experience reads or snapshots it. The engine registers the hook.
+function endMinute() {
+  if (sceneRefs.minuteEnd) sceneRefs.minuteEnd();
+}
+
 // The fly-in landed: what skipIntro() writes.
 const INTRO_DONE = { introStarted: true, introPhase: 5, introProgress: 1 };
 
@@ -205,6 +213,7 @@ const useStore = create(
     selectDisease: (idx) => {
       const { diseases: ds, catPos: cp2 } = get();
       if (idx == null || idx < 0 || idx >= ds.length) return;
+      endMinute();
       const pos = cp2[idx];
       // The sphere as drawn in this view, and its papers ring when drawn,
       // both in frame (src/utils/framing.js).
@@ -265,7 +274,7 @@ const useStore = create(
     setMeshRef: (ref) => set({ meshRef: ref }),
     setFlyTarget: (v) => set({ flyTarget: v }),
     setCurPos: (v) => set({ curPos: v }),
-    setStoryActive: (v) => set({ storyActive: v }),
+    setStoryActive: (v) => { if (v) endMinute(); set({ storyActive: v }); },
     setStoryView: (v) => set({ storyView: v }),
     setLoadLevel: (n) => set({ loadLevel: n }),
     setStoryStep: (v) => set({ storyStep: v }),
@@ -361,6 +370,7 @@ const useStore = create(
       const s0 = get();
       if (s0.overtureActive) return;
       if (s0.tmPhase !== 'idle') s0.stopTimeMachine();
+      endMinute();
       const { diseases: ds, activeCats, searchQuery, spotlightActive, storyActive,
               storyVisible, selectedNode } = get();
       const sq = searchQuery.toLowerCase();
@@ -408,6 +418,7 @@ const useStore = create(
       // Allow re-trigger from 'complete' (e.g. story advancing to next supernova step)
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return;
       if (idx == null || idx < 0 || idx >= s.diseases.length) return;
+      endMinute();
 
       const keepStory = opts && opts.keepStory;
 
@@ -497,6 +508,7 @@ const useStore = create(
       if (s.overtureActive) return;
       if (s.roulettePhase !== 'idle') return;
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return;
+      endMinute();
       const tm = sceneRefs.tm;
       // The one runtime-derived chip re-entry gets: "drag the rail. 1990 to
       // 2024." with both years read off the built table, never transcribed
@@ -534,7 +546,8 @@ const useStore = create(
         tmIsoDim: 1,
         tmSkipRequested: false,
         tmTourSeen: s.tmTourSeen || !!auto,
-        _tmSnapshot: s._tmSnapshot || { storyVisible: s.storyVisible },
+        // Read after endMinute(): the minute may have just put the row back.
+        _tmSnapshot: s._tmSnapshot || { storyVisible: get().storyVisible },
         storyVisible: false,
         spotlightActive: false,
         spotlightCaption: '',

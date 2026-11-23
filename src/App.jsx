@@ -27,6 +27,8 @@ import GhostShells from './components/GhostShells';
 import IntroSequence from './components/IntroSequence';
 import AssemblyFlight from './components/AssemblyFlight';
 import OvertureSequence, { skipGesture } from './components/OvertureSequence';
+import MinuteStory from './components/MinuteStory';
+import { useMinute } from './minuteStore';
 import AdaptiveDpr from './components/AdaptiveDpr';
 import SceneReady from './components/SceneReady';
 import GravityLens from './components/GravityLens';
@@ -125,6 +127,9 @@ export default function App() {
       const s = useStore.getState();
       // Escape during the film asks to leave; it still gets the thesis
       if (s.overtureActive) { s.skipOverture(); return; }
+      // "One minute" leaves at once: the camera glides home, the channels
+      // ease to rest (MinuteStory.jsx answers the stop).
+      if (useMinute.getState().active) { useMinute.getState().stop(); return; }
       // A story leaves through its one exit, mid-reveal included: nothing
       // selected, the camera home, the chips back.
       if (s.storyActive) { leaveStory(); return; }
@@ -246,6 +251,7 @@ export default function App() {
           <GhostShells />
           <IntroSequence />
           <OvertureSequence camDist={camDist} />
+          <MinuteStory camDist={camDist} />
           <GalaxyRoulette />
           <RouletteDust />
           <SupernovaReveal />
