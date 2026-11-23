@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import diseases from '../data/diseases.json';
 import { buildTimeMachineData } from '../src/utils/timeMachineData';
-import { buildTourTimeline } from '../src/components/TimeMachine';
+import { buildTourTimeline, buildTourCaptions, tourExtraHolds } from '../src/components/TimeMachine';
+
+const idMap = Object.fromEntries(diseases.map((d, i) => [d.id, i]));
 
 let mockState;
 let minuteState;
@@ -19,12 +21,14 @@ vi.mock('../src/minuteStore', () => {
   return { default: useMinute, useMinute };
 });
 
-const { default: HomeBand, homeBandCopy, homeBandVisible, playTour, playMinute } =
+const { default: HomeBand, homeBandCopy, homeBandVisible, playTour, playMinute, playEdge } =
   await import('../src/components/ui/HomeBand.jsx');
 const { default: HintChips } = await import('../src/components/ui/HintChips.jsx');
+const { default: StoryClock } = await import('../src/components/ui/StoryClock.jsx');
 
 const HOME = {
   diseases,
+  idMap,
   overtureActive: false,
   uiRevealed: true,
   hintsShown: true,
@@ -43,16 +47,19 @@ beforeEach(() => {
   minuteState = { active: false, start: vi.fn(() => true) };
 });
 
-// The expected copy, computed from the same modules by the same rule.
+// The expected copy, computed from the same modules by the same rule: the
+// tour's length as it plays, with the extra holds its captions ask for (the
+// way TimeMachine.jsx builds the running tour).
 function expected() {
   const data = buildTimeMachineData(diseases);
   const first = data.yearStart;
   const last = data.yearStart + data.nYears - 1;
-  const tl = buildTourTimeline(data, data.nYears - 1);
+  const caps = buildTourCaptions(diseases, idMap, data);
+  const tl = buildTourTimeline(data, data.nYears - 1, false, tourExtraHolds(caps));
   const secs = Math.round(tl.end / 5) * 5;
   return {
     tour: `Play ${first} to ${last}`,
-    tourLine: `${data.nYears} years of papers in ${secs} seconds`,
+    tourLine: `${data.nYears} years of research in ${secs} seconds`,
   };
 }
 
@@ -65,38 +72,56 @@ describe('HomeBand copy', () => {
     expect(c.tour.label).toBe(e.tour);
     expect(c.tour.line).toBe(e.tourLine);
     expect(c.minute.label).toBe('Play one minute');
-    expect(c.minute.line).toBe('Deaths and new papers at their real rate');
+    expect(c.minute.line).toBe('Deaths and new research, as they happen');
+    expect(c.edge.label).toBe('Fly to the edge');
+    expect(c.edge.line).toBe('From the most studied disease to the least');
+  });
+
+  it('counts the tour as it plays: the extra holds are in the seconds', () => {
+    const data = buildTimeMachineData(diseases);
+    const extra = tourExtraHolds(buildTourCaptions(diseases, idMap, data));
+    const played = buildTourTimeline(data, data.nYears - 1, false, extra).end;
+    const bare = buildTourTimeline(data, data.nYears - 1).end;
+    expect(played).toBeGreaterThanOrEqual(bare);
+    expect(homeBandCopy(diseases, idMap).tour.line).toContain(`in ${Math.round(played / 5) * 5} seconds`);
+    expect(homeBandCopy(diseases).tour.line).toBe(homeBandCopy(diseases, idMap).tour.line);
   });
 
   it('carries no em dash or section sign', () => {
     const c = homeBandCopy(diseases);
-    for (const s of [c.tour.label, c.tour.line, c.minute.label, c.minute.line]) {
+    for (const s of [c.tour.label, c.tour.line, c.minute.label, c.minute.line, c.edge.label, c.edge.line]) {
       expect(s).not.toMatch(/[—§]/);
     }
   });
 });
 
 describe('HomeBand render', () => {
-  it('renders the two primary buttons, then the heading and the seven story chips', () => {
+  it('renders the three primary buttons in order, then the heading and the seven story chips', () => {
     const html = renderToStaticMarkup(React.createElement(HomeBand));
     const b = buttons(html);
     const e = expected();
     expect(b[0]).toBe(`${e.tour} ${e.tourLine}`);
-    expect(b[1]).toBe('Play one minute Deaths and new papers at their real rate');
+    expect(b[1]).toBe('Play one minute Deaths and new research, as they happen');
+    expect(b[2]).toBe('Fly to the edge From the most studied disease to the least');
+    const starts = [...html.matchAll(/data-mg-start="([a-z]+)"/g)].map((m) => m[1]);
+    expect(starts).toEqual(['tour', 'minute', 'edge']);
     expect(html).toContain('Stories in the data');
-    const chips = b.slice(2);
+    const chips = b.slice(3);
     expect(chips).toEqual([
       'Most Researched', 'Biggest Killers', 'Forgotten Diseases', 'Silent Killers',
       'Rich vs Poor', 'See the Mismatch', 'Galaxy Roulette',
     ]);
-    expect(html.indexOf('Play one minute')).toBeLessThan(html.indexOf('Stories in the data'));
+    expect(html.indexOf('Fly to the edge')).toBeLessThan(html.indexOf('Stories in the data'));
   });
 
-  it('the first button starts the self-playing tour, the second the minute story', () => {
+  it('the first button starts the self-playing tour, the second the minute story, the third the edge', () => {
     playTour();
     expect(mockState.startTimeMachine).toHaveBeenCalledWith(true);
     playMinute();
     expect(minuteState.start).toHaveBeenCalledTimes(1);
+    expect(minuteState.start).toHaveBeenLastCalledWith('minute');
+    playEdge();
+    expect(minuteState.start).toHaveBeenLastCalledWith('edge');
   });
 
   const hidden = {
@@ -142,3 +167,13 @@ describe('StoryChips source', () => {
     expect(src).not.toContain('2,000:1');
   });
 });
+
+describe('the story clock', () => {
+  it('draws for "One minute" and never for "To the edge"', () => {
+    minuteState = { active: true, kind: 'minute', clock: 3, tally: { deaths: 1, papers: 0 }, paper: null };
+    expect(renderToStaticMarkup(React.createElement(StoryClock))).toContain('data-mg-story-clock');
+    minuteState = { ...minuteState, kind: 'edge' };
+    expect(renderToStaticMarkup(React.createElement(StoryClock))).toBe('');
+  });
+});
+

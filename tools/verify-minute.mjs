@@ -1,7 +1,10 @@
 // tools/verify-minute.mjs
 // Checks for the "One minute" story (stage 4 of the recut).
 //
-//   node tools/with-server.mjs --port 5328 -- tools/verify-minute.mjs [--mobile] [--only name,name] [--inject FILE]
+//   node tools/with-server.mjs --port 5328 -- tools/verify-minute.mjs [--mobile] [--size WxH] [--only name,name] [--inject FILE]
+//
+// --size WxH: a desktop window of that size instead of 1440 by 900 (the band
+// the wide and finale shots frame the map into follows the frame's size).
 //
 // Runs on the dev server, as a returning visitor (home at once). Expectations
 // come from the page's own modules, imported through Vite: MINUTE,
@@ -106,11 +109,17 @@ import { readFileSync } from 'node:fs';
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
-const usage = 'usage: node tools/verify-minute.mjs [--mobile] [--only name,name] [--inject FILE]';
+const usage = 'usage: node tools/verify-minute.mjs [--mobile] [--size WxH] [--only name,name] [--inject FILE]';
 const ALL = ['play', 'names', 'prologue', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused', 'reduced', 'phone'];
-let ONLY = null, INJECT = null;
+let ONLY = null, INJECT = null, SIZE = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
+  if (argv[i] === '--size' && argv[i + 1]) {
+    const m = /^(\d+)x(\d+)$/.exec(argv[++i]);
+    if (!m) { console.error(`bad --size\n${usage}`); process.exit(2); }
+    SIZE = { width: +m[1], height: +m[2] };
+    continue;
+  }
   if (argv[i] === '--only' && argv[i + 1]) {
     ONLY = new Set(argv[++i].split(',').map((s) => s.trim()).filter(Boolean));
     for (const n of ONLY) if (!ALL.includes(n)) { console.error(`unknown check: ${n}\n${usage}\nchecks: ${ALL.join(', ')}`); process.exit(2); }
@@ -126,7 +135,7 @@ const want = (k) => !ONLY || ONLY.has(k);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const VIEW = MOBILE
   ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-  : { width: 1440, height: 900, deviceScaleFactor: 1 };
+  : { width: SIZE ? SIZE.width : 1440, height: SIZE ? SIZE.height : 900, deviceScaleFactor: 1 };
 const SEEN_KEY = (/FILM_SEEN_KEY\s*=\s*'([^']+)'/.exec(readFileSync(new URL('../src/utils/filmSeen.js', import.meta.url), 'utf8')) || [])[1];
 if (!SEEN_KEY) { console.error('verify-minute: FILM_SEEN_KEY not found in src/utils/filmSeen.js'); process.exit(2); }
 

@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('useMinute', () => {
   it('starts at rest', () => {
-    expect(m()).toMatchObject({ active: false, caption: null, clock: 0, act: 0, tally: { deaths: 0, papers: 0 }, paper: null });
+    expect(m()).toMatchObject({ active: false, kind: null, caption: null, clock: 0, act: 0, tally: { deaths: 0, papers: 0 }, paper: null });
     for (const k of ['start', 'stop', 'next', '_set']) expect(typeof m()[k]).toBe('function');
   });
 
@@ -39,6 +39,42 @@ describe('useMinute', () => {
       expect(m().start()).toBe(false);
       expect(m().active).toBe(false);
       expect(main().storyVisible).toBe(true);
+    });
+  }
+
+  it("start() plays the minute, start('edge') the edge; each says its kind and stop clears it", () => {
+    expect(m().start()).toBe(true);
+    expect(m().kind).toBe('minute');
+    m().stop();
+    expect(m().kind).toBe(null);
+    expect(m().start('edge')).toBe(true);
+    expect(m()).toMatchObject({ active: true, kind: 'edge' });
+    m().stop();
+    expect(m()).toMatchObject({ active: false, kind: null });
+  });
+
+  it("start('edge') and start('minute') refuse each other while one plays", () => {
+    expect(m().start('edge')).toBe(true);
+    expect(m().start('minute')).toBe(false);
+    expect(m().start()).toBe(false);
+    expect(m().kind).toBe('edge');
+    m().stop();
+    expect(m().start('minute')).toBe(true);
+    expect(m().start('edge')).toBe(false);
+    expect(m().kind).toBe('minute');
+  });
+
+  it('refuses a kind it does not know', () => {
+    expect(m().start('tour')).toBe(false);
+    expect(m().active).toBe(false);
+    expect(main().storyVisible).toBe(true);
+  });
+
+  for (const [why, patch] of refusals) {
+    it(`start('edge') refuses while ${why}`, () => {
+      useStore.setState(patch);
+      expect(m().start('edge')).toBe(false);
+      expect(m().active).toBe(false);
     });
   }
 

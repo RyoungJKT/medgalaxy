@@ -333,13 +333,19 @@ export const RING_SMALL = 'Its ring is small because it is studied so little.';
 // appears when line k - 1 has been up for its reading time; the caption stays
 // until `end` or until its last line (and its small line) have been up for
 // theirs, whichever is later. `swap`: a small line that replaces `data` once
-// the lines have been read, up for its own reading time.
-function paced(id, t, end, lines, data, swap) {
+// the lines have been read, up for its own reading time. Shared by every
+// story the minute's engine plays (edgeStory.js). `opts`: `at[k]`, the
+// earliest time line k may appear (a shot it waits for); `dataFrom`, the line
+// the small line first shows with (0: from the first).
+export function paced(id, t, end, lines, data, swap, opts = {}) {
+  const at = opts.at || [];
+  const dataFrom = Math.min(opts.dataFrom || 0, lines.length - 1);
   const lineTimes = [t];
-  for (let k = 1; k < lines.length; k++) lineTimes.push(lineTimes[k - 1] + readS(lines[k - 1]));
+  for (let k = 1; k < lines.length; k++) lineTimes.push(Math.max(lineTimes[k - 1] + readS(lines[k - 1]), at[k] || -Infinity));
   let last = lineTimes[lines.length - 1] + readS(lines[lines.length - 1]);
-  if (data) last = Math.max(last, t + readS(data));
+  if (data) last = Math.max(last, lineTimes[dataFrom] + readS(data));
   const c = { id, t, end, lines, lineTimes, data: data || undefined };
+  if (dataFrom > 0) c.dataFrom = dataFrom;
   if (swap) {
     c.swap = { t: last, data: swap };
     last = last + readS(swap);
@@ -427,18 +433,20 @@ export function minuteCaptions(diseases, subjects, counts) {
 
 // Discrete cues { t, id, caption? }, sorted: one per caption line (the caption
 // as it reads from then on), one for a swapped small line, a clear (caption
-// null) at each end unless the next caption starts there, and 'end' at END.
-export function minuteCues(captions) {
+// null) at each end unless the next caption starts there, and 'end' at `end`
+// (the story's end; MINUTE.END for the minute). A caption's small line shows
+// from its `dataFrom` line on.
+export function minuteCues(captions, end = MINUTE.END) {
   const cues = [];
   const starts = new Set(captions.map((c) => c.t));
   for (const c of captions) {
     c.lineTimes.forEach((t, k) => {
-      cues.push({ t, id: 'caption', caption: { lines: c.lines.slice(0, k + 1), data: c.data } });
+      cues.push({ t, id: 'caption', caption: { lines: c.lines.slice(0, k + 1), data: k >= (c.dataFrom || 0) ? c.data : undefined } });
     });
     if (c.swap) cues.push({ t: c.swap.t, id: 'caption', caption: { lines: c.lines.slice(), data: c.swap.data } });
     if (!starts.has(c.end)) cues.push({ t: c.end, id: 'caption', caption: null });
   }
-  cues.push({ t: MINUTE.END, id: 'end' });
+  cues.push({ t: end, id: 'end' });
   return cues.map((c, k) => ({ c, k })).sort((x, y) => x.c.t - y.c.t || x.k - y.k).map((x) => x.c);
 }
 

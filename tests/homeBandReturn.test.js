@@ -1,6 +1,6 @@
 // The home band comes back after every experience, whatever ran before or
 // under it: a story, the Time Machine (tour and scrub), the roulette and
-// "One minute", each opened while each other one runs, then closed. The page
+// "One minute" and "To the edge", each opened while each other one runs, then closed. The page
 // decides the band shows with homeBandVisible; so do these tests. The real
 // store, the story player wired to it (connectStory) and the minute engine.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
@@ -10,6 +10,7 @@ import { sceneRefs } from '../src/sceneRefs';
 import { connectStory, leaveStory, storyState } from '../src/components/StoryEngine';
 import { createMinuteEngine, settleMinute } from '../src/components/MinuteStory';
 import { homeBandVisible } from '../src/components/ui/HomeBand.jsx';
+import { markStarter, restoreStarter } from '../src/utils/returnFocus';
 
 const S = () => useStore.getState();
 const M = () => useMinute.getState();
@@ -75,7 +76,12 @@ const KINDS = {
   },
   minute: {
     play: () => M().start(),
-    running: () => M().active,
+    running: () => M().active && M().kind === 'minute',
+    close: () => M().stop(),
+  },
+  edge: {
+    play: () => M().start('edge'),
+    running: () => M().active && M().kind === 'edge',
     close: () => M().stop(),
   },
 };
@@ -227,5 +233,25 @@ describe('a pick or a mode press during a self-playing story (review M2)', () =>
     staysEnded(() => expect(S().spotlightActive).toBe(true));
     S().setSpotlightActive(false);
     expect(bandShown()).toBe(true);
+  });
+});
+
+describe('focus after "To the edge"', () => {
+  it('returns to the third button when the band is back and focus fell to the body', () => {
+    const focused = [];
+    const btn = { disabled: false, focus: () => focused.push('edge') };
+    const saved = globalThis.document;
+    const body = {};
+    globalThis.document = { body, documentElement: {}, activeElement: body };
+    try {
+      markStarter('edge');
+      expect(M().start('edge')).toBe(true);
+      M().stop();
+      const root = { querySelector: (sel) => (sel === '[data-mg-start="edge"]' ? btn : null) };
+      expect(restoreStarter(root)).toBe(true);
+      expect(focused).toEqual(['edge']);
+    } finally {
+      globalThis.document = saved;
+    }
   });
 });

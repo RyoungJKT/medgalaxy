@@ -14,7 +14,12 @@ import {
   MINUTE_CAM, minutePlan, minutePose, minuteField, closeSeat, holdPose, reducedPose, reducedDip,
   REDUCED_PLACES, storyFx, reducedMinuteFx, settleMinute, createMinuteEngine, easeHermite, FX_REST,
   behindCount, releaseTime, exampleSeat, wideBand,
+  storyBand, captionBlockPx, clockBlockPx, captionStates, CAPTION_CSS, CLOCK_CSS, frameOf,
+  edgePlan, edgePlanSteps, drainSteps, heldPose, followDrift, EDGE_CAM,
 } from '../src/components/MinuteStory';
+import { edgeStops, edgeTimeline, EDGE_WORDS, edgeLabelPlan } from '../src/utils/edgeStory';
+import { readFileSync } from 'node:fs';
+import { nR } from '../src/utils/helpers';
 import { screenBox } from '../src/utils/filmCamera';
 
 const DEG = Math.PI / 180;
@@ -415,7 +420,7 @@ describe('the engine', () => {
     expect(engine.cacheSize() - warmed).toBeLessThanOrEqual(2);
     // The plan is the pure plan of the same inputs.
     const b = engine.r.build;
-    const pure = minutePlan({ from: b.from, fromTarget: b.fromTarget, field: minuteField(diseases, useStore.getState().catPos, MINUTE_CAM.DRIFT), subjects: b.subjects, rest: b.rest, turn0: b.turn0, camDist: b.camDist, portrait: false, aspect: 1.6, example: b.example });
+    const pure = minutePlan({ from: b.from, fromTarget: b.fromTarget, field: minuteField(diseases, useStore.getState().catPos, MINUTE_CAM.DRIFT), subjects: b.subjects, rest: b.rest, turn0: b.turn0, camDist: b.camDist, portrait: false, aspect: 1.6, example: b.example, frame: b.frame, captions: b.captions });
     const o1 = holdPose(engine.r.plan.a, 0.5, { pos: [0, 0, 0], target: [0, 0, 0] });
     const o2 = holdPose(pure.a, 0.5, { pos: [0, 0, 0], target: [0, 0, 0] });
     expect(o1).toEqual(o2);
@@ -858,3 +863,439 @@ describe('the engine', () => {
     expect(engine.state().labels).toEqual({ subject: i, pinned: [], cap: 6, capPhone: 2 });
   });
 });
+
+// ─── The band between the clock and the caption ──────────────────────────────
+
+describe('the band between the clock and the caption', () => {
+  it('mirrors the numbers the caption and the clock are styled with', () => {
+    const cap = readFileSync(new URL('../src/components/ui/OvertureCaption.jsx', import.meta.url), 'utf8');
+    const clk = readFileSync(new URL('../src/components/ui/StoryClock.jsx', import.meta.url), 'utf8');
+    const C = CAPTION_CSS, K = CLOCK_CSS;
+    const cl = ([lo, vw, hi]) => `'clamp(${lo}px, ${vw}vw, ${hi}px)'`;
+    expect(cap).toContain(`LEAD_SIZE = ${cl(C.lead)}`);
+    expect(cap).toContain(`EARLIER_SIZE = ${cl(C.earlier)}`);
+    expect(cap).toContain(`DATA_SIZE = ${cl(C.data)}`);
+    expect(cap).toContain(`bottom: mob ? ${C.bottom.mobile} : ${C.bottom.desktop}`);
+    expect(cap).toContain(`lineHeight: ${C.lineHeight}`);
+    expect(cap).toContain(`marginBottom: lead ? 0 : ${C.earlierGap}`);
+    expect(cap).toContain(`marginTop: ${C.dataGap}`);
+    expect(cap).toContain(`maxWidth: mob ? '${Math.round(C.width.mobile * 100)}vw' : '${Math.round(C.width.desktop * 100)}vw'`);
+    expect(clk).toContain(`top: mob ? ${K.top.mobile} : ${K.top.desktop}`);
+    expect(clk).toContain(`fontSize: mob ? ${K.clock.mobile} : ${K.clock.desktop}, lineHeight: ${K.clock.lineHeight}`);
+    expect(clk).toContain(`fontSize: mob ? ${K.tally.mobile} : ${K.tally.desktop}, marginTop: ${K.tally.gap}`);
+    expect(clk).toContain(`fontSize: mob ? ${K.paper.mobile} : ${K.paper.desktop}, lineHeight: ${K.paper.lineHeight}`);
+  });
+
+  const SIZES = [[1920, 1080, false], [1440, 900, false], [1366, 768, false], [1280, 720, false], [390, 844, true]];
+  // The caption's tallest case, from the CSS numbers: an earlier line, a lead
+  // line and a small line, one row each, with their gaps; the clock's three rows.
+  const px = ([lo, vw, hi], w) => Math.min(hi, Math.max(lo, (vw / 100) * w));
+  const tallest = (w) => {
+    const C = CAPTION_CSS;
+    return px(C.earlier, w) * C.lineHeight + C.earlierGap + px(C.lead, w) * C.lineHeight + px(C.data, w) * C.dataLineHeight + C.dataGap;
+  };
+  for (const [w, h, mob] of SIZES) {
+    it(`at ${w} by ${h} the caption's tallest case and the clock stay outside it`, () => {
+      const b = storyBand({ width: w, height: h, mob });
+      const capTop = (mob ? CAPTION_CSS.bottom.mobile : CAPTION_CSS.bottom.desktop) + tallest(w);
+      expect(b.bottom * h).toBeGreaterThanOrEqual(capTop + 8);
+      expect(b.top * h).toBeGreaterThanOrEqual(clockBlockPx(mob) + 8);
+      expect(b.yFrac).toBeCloseTo((b.top + 1 - b.bottom) / 2, 9);
+      // No clock: the frame's own margin only.
+      const n = storyBand({ width: w, height: h, mob, clock: false });
+      expect(n.top).toBeLessThan(b.top);
+      expect(n.bottom).toBe(b.bottom);
+    });
+  }
+
+  it('a shorter window gives the caption and the clock a larger share', () => {
+    const a = storyBand({ width: 1440, height: 900, mob: false });
+    const b = storyBand({ width: 1280, height: 720, mob: false });
+    expect(b.bottom).toBeGreaterThan(a.bottom);
+    expect(b.top).toBeGreaterThan(a.top);
+  });
+
+  it('a caption line that wraps adds its rows; the shot\'s captions decide when taller', () => {
+    const long = { lines: ['x'.repeat(70)], data: 'y' };
+    expect(captionBlockPx(long, 1440, false)).toBeGreaterThan(captionBlockPx({ lines: ['x'], data: 'y' }, 1440, false));
+    const caps = minuteCaptions(diseases, subjects, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
+    const states = captionStates(caps.filter((c) => c.id === 'wide' || c.id === 'lit'));
+    const b = storyBand({ width: 1440, height: 900, mob: false, captions: states });
+    for (const st of states) expect(b.bottomPx).toBeGreaterThanOrEqual(CAPTION_CSS.bottom.desktop + captionBlockPx(st, 1440, false) + 8);
+  });
+
+  for (const [w, h, mob] of SIZES) {
+    it(`the minute's finale at ${w} by ${h}: the band from the frame, and the plan says whether every lit sphere is clear of both blocks`, () => {
+      const portrait = h > w;
+      const aspect = w / h;
+      const cd = portrait ? 1920 : 1120;
+      const caps = minuteCaptions(diseases, subjects, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
+      const rest = seatPos(cd, SEAT.rest);
+      const plan = minutePlan({ from: rest, field, subjects, rest, portrait, aspect, camDist: cd, frame: { width: w, height: h, mob }, captions: caps });
+      const band = plan.wide.band;
+      expect(band).toEqual(storyBand({ width: w, height: h, mob, captions: captionStates(caps.filter((c) => c.id === 'wide' || c.id === 'lit')) }));
+      expect(typeof plan.litClear).toBe('boolean');
+      if (!plan.litClear) return;
+      for (let t = MINUTE.LIT0; t <= MINUTE.PULL0; t += 0.5) {
+        const p = minutePose(plan, t, mk());
+        for (const i of subjects.lit) {
+          const bx = screenBox(p.pos, p.target, field.spheres[i].pos, field.spheres[i].rShown * (1 + MINUTE_CAM.SWELL), aspect);
+          expect(bx.box.y[0]).toBeGreaterThanOrEqual(-0.5 + band.bottom - 1e-9);
+          // Room for its name above it, below the clock.
+          expect(bx.box.y[1]).toBeLessThanOrEqual(0.5 - band.top - band.nameRoom + 1e-9);
+        }
+      }
+    });
+  }
+
+  it('frameOf: the size given, or 1440 by 900 (390 by 844 in portrait) at the aspect', () => {
+    expect(frameOf(false, 1.6)).toEqual({ width: 1440, height: 900, mob: false });
+    expect(frameOf(true, 390 / 844)).toEqual({ width: 390, height: 844, mob: true });
+    expect(frameOf(false, 1.6, { width: 1280, height: 720, mob: false })).toEqual({ width: 1280, height: 720, mob: false });
+  });
+});
+
+// ─── "To the edge": the camera plan ──────────────────────────────────────────
+
+const edgeFieldOf = () => minuteField(diseases, st0.catPos, MINUTE_CAM.DRIFT, 'papers');
+const eField = edgeFieldOf();
+const eStops = edgeStops(diseases);
+const { captions: eCaps, T: ET } = edgeTimeline(diseases, eStops);
+const eLook = eCaps.filter((c) => c.id === 'far' || c.id === 'deaths');
+function edgePlanFor(sh, extra = {}) {
+  const rest = seatPos(sh.camDist, SEAT.rest);
+  return edgePlan({ from: rest, field: eField, stops: eStops, T: ET, rest, portrait: sh.portrait, aspect: sh.aspect, camDist: sh.camDist, captions: eLook, ...extra });
+}
+const frac0 = (s) => s.rShown / Math.sin(Math.atan(MINUTE_CAM.HOLD_FRAC * TAN_HALF));
+
+describe('To the edge: the camera plan', () => {
+  for (const sh of SHAPES) {
+    describe(sh.name, () => {
+      const plan = edgePlanFor(sh);
+
+      it('frames every stop at the close hold share of its papers size, on the hero line, from a real seat', () => {
+        expect(plan.stops.length).toBe(eStops.length);
+        plan.stops.forEach((h, k) => {
+          const s = eField.spheres[eStops[k].i];
+          expect(h.fallback).toBe(false);
+          expect(s.rShown).toBeCloseTo(nR(diseases[eStops[k].i].papers), 9);
+          const p = minutePose(plan, ET.seats[k], mk());
+          expect(fracAt(s.rShown, d3(p.pos, s.pos))).toBeCloseTo(sh.frac, 4);
+          expect(project(p.pos, p.target, s.pos).y).toBeCloseTo(sh.yFrac, 3);
+        });
+        // The last stop, the least studied, is drawn small, and still framed as large as the others.
+        const lastS = eField.spheres[eStops[eStops.length - 1].i];
+        expect(lastS.rShown).toBeLessThan(eField.spheres[eStops[0].i].rShown);
+      });
+
+      it('the look back: from the last stop\'s side, the whole map in the band above the caption, no clock', () => {
+        const p = minutePose(plan, ET.lookSeat, mk());
+        const last = eField.spheres[eStops[eStops.length - 1].i].pos;
+        const az = (v) => Math.atan2(v[0], v[2]);
+        expect(Math.abs(az(p.pos) - az(last))).toBeLessThan(1e-6);
+        const band = plan.look.band;
+        expect(band).toEqual(storyBand({ ...frameOf(sh.portrait, sh.aspect), clock: false, captions: captionStates(eLook) }));
+        expect(project(p.pos, p.target, [0, 0, 0]).y).toBeCloseTo(band.yFrac, 3);
+        // The layout's sphere, seen from there, fits between the frame's top margin and the caption.
+        for (let t = ET.lookSeat; t <= ET.pull0; t += 0.5) {
+          const q = minutePose(plan, t, mk());
+          const bx = screenBox(q.pos, q.target, [0, 0, 0], eField.R, sh.aspect);
+          expect(bx.box.y[0]).toBeGreaterThanOrEqual(-0.5 + band.bottom - 1e-6);
+          expect(bx.box.y[1]).toBeLessThanOrEqual(0.5 - band.top + 1e-6);
+        }
+      });
+
+      it('keeps every other sphere CLEAR_MIN away; a stop too small for that is never entered', () => {
+        const stopSet = new Set(eStops.map((s) => s.i));
+        let worst = Infinity;
+        const o = mk();
+        for (let t = 0; t <= ET.end; t += 0.01) {
+          minutePose(plan, t, o);
+          eField.spheres.forEach((s, i) => {
+            const dd = d3(o.pos, s.pos);
+            if (stopSet.has(i)) {
+              const k = eStops.findIndex((x) => x.i === i);
+              const hd = d3(holdPose(plan.stops[k], 1, mk()).pos, s.pos);
+              // CLEAR_MIN, or for a stop too small to frame from there, a
+              // good part of its own hold distance (the flight out of it keeps
+              // more when that costs no other sphere its CLEAR_MIN): never
+              // inside or against its ball.
+              expect(dd).toBeGreaterThan(Math.min(0.35 * hd, s.r + CLEAR_MIN));
+              expect(dd).toBeGreaterThan(s.rShown * 2);
+            } else worst = Math.min(worst, dd - s.r);
+          });
+        }
+        expect(worst).toBeGreaterThanOrEqual(CLEAR_MIN);
+      });
+
+      it('never cuts and never stops dead across a seam', () => {
+        const h = 1e-5;
+        const o = mk(), q = mk();
+        const speed = (t, dt = h) => d3(minutePose(plan, t, o).pos, minutePose(plan, t + dt, q).pos) / dt;
+        const seams = [ET.open1, ...ET.seats, ...ET.outs, ET.lookSeat, ET.pull0];
+        for (const T of seams) {
+          const jump = d3(minutePose(plan, T - 1e-6, o).pos, minutePose(plan, T + 1e-6, q).pos);
+          expect(jump).toBeLessThan(1e-2);
+          const before = speed(T - 2 * h), after = speed(T + h);
+          expect(Math.abs(before - after)).toBeLessThan(0.2 * Math.max(before, after) + 1);
+        }
+        for (let t = MINUTE_CAM.OPEN_EASE / 2; t < ET.pull1; t += 0.05) expect(speed(t, 1 / 240)).toBeGreaterThan(0.05);
+      });
+
+      it('lands on the home seat at the end of the flight home and hands over at a turn rate', () => {
+        const p = minutePose(plan, ET.pull1, mk()).pos;
+        expect(d3(p, seatPos(sh.camDist, SEAT.rest))).toBeLessThan(1e-6);
+        expect(plan.handBase).toBeGreaterThan(0);
+      });
+
+      it('built in slices, the plan is the plan built at once, and playable as far as it is built', () => {
+        const rest = seatPos(sh.camDist, SEAT.rest);
+        const g = edgePlanSteps({ from: rest, field: eField, stops: eStops, T: ET, rest, portrait: sh.portrait, aspect: sh.aspect, camDist: sh.camDist, captions: eLook });
+        const part = g.next().value;
+        expect(part.readyUntil).toBe(ET.open1);
+        expect(part.segs.length).toBe(1);
+        let steps = 0, ready = part.readyUntil;
+        for (let x = g.next(); !x.done; x = g.next()) { steps++; expect(part.readyUntil).toBeGreaterThanOrEqual(ready); ready = part.readyUntil; }
+        expect(steps).toBeGreaterThan(20);
+        expect(part.readyUntil).toBe(Infinity);
+        const o1 = mk(), o2 = mk();
+        for (let t = 0; t < ET.end; t += 0.5) expect(minutePose(part, t, o1)).toEqual(minutePose(plan, t, o2));
+      });
+
+      it('reduced motion: a held frame per shot (home, each stop, the look back, home) under dips', () => {
+        const seq = [];
+        for (let t = 0; t < ET.end; t += 0.05) { const k = heldPose(plan, t, mk()).pos.join(','); if (seq[seq.length - 1] !== k) seq.push(k); }
+        expect(seq.length).toBe(eStops.length + 3);
+        expect(plan.dips).toEqual([...ET.seats, ET.lookSeat, ET.pull1]);
+        expect(heldPose(plan, ET.seats[1], mk()).pos).toEqual(holdPose(plan.stops[1], 0, mk()).pos);
+      });
+    });
+  }
+
+  it('follows the drift of the stop it is on, and blends between two on a flight', () => {
+    const plan = edgePlanFor(SHAPES[0]);
+    const cat = st0.catPos;
+    const cur = cat.map((p, i) => [p[0] + 3 * Math.sin(i), p[1] - 2, p[2] + 1]);
+    const k = 2, i = eStops[k].i;
+    const t = (ET.seats[k] + ET.outs[k]) / 2;
+    const a = minutePose(plan, t, mk());
+    const b = followDrift(plan, t, minutePose(plan, t, mk()), cur, cat);
+    for (let c = 0; c < 3; c++) expect(b.pos[c] - a.pos[c]).toBeCloseTo(cur[i][c] - cat[i][c], 9);
+    // Continuous at both ends of the flight into it.
+    const e = 1e-6;
+    for (const T of [ET.legs[k], ET.seats[k]]) {
+      const p = followDrift(plan, T - e, minutePose(plan, T - e, mk()), cur, cat).pos;
+      const q = followDrift(plan, T + e, minutePose(plan, T + e, mk()), cur, cat).pos;
+      expect(d3(p, q)).toBeLessThan(1e-2);
+    }
+    // No drift: no change. The minute's plan does not follow.
+    expect(followDrift(planFor(SHAPES[0]), t, minutePose(plan, t, mk()), cur, cat)).toEqual(a);
+  });
+});
+
+// ─── "To the edge": the engine ───────────────────────────────────────────────
+
+describe('To the edge: the engine', () => {
+  beforeEach(() => {
+    poses = [];
+    sceneRefs.camera = null;
+    sceneRefs.controls = null;
+    sceneRefs.cameraPose = (px, py, pz, tx, ty, tz) => poses.push([px, py, pz, tx, ty, tz]);
+    sceneRefs.handover.speed = null;
+    sceneRefs.handover.cancelled = false;
+    useStore.setState({ uiRevealed: true, storyVisible: true, selectedNode: null, tmPhase: 'idle', storyActive: null });
+    makeEngine();
+  });
+  afterEach(() => {
+    if (useMinute.getState().active) useMinute.getState().stop();
+    engine.claim();
+    settleMinute();
+    sceneRefs.minuteEnd = null;
+    sceneRefs.cameraPose = null;
+  });
+  const EEND1 = ET.end + 1;
+
+  it('plays the whole story and ends at rest: every line, the names of each stop, no flash, no clock', () => {
+    expect(useMinute.getState().start('edge')).toBe(true);
+    const lines = new Set();
+    const unsub = useMinute.subscribe((s) => { if (s.caption) s.caption.lines.forEach((l) => lines.add(l)); });
+    const subjectsSeen = [];
+    let morphMax = 0, flashMax = 0, clockMoved = false;
+    const n = Math.round(EEND1 * FPS);
+    for (let k = 0; k <= n; k++) {
+      engine.frame(k / FPS);
+      const sl = sceneRefs.storyLabels;
+      if (sl && subjectsSeen[subjectsSeen.length - 1] !== sl.subject) subjectsSeen.push(sl.subject);
+      if (sceneRefs.fx.morphOverride != null) morphMax = Math.max(morphMax, sceneRefs.fx.morphOverride);
+      for (const v of sceneRefs.story.flash) flashMax = Math.max(flashMax, v);
+      if (useMinute.getState().clock !== 0 || useMinute.getState().tally.deaths) clockMoved = true;
+    }
+    unsub();
+    for (const c of eCaps) for (const l of c.lines) expect(lines.has(l)).toBe(true);
+    expect(subjectsSeen).toEqual([-1, ...eStops.map((s) => s.i), -1]);
+    expect(morphMax).toBeGreaterThan(0.99);
+    expect(flashMax).toBe(0);
+    expect(clockMoved).toBe(false);
+    for (const p of poses) for (const v of p) expect(Number.isFinite(v)).toBe(true);
+    atRest();
+    expect(sceneRefs.handover.speed).toBe(REST_ROTATE_SPEED);
+    expect(sceneRefs.storyLabels).toBe(null);
+    expect(useStore.getState().storyVisible).toBe(true);
+  });
+
+  it('the press frame does no seat work; the seats are found in slices under the first caption', () => {
+    useMinute.getState().start('edge');
+    engine.frame(0);
+    expect(engine.r.planStage).toBe(1);
+    expect(engine.r.plan.segs.length).toBe(1);
+    expect(useMinute.getState().kind).toBe('edge');
+    let k = 1;
+    while (engine.r.planStage && k < 10 * FPS) { engine.frame(k / FPS); k++; }
+    expect(engine.r.planStage).toBe(0);
+    // Done before the first stop's caption line, in many frames.
+    expect(k / FPS).toBeLessThan(ET.seats[0]);
+    expect(engine.r.slices).toBeGreaterThan(5);
+    expect(engine.state().kind).toBe('edge');
+    // The same plan as built at once from the same inputs.
+    const b = engine.r.build;
+    const pure = edgePlan({ ...b, portrait: false, aspect: 1.6 });
+    const o1 = mk(), o2 = mk();
+    for (let t = 0; t < ET.end; t += 0.5) expect(minutePose(engine.r.plan, t, o1)).toEqual(minutePose(pure, t, o2));
+  });
+
+  it('a held seek equals playback at the same time', () => {
+    const T = (ET.seats[2] + ET.outs[2]) / 2;
+    useMinute.getState().start('edge');
+    run(0, 3);
+    engine.frame(T);
+    const played = poses[poses.length - 1];
+    const playedCaption = useMinute.getState().caption;
+    useMinute.getState().stop();
+    run(T + 1 / FPS, T + 3);
+    makeEngine();
+    useMinute.getState().start('edge');
+    engine.seek(T);
+    engine.frame(200);
+    engine.frame(201);
+    const held = poses[poses.length - 1];
+    for (let k = 0; k < 6; k++) expect(held[k]).toBeCloseTo(played[k], 6);
+    expect(useMinute.getState().caption).toEqual(playedCaption);
+    expect(engine.state().labels.subject).toBe(eStops[2].i);
+  });
+
+  const SHOTS = [['the opening', 1], ...ET.seats.map((t, k) => [`stop ${k + 1}`, t + 1]), ['the look back', ET.lookSeat + 2], ['the flight home', ET.pull0 + 1]];
+  for (const [name, T] of SHOTS) {
+    it(`Escape in ${name} glides home with no cut and leaves everything at rest`, () => {
+      useMinute.getState().start('edge');
+      const c = run(0, T);
+      const before = poses[poses.length - 1];
+      useMinute.getState().stop();
+      engine.frame(c + 1 / FPS);
+      const after = poses[poses.length - 1];
+      expect(d3(before, after)).toBeLessThan(40);
+      run(c + 2 / FPS, c + 4.5);
+      atRest();
+      expect(len(poses[poses.length - 1]) - 1120).toBeLessThan(1);
+      expect(sceneRefs.storyLabels).toBe(null);
+      expect(engine.r.mode).toBe('idle');
+    });
+  }
+
+  it('Space goes to the next stop, the camera blending there without a cut; past the last act it ends', () => {
+    useMinute.getState().start('edge');
+    let c = run(0, ET.seats[0] + 1);
+    const p0 = poses[poses.length - 1];
+    useMinute.getState().next();
+    engine.frame(c + 1 / FPS);
+    expect(engine.r.lastT).toBeCloseTo(ET.legs[1], 6);
+    expect(d3(p0, poses[poses.length - 1])).toBeLessThan(10);
+    c = run(c + 2 / FPS, c + 6);
+    expect(engine.state().labels.subject).toBe(eStops[1].i);
+    const wall = engine.r.t0 + ET.pull0 + 0.5;
+    run(c + 1 / FPS, wall);
+    useMinute.getState().next();
+    run(wall + 1 / FPS, wall + 3);
+    atRest();
+  });
+
+  const TAKEOVERS = [
+    ['a story chip', () => useStore.getState().setStoryActive('killers'), () => useStore.setState({ storyActive: null, storyCaption: '', storyStep: 0 })],
+    ['the tour', () => useStore.getState().startTimeMachine(true), () => { useStore.getState().stopTimeMachine(); useStore.setState({ _tmSnapshot: null, tmPhase: 'idle' }); }],
+  ];
+  for (const [name, go, undo] of TAKEOVERS) {
+    it(`${name} ends it at once`, () => {
+      useMinute.getState().start('edge');
+      run(0, ET.seats[1] + 1);
+      go();
+      try {
+        atRest();
+        expect(sceneRefs.storyLabels).toBe(null);
+        expect(useMinute.getState().kind).toBe(null);
+      } finally { undo(); }
+    });
+  }
+
+  it('the other story cannot start over it, and it cannot start over the minute', () => {
+    useMinute.getState().start('edge');
+    run(0, 3);
+    expect(useMinute.getState().start('minute')).toBe(false);
+    expect(engine.state().kind).toBe('edge');
+    useMinute.getState().stop();
+    run(3 + 1 / FPS, 7);
+    atRest();
+    expect(useMinute.getState().start('minute')).toBe(true);
+    expect(useMinute.getState().start('edge')).toBe(false);
+    run(7 + 1 / FPS, 8);
+    expect(engine.state().kind).toBe('minute');
+    expect(engine.state().pre).toBe(MINUTE.PRE);
+  });
+
+  it('reduced motion: held frames only, under dips, and the end at rest', () => {
+    makeEngine({ reduced: true });
+    useMinute.getState().start('edge');
+    let maxDip = 0;
+    const n = Math.round(EEND1 * FPS);
+    for (let k = 0; k <= n; k++) { engine.frame(k / FPS); maxDip = Math.max(maxDip, sceneRefs.filmDip ? sceneRefs.filmDip.a : 0); }
+    const seq = [];
+    for (const p of poses) { const k = p.join(','); if (seq[seq.length - 1] !== k) seq.push(k); }
+    expect(seq.length).toBe(eStops.length + 3);
+    expect(seq[0]).toBe(seq[seq.length - 1]);
+    atRest();
+  });
+
+  it('the frame turning portrait mid-story rebuilds the plan for it and the camera blends, no cut', () => {
+    let sh = { portrait: false, aspect: 1.6 };
+    makeEngine({ shape: () => sh });
+    useMinute.getState().start('edge');
+    const c = run(0, ET.seats[1] + 2);
+    const before = poses[poses.length - 1];
+    sh = { portrait: true, aspect: 390 / 844 };
+    engine.frame(c + 1 / FPS);
+    expect(engine.state().rebuilds).toBe(1);
+    expect(d3(before, poses[poses.length - 1])).toBeLessThan(10);
+    let prev = poses[poses.length - 1];
+    for (let k = 2; k < 2 * FPS; k++) {
+      engine.frame(c + k / FPS);
+      const p = poses[poses.length - 1];
+      expect(d3(prev, p)).toBeLessThan(15);
+      prev = p;
+    }
+    run(c + 2, ET.end + 2);
+    atRest();
+  });
+
+  it('a close seat nearer than the controls allow: the nearest distance is lowered while it plays and put back at rest', () => {
+    const target = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    sceneRefs.controls = { target, autoRotate: false, autoRotateSpeed: 0, minDistance: 50 };
+    sceneRefs.camera = { position: { x: 0, y: 0, z: 1120 }, lookAt() {} };
+    useMinute.getState().start('edge');
+    run(0, ET.seats[3] + 1);
+    expect(sceneRefs.controls.minDistance).toBeLessThanOrEqual(1);
+    useMinute.getState().stop();
+    run(ET.seats[3] + 1 + 1 / FPS, ET.seats[3] + 6);
+    expect(sceneRefs.controls.minDistance).toBe(50);
+    sceneRefs.controls = null;
+    sceneRefs.camera = null;
+  });
+});
+

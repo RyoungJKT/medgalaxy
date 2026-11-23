@@ -4,27 +4,31 @@ import { useMinute } from '../../minuteStore';
 import { isMob } from '../../utils/helpers';
 import { DUR, EASE } from '../../utils/motion';
 import { buildTimeMachineData } from '../../utils/timeMachineData';
-import { buildTourTimeline } from '../TimeMachine';
+import { buildTourTimeline, buildTourCaptions, tourExtraHolds } from '../TimeMachine';
 import StoryChips from './StoryChips';
 import { markStarter, clearStarter, restoreStarter } from '../../utils/returnFocus';
 
-// Home's bottom band: the page's two primary actions (the Time Machine's
-// self-playing tour and the "One minute" story), then the story row under its
+// Home's bottom band: the page's three primary actions (the Time Machine's
+// self-playing tour, the "One minute" story and "To the edge"), then the story row under its
 // heading. On screen only on home: not during the title or the opening film,
 // a story, the Time Machine, the minute story, or while a disease is selected.
 
-// The copy on the two buttons. The years and their count come from the Time
-// Machine's year table, the seconds from the tour timeline's end rounded to
-// the nearest 5, so a data refresh or a retimed tour carries through.
-export function homeBandCopy(diseases) {
+// The copy on the three buttons. The years and their count come from the
+// Time Machine's year table, the seconds from the end of the tour as it plays
+// (its timeline with the extra holds its captions ask for, built the way the
+// running tour builds it), rounded to the nearest 5, so a data refresh or a
+// retimed tour carries through.
+export function homeBandCopy(diseases, idMap) {
   const data = buildTimeMachineData(diseases);
   const first = data.yearStart;
   const last = data.yearStart + data.nYears - 1;
-  const tl = buildTourTimeline(data, data.nYears - 1);
+  const ids = idMap || Object.fromEntries(diseases.map((d, i) => [d.id, i]));
+  const tl = buildTourTimeline(data, data.nYears - 1, false, tourExtraHolds(buildTourCaptions(diseases, ids, data)));
   const secs = Math.round(tl.end / 5) * 5;
   return {
-    tour: { label: `Play ${first} to ${last}`, line: `${data.nYears} years of papers in ${secs} seconds` },
-    minute: { label: 'Play one minute', line: 'Deaths and new papers at their real rate' },
+    tour: { label: `Play ${first} to ${last}`, line: `${data.nYears} years of research in ${secs} seconds` },
+    minute: { label: 'Play one minute', line: 'Deaths and new research, as they happen' },
+    edge: { label: 'Fly to the edge', line: 'From the most studied disease to the least' },
   };
 }
 
@@ -46,7 +50,8 @@ export const playTour = () => {
   const s = useStore.getState();
   if (s.startTimeMachine) s.startTimeMachine(true);
 };
-export const playMinute = () => useMinute.getState().start();
+export const playMinute = () => useMinute.getState().start('minute');
+export const playEdge = () => useMinute.getState().start('edge');
 
 const primaryStyle = {
   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
@@ -71,9 +76,10 @@ function Primary({ copy, onClick, mob, start }) {
 
 export default function HomeBand() {
   const diseases = useStore((s) => s.diseases);
+  const idMap = useStore((s) => s.idMap);
   const shown = useStore((s) => homeBandVisible(s, false));
   const minuteActive = useMinute((s) => s.active);
-  const copy = useMemo(() => homeBandCopy(diseases), [diseases]);
+  const copy = useMemo(() => homeBandCopy(diseases, idMap), [diseases, idMap]);
   const mob = isMob();
   const bottom = mob ? BAND_BOTTOM.mobile : BAND_BOTTOM.desktop;
 
@@ -116,6 +122,7 @@ export default function HomeBand() {
       }}>
         <Primary copy={copy.tour} onClick={playTour} mob={mob} start="tour" />
         <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" />
+        <Primary copy={copy.edge} onClick={playEdge} mob={mob} start="edge" />
       </div>
       <div style={{
         fontSize: mob ? 9 : 10, color: '#94a3b8', letterSpacing: '0.08em',

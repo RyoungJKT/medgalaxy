@@ -5,7 +5,8 @@ import { EMBER_RED } from '../../utils/igniteColor';
 import { DUR } from '../../utils/motion';
 import { MINUTE_CAM } from '../MinuteStory';
 
-// The clock of "One minute": the story's own time as m:ss, top centre, and
+// The clock of "One minute" (never drawn for "To the edge", which has no
+// clock): the story's own time as m:ss, top centre, and
 // under it what has been shown so far ("deaths 37 · new research papers 1"),
 // the word deaths in ember red (a flash is one death) and the papers in white
 // (a spark is one new research paper). Through the prologue it holds at 0:00
@@ -88,7 +89,9 @@ export default function StoryClock() {
   const deaths = useMinute((s) => s.tally.deaths);
   const papers = useMinute((s) => s.tally.papers);
   const paper = useMinute((s) => s.paper);
-  if (!active) return null;
+  // Only "One minute" has a clock; "To the edge" (kind 'edge') has none.
+  const kind = useMinute((s) => s.kind);
+  if (!active || kind === 'edge') return null;
   const mob = isMob();
   return (
     <div

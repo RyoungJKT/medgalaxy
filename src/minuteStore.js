@@ -1,12 +1,14 @@
-// "One minute": the small store the visitor's buttons, the caption and the
-// clock read, and the engine writes. The numbers and the schedule live in
-// src/utils/minuteStory.js; this file only says whether the story is playing
-// and what it shows right now.
+// The cinematic stories ("One minute" and "To the edge"): the small store the
+// visitor's buttons, the caption and the clock read, and the engine writes.
+// The numbers and the schedules live in src/utils/minuteStory.js and
+// src/utils/edgeStory.js; this file only says whether a story is playing,
+// which one (`kind`), and what it shows right now. One plays at a time.
 import { create } from 'zustand';
 import useStore from './store';
 
 const REST = {
   active: false,
+  kind: null,                  // 'minute' | 'edge' while active
   caption: null,               // { lines: string[], data?: string }
   clock: 0,                    // whole seconds 0..60, shown as m:ss
   act: 0,
@@ -33,7 +35,8 @@ export const useMinute = create((set, get) => ({
   ...REST,
   tally: { ...REST.tally },
 
-  start: () => {
+  start: (kind = 'minute') => {
+    if (kind !== 'minute' && kind !== 'edge') return false;
     if (get().active) return false;
     const main = useStore.getState();
     if (minuteBlocked(main)) return false;
@@ -45,7 +48,7 @@ export const useMinute = create((set, get) => ({
       main.setSpotlightCaption('');
     }
     main.setStoryVisible(false);
-    set({ ...REST, tally: { deaths: 0, papers: 0 }, _nextReq: get()._nextReq, active: true });
+    set({ ...REST, tally: { deaths: 0, papers: 0 }, _nextReq: get()._nextReq, active: true, kind });
     return true;
   },
 
