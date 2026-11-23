@@ -79,6 +79,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { FILM } from '../src/utils/filmTimeline.js';
+import { PROBE } from './lib/perf-probe.mjs';
+import { BASE_PHASES, cutPhases, runFlags, tableText } from './lib/perf-phases.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -126,85 +128,6 @@ if (queryArg) for (const [k, v] of new URLSearchParams(queryArg)) target.searchP
 const VIEW = standin ? { width: 3055, height: 1909, deviceScaleFactor: 2 } : { width: 1440, height: 900, deviceScaleFactor: 2 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Installed with evaluateOnNewDocument, so it wraps the page's first
-// requestAnimationFrame and its first WebGL2 context.
-const PROBE = `(() => {
-  if (window.__probe) return;
-  const KEYS = ['introStarted', 'introPhase', 'filmStarted', 'overtureActive', 'overtureBeat', 'heroUp', 'overtureDone', 'tmPhase', 'selectedNode', 'sizeMode'];
-  const P = window.__probe = {
-    t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
-    cb: [],                                     // per frame: composer input buffer [w, h], or null
-    mn: [],                                     // per frame: window.__scene.story.on (the minute story)
-    levels: [],                                 // [time, level] per change of __scene.load.level
-    programs: [],                               // createProgram call times
-    rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
-    log: [],                                    // [time, key, value] per state change
-    maxSamples: null, hooked: false,
-  };
-  // A frame's viewport is the largest of the one in effect at its start (the
-  // last one set; GL state persists and three.js skips repeat calls) and any set in it.
-  let draws = 0, vpMax = [0, 0], vpCur = [0, 0];
-  const arm = (gl) => {
-    P.maxSamples = gl.getParameter(gl.MAX_SAMPLES);
-    for (const name of ['clear', 'drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements']) {
-      const orig = gl[name];
-      if (typeof orig !== 'function') continue;
-      gl[name] = function () { draws++; return orig.apply(this, arguments); };
-    }
-    const ov = gl.viewport;
-    gl.viewport = function (x, y, w, h) { vpCur = [w, h]; if (w * h > vpMax[0] * vpMax[1]) vpMax = [w, h]; return ov.call(this, x, y, w, h); };
-    const orb = gl.renderbufferStorageMultisample;
-    gl.renderbufferStorageMultisample = function (t, s, f, w, h) { P.rb.push([performance.now(), s, w, h]); return orb.call(this, t, s, f, w, h); };
-    const ocp = gl.createProgram;
-    gl.createProgram = function () { P.programs.push(performance.now()); return ocp.call(this); };
-  };
-  const origGet = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (type, ...a) {
-    const ctx = origGet.call(this, type, ...a);
-    if (ctx && type === 'webgl2' && !P.gl) { P.gl = ctx; P.canvas = this; arm(ctx); }
-    return ctx;
-  };
-  // heroUp is derived: a caption carrying heroLine is on screen (the hold).
-  const val = (k, v, s) => k === 'selectedNode' ? (v ? v.index : null)
-    : k === 'heroUp' ? !!(s.overtureCaption && s.overtureCaption.heroLine != null) : v;
-  const hook = () => {
-    const st = window._store;
-    if (P.hooked || !st || typeof st.subscribe !== 'function') return;
-    P.hooked = true;
-    const prev = {};
-    const read = (s) => {
-      const now = performance.now();
-      for (const k of KEYS) {
-        const v = val(k, s[k], s);
-        if (!(k in prev) || prev[k] !== v) { prev[k] = v; P.log.push([now, k, v]); }
-      }
-    };
-    read(st.getState());
-    st.subscribe((s) => read(s));
-  };
-  const raf = window.requestAnimationFrame.bind(window);
-  let lastT = 0, frameJs = 0, lastLevel;
-  // Read after the frame has rendered: the composer's buffer that frame drew
-  // into, and the load level it ran at.
-  const readScene = () => {
-    const sc = window.__scene;
-    const c = sc && sc.composer;
-    const ib = c && c.inputBuffer;
-    const lv = sc && sc.load ? sc.load.level : undefined;
-    if (lv !== undefined && lv !== lastLevel) { lastLevel = lv; P.levels.push([performance.now(), lv]); }
-    return ib ? [ib.width, ib.height] : null;
-  };
-  window.requestAnimationFrame = (cb) => raf((t) => {
-    if (t !== lastT) {
-      if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); P.cb.push(readScene());
-        const sc = window.__scene; P.mn.push(!!(sc && sc.story && sc.story.on)); }
-      lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
-      if (!P.hooked) hook();
-    }
-    const a = performance.now();
-    try { cb(t); } finally { frameJs += performance.now() - a; }
-  });
-})();`;
 
 const browser = await puppeteer.launch({
   executablePath: CHROME,
@@ -328,6 +251,7 @@ try {
       frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb, mn: P.mn },
       levels: P.levels,
       programs: P.programs, rb: P.rb, log: P.log, maxSamples: P.maxSamples, hooked: P.hooked,
+      vis: P.vis, input: P.input, secure: P.secure,
       canvas: cv ? [cv.width, cv.height] : null,
       inner: [innerWidth, innerHeight], devicePixelRatio,
       dprState: plain(sc.dprState), load: plain(sc.load),
@@ -343,107 +267,18 @@ try {
   await browser.close();
 }
 
-// ── phases, from the logged state ──────────────────────────────────────────
-// Replays the state log into segments. A frame belongs to the phase in force
-// at its start time. Rest (and selected, deaths) begin 2 s after the last logged change.
-const PHASES = ['assembly', 'title', 'beat1', 'beat2', 'hold', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : []), ...(minute ? ['minute'] : [])];
-const classify = (s) => {
-  if (s.tmPhase === 'tour') return 'tour';
-  if (s.introStarted && s.introPhase < 5) return 'assembly';
-  if (s.introPhase >= 5 && !s.filmStarted && !s.overtureDone) return 'title';
-  if (s.overtureActive && s.overtureBeat === 2 && s.heroUp) return 'hold';
-  if (s.overtureActive && s.overtureBeat >= 1 && s.overtureBeat <= 3) return `beat${s.overtureBeat}`;
-  if (s.overtureDone && s.tmPhase === 'idle') {
-    if (s.selectedNode != null) return 'selected';
-    return s.sizeMode === 'mortality' ? 'deaths' : 'rest';
-  }
-  return null;
-};
-const segs = [];
-{
-  const s = {};
-  const log = raw.log;
-  let i = 0;
-  while (i < log.length) {
-    const t = log[i][0];
-    while (i < log.length && log[i][0] === t) { s[log[i][1]] = log[i][2]; i++; }
-    const t1 = i < log.length ? log[i][0] : raw.end;
-    const ph = classify(s);
-    const t0 = ph === 'rest' || ph === 'selected' || ph === 'deaths' ? t + 2000 : t;
-    if (ph && t1 > t0) segs.push([t0, t1, ph]);
-  }
-}
-const phaseAt = (t) => { for (const [a, b, p] of segs) if (t >= a && t < b) return p; return null; };
-// A frame's phase: the minute story wherever the probe saw it on, else the
-// phase cut from the state log.
-const frameIsMinute = (i) => !!(raw.frames.mn && raw.frames.mn[i]);
-const framePhase = (i) => (frameIsMinute(i) ? 'minute' : phaseAt(raw.frames.t[i]));
+// ── phases, from the logged state (tools/lib/perf-phases.mjs) ─────────────
+const PHASES = [...BASE_PHASES, ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : []), ...(minute ? ['minute'] : [])];
+const { rows, segs, unclassified, levelSteps } = cutPhases(raw, { phases: PHASES });
+const flags = runFlags(raw, rows);
 
-const pct = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
-const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
-const F = raw.frames;
-const rows = PHASES.map((name) => {
-  const idx = [];
-  for (let i = 0; i < F.t.length; i++) if (framePhase(i) === name) idx.push(i);
-  const dt = idx.map((i) => F.dt[i]);
-  const span = name === 'minute'
-    ? idx.reduce((n, i) => n + F.dt[i], 0)
-    : segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0)
-      // time the minute story took out of this phase's segments
-      - F.t.reduce((n, t, i) => (frameIsMinute(i) && phaseAt(t) === name ? n + F.dt[i] : n), 0);
-  let vp = [0, 0];
-  for (const i of idx) if (F.vp[i][0] * F.vp[i][1] > vp[0] * vp[1]) vp = F.vp[i];
-  // The composer's input buffer, read directly: the largest in the phase, and
-  // whether it ever differed (null where no frame had a composer).
-  let cbuf = null;
-  const cbSizes = new Set();
-  for (const i of idx) {
-    const c = F.cb[i];
-    if (!c) continue;
-    cbSizes.add(`${c[0]}x${c[1]}`);
-    if (!cbuf || c[0] * c[1] > cbuf[0] * cbuf[1]) cbuf = c;
-  }
-  return {
-    phase: name,
-    frames: idx.length,
-    seconds: span / 1000,
-    fps: dt.length ? 1000 / mean(dt) : NaN,
-    medMs: pct(dt, 0.5),
-    p95Ms: pct(dt, 0.95),
-    jsMs: mean(idx.map((i) => F.js[i])),
-    draws: pct(idx.map((i) => F.draws[i]), 0.5),
-    programs: raw.programs.filter((t) => phaseAt(t) === name).length,
-    viewport: vp,
-    composer: cbuf,
-    composerSizes: [...cbSizes],
-  };
-});
-
-const f = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
 console.log(`\n== ${label}: ${target.href}  viewport ${raw.inner.join('x')} at ${raw.devicePixelRatio}  ${seconds} s after the click${uncapped ? '  (uncapped)' : ''}`);
-console.log('phase      frames    secs   fps  med ms  p95 ms  js ms  draws  progs  largest viewport  composer buffer');
-for (const r of rows) {
-  console.log(
-    r.phase.padEnd(9),
-    String(r.frames).padStart(7),
-    f(r.seconds).padStart(7),
-    f(r.fps).padStart(5),
-    f(r.medMs, 2).padStart(7),
-    f(r.p95Ms, 2).padStart(7),
-    f(r.jsMs, 2).padStart(6),
-    String(Number.isFinite(r.draws) ? r.draws : 'n/a').padStart(6),
-    String(r.programs).padStart(6),
-    ` ${r.viewport.join('x')}`.padEnd(17),
-    ` ${r.composer ? r.composer.join('x') : 'none'}${r.composerSizes.length > 1 ? ` (varied: ${r.composerSizes.join(', ')})` : ''}`,
-  );
-}
-const levelSteps = (raw.levels || []).map(([t, level]) => ({ sinceClickSec: Math.round((t - raw.tClick) / 10) / 100, level }));
+console.log(tableText(rows));
 // The first entry is the starting level, not a step; a step is any later change.
 const steps = levelSteps.slice(1);
 console.log(`load level at start: ${levelSteps.length ? levelSteps[0].level : 'n/a'}; level steps: ${steps.length
   ? steps.map((x) => `${x.level} at ${x.sinceClickSec.toFixed(2)} s`).join(', ')
   : 'none'}`);
-const unclassified = F.t.filter((t, i) => t >= raw.tClick && !framePhase(i)).length;
 console.log(`frames after the click in no phase (tour exit, settling): ${unclassified}`);
 console.log(`programs created in all: ${raw.programs.length}; multisample buffers: ${raw.rb.map(([, s, w, h]) => `${w}x${h}@${s}`).join(' ') || 'none'} (max samples ${raw.maxSamples})`);
 console.log(`final canvas: ${raw.canvas ? raw.canvas.join('x') : 'n/a'}`);
@@ -459,7 +294,7 @@ const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
   label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
   select: selectId, selectSeconds: selectId ? selectSeconds : null, deathsSeconds, minute, query: queryArg,
-  rows, levelSteps: steps, levelLog: levelSteps, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
+  rows, flags, levelSteps: steps, levelLog: levelSteps, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
 }));
 console.log(`raw result: ${out}`);
 
