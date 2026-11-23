@@ -7,7 +7,9 @@ import useStore from '../src/store';
 import {
   EDGE, EDGE_WORDS, edgeStops, edgeRanking, edgeTimeline, edgeCaptions, edgeCues, edgeFx, edgeLabelPlan, filmHero, ordinal,
 } from '../src/utils/edgeStory';
-import { FILM_HERO_ID } from '../src/components/OvertureSequence';
+import { FILM_HERO_ID } from '../src/utils/filmTimeline';
+import { FILM_HERO_ID as FILM_HERO_REEXPORT } from '../src/components/OvertureSequence';
+import { readFileSync } from 'node:fs';
 import { minuteSubjects, labelIndexAt } from '../src/utils/minuteStory';
 import { ringGroup, hasSphere, GROUP } from '../src/utils/lookState';
 import { readMs } from '../src/utils/storyTiming';
@@ -302,6 +304,34 @@ describe('the names', () => {
     // Without the data the plan is as before (no deaths act).
     expect(edgeLabelPlan(stops, T).acts.length).toBe(plan.acts.length - 1);
   });
+});
+
+it("the film's hero id is the film's own, and the story's imports reach no component, React or three", () => {
+  expect(FILM_HERO_REEXPORT).toBe(FILM_HERO_ID);
+  // Walk every relative import from edgeStory.js, as written in the sources.
+  const root = new URL('../src/utils/', import.meta.url);
+  const seen = new Set();
+  const bad = [];
+  const visit = (url) => {
+    const key = url.href;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const src = readFileSync(url, 'utf8');
+    for (const m of src.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
+      const spec = m[1];
+      if (!spec.startsWith('.')) { if (/^(react|three|@react-three|gsap|zustand)/.test(spec)) bad.push(`${key} -> ${spec}`); continue; }
+      let next = new URL(spec, url);
+      if (/\.jsx$/.test(next.pathname)) { bad.push(`${key} -> ${spec}`); continue; }
+      if (!/\.(js|json)$/.test(next.pathname)) {
+        try { readFileSync(new URL(`${next.href}.js`)); next = new URL(`${next.href}.js`); } catch (e) { bad.push(`${key} -> ${spec} (not a plain .js module)`); continue; }
+      }
+      if (next.pathname.endsWith('.json')) continue;
+      visit(next);
+    }
+  };
+  visit(new URL('edgeStory.js', root));
+  expect(bad).toEqual([]);
+  expect(seen.size).toBeGreaterThan(3);
 });
 
 it('the raw data file and the store agree on the count', () => {

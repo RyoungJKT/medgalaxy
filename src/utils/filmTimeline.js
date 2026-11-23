@@ -2,6 +2,11 @@
 // Pure module: plain numbers only. Every time is in seconds on the film
 // clock, which starts at the title click.
 
+// The film's hero: the disease it flies to and captions, by its id in the
+// data (OvertureSequence.jsx reads it through the id map; "To the edge"
+// skips it for its second stop).
+export const FILM_HERO_ID = 'sepsis';
+
 export const FILM = {
   B1: 0,
   B2: 5.0,

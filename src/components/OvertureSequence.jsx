@@ -7,7 +7,7 @@ import { fmtWord } from '../utils/captions';
 import { groundFor } from '../utils/stage';
 import { nR, nRM } from '../utils/helpers';
 import {
-  FILM, FILM_SKIP, REDUCED_DISSOLVE, beatAt, everyLine, pulseTimes, pulseAt,
+  FILM, FILM_SKIP, REDUCED_DISSOLVE, beatAt, everyLine, pulseTimes, pulseAt, FILM_HERO_ID,
 } from '../utils/filmTimeline';
 import { heroSeat, travelPath } from '../utils/filmCamera';
 
@@ -49,9 +49,9 @@ export const easeGlide = (p) => 1 - Math.pow(1 - p, 3) * (1 - RESIDUAL) - (1 - p
 // rate the handover feeds on) is unchanged.
 const easePull = (p) => easeGlide(p * p * (2 - p));
 
-// The film's hero: the disease it flies to and captions, by its id in the
-// data (read through the id map in the three places below).
-export const FILM_HERO_ID = 'sepsis';
+// The film's hero's id (utils/filmTimeline.js), read through the id map in
+// the three places below; re-exported for the film's readers.
+export { FILM_HERO_ID };
 
 export const HANDOVER_LEAD = 0.3; // last 300 ms of the pull-back arm the orbit controls
 export const HANDOVER_DECAY = 1.0;

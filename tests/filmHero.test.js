@@ -18,6 +18,7 @@ import { igniteWeights } from '../src/utils/igniteWeights';
 //     largest is exactly 1; its hero is the disease at weight 1 (the first
 //     such, in data order).
 const OVERTURE = readFileSync(new URL('../src/components/OvertureSequence.jsx', import.meta.url), 'utf8');
+const TIMELINE = readFileSync(new URL('../src/utils/filmTimeline.js', import.meta.url), 'utf8');
 
 function filmHero(data) {
   const { diseases, idMap } = processData(data, connectionsData);
@@ -66,7 +67,8 @@ function rivalGetsHeroDeaths() {
 
 describe('the film\'s hero and the ignition\'s hero', () => {
   it('the film picks its hero by the fixed id, in both places it needs one', () => {
-    expect(OVERTURE).toMatch(/export const FILM_HERO_ID = 'sepsis';/);
+    expect(TIMELINE).toMatch(/export const FILM_HERO_ID = 'sepsis';/);
+    expect(OVERTURE).toMatch(/import \{[^}]*\bFILM_HERO_ID\b[^}]*\} from '\.\.\/utils\/filmTimeline';/);
     const uses = OVERTURE.match(/idMap\s*\?\s*idMap\[FILM_HERO_ID\]\s*:\s*undefined/g) || [];
     expect(uses.length).toBe(2);
     expect(OVERTURE).not.toMatch(/idMap\.sepsis/);

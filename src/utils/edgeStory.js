@@ -13,7 +13,7 @@ import { readMs } from './storyTiming';
 import { plainName, plainSource } from '../content/plainWords';
 import { fmtFull, fmtWord } from './captions';
 import { paced, minuteCues, minuteSubjects } from './minuteStory';
-import { FILM_HERO_ID } from '../components/OvertureSequence';
+import { FILM_HERO_ID } from './filmTimeline';
 
 // The story's clock: the lengths it is built from, in seconds. Every time of
 // a play is computed from these and the reading rule (edgeTimeline): a

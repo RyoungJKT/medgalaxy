@@ -43,7 +43,9 @@ export function homeBandVisible(s, minuteActive) {
 // The band's top edge, as px above the page's bottom, published as the CSS
 // variable --home-band-top so the hint chips (HintChips.jsx) sit just above
 // it at whatever height the band wraps to. Written on a size change only.
-export const BAND_BOTTOM = { desktop: 50, mobile: 32 };
+// On a phone the band sits above the footer's two lines ("Tap to explore",
+// the data line) with at least 6 px between the band and the footer bar.
+export const BAND_BOTTOM = { desktop: 50, mobile: 50 };
 const BAND_VAR = '--home-band-top';
 
 export const playTour = () => {
