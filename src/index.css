@@ -64,3 +64,24 @@ html, body, #root {
 .home-band-primary:focus-visible { outline: 2px solid #94a3b8; outline-offset: 3px; }
 .home-band-chips button:focus { outline: none; }
 .home-band-chips button:focus-visible { outline: 1px solid #94a3b8; outline-offset: 2px; }
+
+/* "One minute": a new paper is rare, so "papers N" under the story clock
+   pulses once when it rises (StoryClock.jsx keys the span on the value).
+   Reduced motion: a brightness change only. */
+@keyframes mgPaperPulse {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+@keyframes mgPaperBright {
+  0% { filter: brightness(1); }
+  40% { filter: brightness(1.8); }
+  100% { filter: brightness(1); }
+}
+.mg-paper-pulse {
+  transform-origin: 50% 60%;
+  animation: mgPaperPulse 900ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-paper-pulse { animation: mgPaperBright 300ms ease-out; }
+}

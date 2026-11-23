@@ -31,7 +31,7 @@ varying float vHaze;
 varying float vSpark;
 varying float vLineW;
 
-const float SPARK_SWELL = 0.15;
+const float SPARK_SWELL = 0.6;
 
 void main() {
   int i = int(aNode + 0.5);

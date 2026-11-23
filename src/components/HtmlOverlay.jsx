@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useMinute } from '../minuteStore';
+import { DUR } from '../utils/motion';
 import NodeLabels from './NodeLabels';
 import Header from './ui/Header';
 import FilterBar from './ui/FilterBar';
@@ -27,7 +29,39 @@ import TourSparkline from './ui/TourSparkline';
 import MoverLabel from './ui/MoverLabel';
 import FpsMeter from './ui/FpsMeter';
 
+// "One minute" takes the frame the way the opening film does: the chrome
+// (header, home band, filter bar, legend) fades out as the field drains and
+// back in when the story ends, over DUR.slow, and cannot be reached while it
+// is out (inert). The home band unmounts itself when the story starts, so a
+// copy of it, taken on the same store change before React removes it, fades
+// out with the rest.
+function useMinuteChrome(ref) {
+  useEffect(() => {
+    const apply = (on) => {
+      const el = ref.current;
+      if (!el) return;
+      el.style.opacity = on ? '0' : '';
+      el.inert = !!on;
+      if (on) {
+        const band = el.querySelector('.home-band');
+        if (band) {
+          const copy = band.cloneNode(true);
+          copy.setAttribute('aria-hidden', 'true');
+          copy.setAttribute('data-mg-leaving', '');
+          copy.style.pointerEvents = 'none';
+          el.appendChild(copy);
+          setTimeout(() => { if (copy.parentNode) copy.parentNode.removeChild(copy); }, DUR.slow + 60);
+        }
+      }
+    };
+    apply(useMinute.getState().active);
+    return useMinute.subscribe((s, p) => { if (s.active !== p.active) apply(s.active); });
+  }, [ref]);
+}
+
 export default function HtmlOverlay() {
+  const chromeRef = useRef(null);
+  useMinuteChrome(chromeRef);
   return (
     <div
       style={{
@@ -36,11 +70,17 @@ export default function HtmlOverlay() {
       }}
     >
       <NodeLabels />
-      <Header />
-      {/* Right after the header: its two buttons are next in the tab order. */}
-      <HomeBand />
-      <FilterBar />
-      <Legend />
+      <div
+        ref={chromeRef}
+        data-mg-chrome=""
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', transition: `opacity ${DUR.slow}ms ease` }}
+      >
+        <Header />
+        {/* Right after the header: its two buttons are next in the tab order. */}
+        <HomeBand />
+        <FilterBar />
+        <Legend />
+      </div>
       <Tooltip />
       <CompareCards />
       <Sidebar />

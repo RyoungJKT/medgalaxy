@@ -6,8 +6,13 @@ import { EMBER_RED } from '../../utils/igniteColor';
 // The clock of "One minute": the story's own time as m:ss, top centre, and
 // under it what has been shown so far ("deaths 37 · papers 1"), the word
 // deaths in ember red (a flash is one death) and papers in white (a spark is
-// one new paper). Drawn only while the story plays. It re-renders when the
+// one new paper). Drawn only while the story plays, at the very top: the
+// header is faded out for the story, and the wide shot's field reaches up to
+// about 5 percent of the frame height. It re-renders when the
 // store's whole second or tally changes, never per frame, and reads no layout.
+// A new paper is rare (about two a minute), so "papers N" pulses once when it
+// rises (mg-paper-pulse in src/index.css, keyed on the value); the deaths
+// count ticks every few seconds and stays steady.
 
 /** @param {number} sec whole seconds, 0..60 @returns {string} m:ss */
 export function formatClock(sec) {
@@ -32,14 +37,15 @@ export default function StoryClock() {
       role="timer"
       aria-live="off"
       style={{
-        position: 'absolute', top: mob ? 56 : 64, left: '50%', transform: 'translateX(-50%)',
+        position: 'absolute', top: mob ? 16 : 20, left: '50%', transform: 'translateX(-50%)',
         zIndex: 46, pointerEvents: 'none', textAlign: 'center', width: 'max-content',
         fontFamily: "'IBM Plex Mono', monospace", textShadow: GLOW,
       }}
     >
-      <div style={{ fontSize: 13, color: '#f1f5f9', fontVariantNumeric: 'tabular-nums', letterSpacing: 1 }}>{formatClock(clock)}</div>
-      <div style={{ fontSize: 11, marginTop: 4, color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
-        <span style={{ color: EMBER_RED }}>deaths</span> {deaths} &middot; <span style={{ color: '#ffffff' }}>papers</span> {papers}
+      <div style={{ fontSize: mob ? 22 : 28, lineHeight: 1.1, fontWeight: 500, color: '#f1f5f9', fontVariantNumeric: 'tabular-nums', letterSpacing: 1 }}>{formatClock(clock)}</div>
+      <div style={{ fontSize: mob ? 12 : 14, marginTop: 4, color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ color: EMBER_RED }}>deaths</span> {deaths} &middot;{' '}
+        <span key={papers} className={papers > 0 ? 'mg-paper-pulse' : undefined} style={{ display: 'inline-block', color: '#ffffff' }}>papers {papers}</span>
       </div>
     </div>
   );

@@ -12,7 +12,9 @@ import { groundFor } from '../src/utils/stage';
 import {
   MINUTE_CAM, minutePlan, minutePose, minuteField, closeSeat, holdPose, reducedPose, reducedDip,
   REDUCED_PLACES, storyFx, reducedMinuteFx, settleMinute, createMinuteEngine, easeHermite, FX_REST,
+  behindCount, releaseTime,
 } from '../src/components/MinuteStory';
+import { screenBox } from '../src/utils/filmCamera';
 
 const DEG = Math.PI / 180;
 const TAN_HALF = Math.tan((FOV_DEG * DEG) / 2);
@@ -76,6 +78,49 @@ describe('the camera plan', () => {
         const share = Math.tan(Math.asin(field.R / len(w))) / halfShort;
         expect(share).toBeCloseTo(MINUTE_CAM.WIDE_FILL, 6);
         expect(field.R).toBeGreaterThan(0);
+      });
+
+      it('each close seat has the field behind its subject: the most of the accepted seats', () => {
+        for (const h of [plan.a, plan.b]) {
+          expect(h.considered.length).toBeGreaterThan(1);
+          const p = holdPose(h, 0, mk());
+          expect(behindCount(p.pos, p.target, field, h.idx, sh.aspect)).toBe(h.behind);
+          // Among the seats with the fewest rivals that keep CLEAR_MIN, none
+          // has more of the field behind the subject.
+          const minR = Math.min(...h.considered.map((c) => c.rivals));
+          const pool = h.considered.filter((c) => c.rivals === minR && c.clear >= CLEAR_MIN);
+          for (const c of pool) expect(c.behind).toBeLessThanOrEqual(h.behind);
+          // The field fills the background: at least a tenth of the other
+          // spheres are on screen beyond the subject.
+          expect(h.behind).toBeGreaterThanOrEqual(Math.ceil(0.1 * (diseases.length - 1)));
+        }
+      });
+
+      it('the wide hold pushes in steadily to the end share, the lit group in frame throughout the finale', () => {
+        const halfShort = sh.aspect >= 1 ? TAN_HALF : TAN_HALF * sh.aspect;
+        const shareAt = (t) => Math.tan(Math.asin(field.R / len(minutePose(plan, t, mk()).pos))) / halfShort;
+        expect(shareAt(MINUTE.WIDE_SEAT)).toBeCloseTo(MINUTE_CAM.WIDE_FILL, 6);
+        expect(shareAt(MINUTE.PULL0)).toBeCloseTo(plan.wide.fillEnd, 6);
+        expect(plan.wide.fillEnd).toBeLessThanOrEqual(MINUTE_CAM.WIDE_FILL_END);
+        expect(plan.wide.fillEnd).toBeGreaterThan(MINUTE_CAM.WIDE_FILL);
+        // Steadily closer: the distance falls on every step after the start.
+        let prev = Infinity;
+        for (let t = MINUTE.WIDE_SEAT + 0.5; t <= MINUTE.PULL0; t += 0.5) {
+          const d = len(minutePose(plan, t, mk()).pos);
+          expect(d).toBeLessThan(prev);
+          prev = d;
+        }
+        const m = MINUTE_CAM.LIT_MARGIN;
+        for (let t = MINUTE.LIT0; t <= MINUTE.PULL0; t += 0.25) {
+          const p = minutePose(plan, t, mk());
+          for (const i of subjects.lit) {
+            const b = screenBox(p.pos, p.target, field.spheres[i].pos, field.spheres[i].rShown * (1 + MINUTE_CAM.SWELL), sh.aspect);
+            expect(b.box.x[0]).toBeGreaterThanOrEqual(-sh.aspect / 2 + m - 1e-9);
+            expect(b.box.x[1]).toBeLessThanOrEqual(sh.aspect / 2 - m + 1e-9);
+            expect(b.box.y[0]).toBeGreaterThanOrEqual(-0.5 + m - 1e-9);
+            expect(b.box.y[1]).toBeLessThanOrEqual(0.5 - m + 1e-9);
+          }
+        }
       });
 
       it('turns 12 degrees during the wide hold, the same way the resting turn goes', () => {
@@ -156,6 +201,18 @@ describe('the camera plan', () => {
     const plan = minutePlan({ from: seatPos(1120, SEAT.rest), field: blocked, subjects, rest: seatPos(1120, SEAT.rest), aspect: sh.aspect, camDist: 1120 });
     expect(plan.a.fallback).toBe(true);
     for (let t = 0; t < MINUTE.END; t += 0.5) for (const v of minutePose(plan, t, mk()).pos) expect(Number.isFinite(v)).toBe(true);
+  });
+
+  it('the release takes longer the farther it has to go, 1.2 s to 2.0 s', () => {
+    expect(releaseTime(100, 1120)).toBe(MINUTE_CAM.RELEASE);
+    expect(releaseTime(10000, 1120)).toBe(MINUTE_CAM.RELEASE_MAX);
+    expect(releaseTime(0.7 * MINUTE_CAM.RELEASE_RATE * 1120 * 2, 1120)).toBeCloseTo(1.4, 9);
+    // From the wide seat at its closest the glide takes longer than from a close seat.
+    const plan = planFor(SHAPES[0]);
+    const rest = seatPos(1120, SEAT.rest);
+    const fromWide = releaseTime(d3(minutePose(plan, MINUTE.PULL0, mk()).pos, rest), 1120);
+    const fromA = releaseTime(d3(minutePose(plan, MINUTE.A_SEAT, mk()).pos, rest), 1120);
+    expect(fromWide).toBeGreaterThan(fromA);
   });
 
   it('easeHermite runs 0 to 1 with the slopes asked for', () => {
@@ -297,7 +354,7 @@ describe('the engine', () => {
       // The glide starts where the story's camera was (after the pull-back
       // the controls hold it and the release starts from the last pose).
       expect(d3(before, after)).toBeLessThan(T > MINUTE.PULL1 ? 1e-6 : 40);
-      run(c + 2 / FPS, c + 3.5);
+      run(c + 2 / FPS, c + 4.5);
       atRest();
       const last = poses[poses.length - 1];
       expect(len(last) - 1120).toBeLessThan(1);
@@ -347,6 +404,77 @@ describe('the engine', () => {
     useStore.getState().deselect();
   });
 
+  const ENTRIES = [
+    ['the tour', () => useStore.getState().startTimeMachine(true), (st) => st._tmSnapshot.storyVisible,
+      () => { useStore.getState().stopTimeMachine(); useStore.setState({ _tmSnapshot: null, tmPhase: 'idle' }); }],
+    ['a story chip', () => useStore.getState().setStoryActive('killers'), (st) => st.storyVisible,
+      () => useStore.setState({ storyActive: null, storyCaption: '', storyStep: 0 })],
+    ['the roulette', () => useStore.getState().startRoulette(), (st) => st._rouletteSnapshot.storyVisible,
+      () => useStore.getState().stopRoulette()],
+    ['the spotlight', () => useStore.getState().setSpotlightActive(true), (st) => st.storyVisible,
+      () => useStore.getState().setSpotlightActive(false)],
+    ['a view mode', () => useStore.getState().setActiveMode('explode'), (st) => st.storyVisible,
+      () => useStore.getState().setActiveMode(null)],
+  ];
+  for (const [name, go, row, undo] of ENTRIES) {
+    it(`${name} ends it at once, the story row handed back first`, () => {
+      useMinute.getState().start();
+      run(0, 12);
+      expect(sceneRefs.story.on).toBe(true);
+      go();
+      try {
+        atRest();
+        expect(row(useStore.getState())).toBe(true);
+        engine.frame(12.5);
+        expect(sceneRefs.story.on).toBe(false);
+      } finally {
+        undo();
+      }
+    });
+  }
+
+  it('a takeover in the frame between the press and the engine still hands the row back', () => {
+    useMinute.getState().start();
+    useStore.getState().startRoulette();
+    try {
+      expect(useMinute.getState().active).toBe(false);
+      expect(useStore.getState()._rouletteSnapshot.storyVisible).toBe(true);
+    } finally {
+      useStore.getState().stopRoulette();
+    }
+    expect(useStore.getState().storyVisible).toBe(true);
+  });
+
+  for (const flipAt of [2, 25]) {
+    it(`the frame turning portrait at ${flipAt} s rebuilds the plan for it and the camera blends, no cut`, () => {
+      let sh = { portrait: false, aspect: 1.6 };
+      makeEngine({ shape: () => sh });
+      useMinute.getState().start();
+      const c = run(0, flipAt);
+      const before = poses[poses.length - 1];
+      sh = { portrait: true, aspect: 390 / 844 };
+      engine.frame(c + 1 / FPS);
+      const after = poses[poses.length - 1];
+      expect(engine.state().rebuilds).toBe(1);
+      expect(engine.state().shape.portrait).toBe(true);
+      expect(d3(before, after)).toBeLessThan(10);
+      // The wide seat now fits the layout to the portrait frame's width.
+      const halfShort = TAN_HALF * (390 / 844);
+      const w = engine.state().plan.wide.pos;
+      expect(Math.tan(Math.asin(field.R / len(w))) / halfShort).toBeCloseTo(MINUTE_CAM.WIDE_FILL, 3);
+      let prev = after;
+      for (let k = 2; k < 2 * FPS; k++) {
+        engine.frame(c + k / FPS);
+        const p = poses[poses.length - 1];
+        expect(d3(prev, p)).toBeLessThan(15);
+        prev = p;
+      }
+      run(c + 2, 67);
+      atRest();
+      expect(engine.state().rebuilds).toBe(1);
+    });
+  }
+
   it('a tab hidden past the end lands in the end state on the home seat', () => {
     useMinute.getState().start();
     run(0, 20);
@@ -363,6 +491,8 @@ describe('the engine', () => {
     const played = poses[poses.length - 1];
     const playedFx = { ...sceneRefs.fx };
     const playedFlash = Float32Array.from(sceneRefs.story.flash);
+    const playedCaption = useMinute.getState().caption;
+    const playedTally = { ...useMinute.getState().tally };
     useMinute.getState().stop();
     run(33 + 1 / FPS, 36);
     makeEngine();
@@ -376,6 +506,8 @@ describe('the engine', () => {
     expect(sceneRefs.fx.morphOverride).toBe(playedFx.morphOverride);
     expect(Array.from(sceneRefs.story.flash)).toEqual(Array.from(playedFlash));
     expect(engine.state().t).toBe(33);
+    expect(useMinute.getState().caption).toEqual(playedCaption);
+    expect(useMinute.getState().tally).toEqual(playedTally);
     expect(useMinute.getState().clock).toBe(33);
   });
 

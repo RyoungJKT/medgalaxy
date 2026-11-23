@@ -8,15 +8,15 @@ import { nR, nRM } from '../utils/helpers';
 import { TIER } from '../utils/tiers';
 import {
   MINUTE, minuteSubjects, flashSchedule, sparkSchedule, timesByDisease, minuteCounts,
-  flashAt, sparkAt, litAt, minuteFx, minuteCaptions, minuteCues, dueMinuteCues,
+  flashAt, sparkAt, litAt, minuteFx, minuteCaptions, minuteCues,
   actAt, nextActTime, clockAt, tallyAt,
 } from '../utils/minuteStory';
 import {
-  heroSeat, travelPath, FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_Y, HERO_Y_PORTRAIT,
+  heroSeat, travelPath, screenBox, FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_Y, HERO_Y_PORTRAIT, CLEAR_MIN,
 } from '../utils/filmCamera';
 import {
   SEAT, seatPos, validSeat, sramp, easeGlide, REST_ROTATE_SPEED, HANDOVER_LEAD, HANDOVER_DECAY,
-  REDUCED_DIP, dipAt,
+  REDUCED_DIP, shapeChanged,
 } from './OvertureSequence';
 import { isControl } from './StoryEngine';
 
@@ -57,11 +57,21 @@ export const MINUTE_CAM = {
   // The slow turn of the wide hold (WIDE_SEAT to WIDE_OUT), kept at the same
   // rate through the finale until the pull-back.
   WIDE_TURN_DEG: 12,
+  // The wide hold pushes in, slowly and without a stop, from WIDE_FILL at
+  // WIDE_SEAT to this share of the shorter side at PULL0 (eased back when a
+  // lit sphere would leave the frame).
+  WIDE_FILL_END: 1.15,
+  // A lit sphere counts as in frame inside this margin (frame heights).
+  LIT_MARGIN: 0.02,
   // The opening turn eases from the camera's own turn to the resting rate
   // over this long.
   OPEN_EASE: 2,
-  // Escape or "skip story": the glide home, and the channels' ease to rest.
+  // Escape or "skip story": the glide home, and the channels' ease to rest,
+  // scaled with the distance to go: RELEASE when near, up to RELEASE_MAX,
+  // at RELEASE_RATE home distances (camDist) per second.
   RELEASE: 1.2,
+  RELEASE_MAX: 2.0,
+  RELEASE_RATE: 0.58,
   // Space or the right arrow: the camera blends from where it was into the
   // next act over this long instead of cutting.
   JUMP_BLEND: 0.9,
@@ -71,6 +81,12 @@ export const MINUTE_CAM = {
   // clearance counts every sphere at its largest.
   SWELL: 0.12,
 };
+
+// How long the release glide takes for `dist` to go.
+export function releaseTime(dist, camDist) {
+  const t = dist / (MINUTE_CAM.RELEASE_RATE * camDist);
+  return Math.min(MINUTE_CAM.RELEASE_MAX, Math.max(MINUTE_CAM.RELEASE, t));
+}
 
 // The release glide's arrival rate, as a share of its average rate: the film's
 // residual, which the handover turns into the controls' own turn.
@@ -199,38 +215,87 @@ export function holdPose(h, s, out) {
   return out;
 }
 
-// The seat for a close pass on disease `idx`: the opening film's heroSeat
-// search, framing the subject's deaths radius at HOLD_FRAC of the frame
-// height (heroSeat frames at the film's HERO_FRAC, so it is handed the radius
-// that HERO_FRAC at the hold's distance stands for). A seat that is blocked,
-// fails, or is not a finite pose falls back to the film's wide seat, so a bad
+// The seat for a close pass on disease `idx`, framing the subject's deaths
+// radius at HOLD_FRAC of the frame height. Candidates come from the opening
+// film's heroSeat search (25 turns about a base direction; it frames at the
+// film's HERO_FRAC, so it is handed the radius that HERO_FRAC at the hold's
+// distance stands for), run from four base directions: from where the camera
+// is, and from outside the subject (away from the layout's centre, and that
+// turned 60 degrees either way), so a seat on the outer side of the subject,
+// looking in across the field, is always on the list. The film's rules
+// decide first: no blockers; then the fewest rivals; then a way in from the
+// camera that keeps CLEAR_MIN. Among the seats still tied, the one with the
+// most of the field behind the subject wins: `behind`, the number of other
+// spheres (at their drawn deaths size) whose image is on screen and whose
+// centre lies farther from the camera than the subject's far side. A seat
+// that fails, or none at all, falls back to the film's wide seat, so a bad
 // seat never reaches the camera.
-export function closeSeat({ field, idx, from, fromTarget, portrait, aspect, camDist }) {
+export function behindCount(pos, target, field, idx, aspect) {
+  const subj = field.spheres[idx];
+  const f = norm(sub(target, pos));
+  const depthOf = (q) => (q[0] - pos[0]) * f[0] + (q[1] - pos[1]) * f[1] + (q[2] - pos[2]) * f[2];
+  const far = depthOf(subj.pos) + subj.rShown;
+  let n = 0;
+  for (let i = 0; i < field.spheres.length; i++) {
+    if (i === idx) continue;
+    const o = field.spheres[i];
+    if (depthOf(o.pos) <= far) continue;
+    const b = screenBox(pos, target, o.pos, o.rShown, aspect);
+    if (b.onScreen && !b.crossing) n++;
+  }
+  return n;
+}
+
+export function closeSeat({ field, idx, from, fromTarget = [0, 0, 0], portrait, aspect, camDist }) {
   const frac = portrait ? MINUTE_CAM.HOLD_FRAC_PORTRAIT : MINUTE_CAM.HOLD_FRAC;
   const yFrac = portrait ? HERO_Y_PORTRAIT : HERO_Y;
   const filmFrac = portrait ? HERO_FRAC_PORTRAIT : HERO_FRAC;
-  let cand = null;
   const subj = idx >= 0 ? field.spheres[idx] : null;
+  const seats = [];
   if (subj && subj.rShown > 0) {
     const k = Math.sin(Math.atan(filmFrac * TAN_HALF)) / Math.sin(Math.atan(frac * TAN_HALF));
     const others = [];
     for (let i = 0; i < field.spheres.length; i++) if (i !== idx) others.push(field.spheres[i]);
-    try {
-      cand = heroSeat({ hero: { pos: subj.pos, r: subj.rShown * k }, from, fromTarget, spheres: others, portrait, aspect });
-    } catch (e) {
-      cand = null;
+    const out0 = len(subj.pos) > 1e-6 ? norm(subj.pos) : [0, 0, 1];
+    const far = 4 * camDist;
+    const bases = [from];
+    for (const a of [0, 60, -60]) {
+      const d = rotY(out0, a * DEG, [0, 0, 0]);
+      bases.push([subj.pos[0] + d[0] * far, subj.pos[1] + d[1] * far, subj.pos[2] + d[2] * far]);
     }
+    bases.forEach((base, bi) => {
+      let cand = null;
+      try {
+        cand = heroSeat({ hero: { pos: subj.pos, r: subj.rShown * k }, from: base, fromTarget: bi === 0 ? fromTarget : subj.pos, spheres: others, portrait, aspect });
+      } catch (e) {
+        cand = null;
+      }
+      if (!cand || !validSeat(cand)) return;
+      const way = travelPath({ from, fromTarget, to: cand.pos, toTarget: cand.target, spheres: field.spheres });
+      seats.push({
+        cand, base: bi, rivals: cand.rivals.length, clear: way.clearance,
+        behind: behindCount(cand.pos, cand.target, field, idx, aspect),
+      });
+    });
   }
-  if (cand && cand.path && validSeat(cand)) {
+  if (seats.length) {
+    const minRivals = Math.min(...seats.map((x) => x.rivals));
+    let pool = seats.filter((x) => x.rivals === minRivals);
+    if (pool.some((x) => x.clear >= CLEAR_MIN)) pool = pool.filter((x) => x.clear >= CLEAR_MIN);
+    let best = pool[0];
+    for (const x of pool) if (x.behind > best.behind) best = x;
+    const c = best.cand;
     return {
-      pivot: [...subj.pos], dir: norm(sub(cand.pos, subj.pos)), dist: cand.dist, yFrac,
-      push: MINUTE_CAM.PUSH, arc: 0, idx, fallback: false, candidate: cand.candidate,
+      pivot: [...subj.pos], dir: norm(sub(c.pos, subj.pos)), dist: c.dist, yFrac,
+      push: MINUTE_CAM.PUSH, arc: 0, idx, fallback: false, candidate: c.candidate,
+      behind: best.behind, base: best.base,
+      considered: seats.map((x) => ({ base: x.base, rivals: x.rivals, clear: x.clear, behind: x.behind })),
     };
   }
   const pos = seatPos(camDist, portrait ? SEAT.morphPortrait : SEAT.morph);
   return {
     pivot: [0, 0, 0], dir: norm(pos), dist: len(pos), yFrac: 0.5,
-    push: MINUTE_CAM.PUSH, arc: 0, idx, fallback: true, candidate: null,
+    push: MINUTE_CAM.PUSH, arc: 0, idx, fallback: true, candidate: null, behind: 0, base: -1, considered: [],
   };
 }
 
@@ -246,10 +311,17 @@ function arcSign(h, from) {
 // The high wide seat: elevation WIDE_EL above the azimuth `az`, far enough
 // that the whole layout sphere (radius R) fits inside WIDE_FILL of the
 // frame's shorter side, its centre on the film's hero line.
-export function wideSeat(R, az, portrait, aspect) {
+export function halfShortOf(portrait, aspect) {
   const a = aspect > 0 ? aspect : portrait ? 0.46 : 1.6;
-  const halfShort = a >= 1 ? TAN_HALF : TAN_HALF * a;
-  const dist = R / Math.sin(Math.atan(MINUTE_CAM.WIDE_FILL * halfShort));
+  return a >= 1 ? TAN_HALF : TAN_HALF * a;
+}
+// Distance at which a sphere of radius R about the origin fills `fill` of the
+// frame's shorter side.
+const fillDist = (R, fill, halfShort) => R / Math.sin(Math.atan(fill * halfShort));
+
+export function wideSeat(R, az, portrait, aspect) {
+  const halfShort = halfShortOf(portrait, aspect);
+  const dist = fillDist(R, MINUTE_CAM.WIDE_FILL, halfShort);
   const el = MINUTE_CAM.WIDE_EL * DEG;
   const dir = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)];
   const h = { pivot: [0, 0, 0], dir, dist, yFrac: portrait ? HERO_Y_PORTRAIT : HERO_Y, push: 0, arc: 0 };
@@ -355,14 +427,41 @@ export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest
   const wideArrive = norm([-wide.pos[2], 0, wide.pos[0]]);
   const pathW = clearPath({ from: bEnd.pos, fromTarget: bEnd.target, to: wide.pos, toTarget: wide.target, spheres, arrive: wideArrive });
   plan.segs.push(travelSeg(pathW, M.B_OUT, M.WIDE_SEAT, holdSpeed(holdB, TB), vWide));
-  plan.segs.push({ kind: 'turn', t0: M.WIDE_SEAT, t1: M.PULL0, pos: [...wide.pos], target: [...wide.target], omega });
+  // The wide hold: the slow turn and a steady push-in from WIDE_FILL to
+  // WIDE_FILL_END, eased back until every lit sphere stays in frame through
+  // the finale.
+  const halfShort = halfShortOf(portrait, aspect);
+  const frameAspect = aspect > 0 ? aspect : portrait ? 0.46 : 1.6;
+  const turn = {
+    kind: 'wide', t0: M.WIDE_SEAT, t1: M.PULL0, omega, R: field.R, halfShort,
+    f0: MINUTE_CAM.WIDE_FILL, f1: MINUTE_CAM.WIDE_FILL_END,
+    h: { pivot: [0, 0, 0], dir: [...wide.h.dir], dist: wide.dist, yFrac: wide.h.yFrac, push: 0, arc: 0 },
+  };
+  plan.segs.push(turn);
+  const litIn = () => {
+    const m = MINUTE_CAM.LIT_MARGIN;
+    for (let t = M.LIT0; t <= M.PULL0 + 1e-9; t += 0.25) {
+      minutePose(plan, t, P);
+      for (const i of subjects.lit || []) {
+        const o = spheres[i];
+        const b = screenBox(P.pos, P.target, o.pos, o.rShown * (1 + MINUTE_CAM.SWELL), frameAspect);
+        if (!b.box) return false;
+        if (b.box.x[0] < -frameAspect / 2 + m || b.box.x[1] > frameAspect / 2 - m) return false;
+        if (b.box.y[0] < -0.5 + m || b.box.y[1] > 0.5 - m) return false;
+      }
+    }
+    return true;
+  };
+  while (turn.f1 > turn.f0 + 1e-9 && !litIn()) turn.f1 = Math.max(turn.f0, turn.f1 - 0.025);
   minutePose(plan, M.PULL0, P);
   const wEnd = copyPose(mkPose(), P);
+  const eW = 1e-3;
+  const vWideEnd = dist3(minutePose(plan, M.PULL0 - eW, mkPose()).pos, wEnd.pos) / eW;
 
   // The pull-back to the home seat, arriving along the resting turn with the
   // film's residual rate, which the handover gives the controls.
   const pathR = travelPath({ from: wEnd.pos, fromTarget: wEnd.target, to: rest, toTarget: [0, 0, 0], spheres, arrive: restArrive() });
-  const pull = travelSeg(pathR, M.PULL0, M.PULL1, vWide, 0);
+  const pull = travelSeg(pathR, M.PULL0, M.PULL1, vWideEnd, 0);
   pull.m1 = RESIDUAL;
   plan.segs.push(pull);
   const dt = 0.02;
@@ -373,7 +472,7 @@ export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest
 
   plan.a = holdA;
   plan.b = holdB;
-  plan.wide = { pos: wide.pos, target: wide.target, dist: wide.dist, omega };
+  plan.wide = { pos: wide.pos, target: wide.target, dist: wide.dist, omega, fillEnd: turn.f1, distEnd: fillDist(field.R, turn.f1, halfShort) };
   plan.rest = [...rest];
   plan.clearance = { a: pathA.clearance, b: pathB.clearance, wide: pathW.clearance, rest: pathR.clearance };
   return plan;
@@ -405,11 +504,12 @@ export function minutePose(plan, t, out) {
       return s.path.at(easeHermite((t - s.t0) / (s.t1 - s.t0), s.m0, s.m1), out);
     case 'hold':
       return holdPose(s.h, clamp01((t - s.t0) / (s.t1 - s.t0)), out);
-    case 'turn': {
-      const a = -s.omega * Math.max(0, t - s.t0);
-      rotY(s.pos, a, out.pos);
-      rotY(s.target, a, out.target);
-      return out;
+    case 'wide': {
+      const x = Math.max(0, t - s.t0);
+      const fill = s.f0 + (s.f1 - s.f0) * easeHermite(x / (s.t1 - s.t0), 0, 1);
+      s.h.dist = fillDist(s.R, fill, s.halfShort);
+      s.h.arc = -s.omega * x;
+      return holdPose(s.h, 1, out);
     }
     case 'rest':
     default: {
@@ -431,7 +531,24 @@ export function reducedPose(plan, t, out) {
   return setPose(out, plan.rest, [0, 0, 0]);
 }
 export function reducedDip(t) {
-  return dipAt(t, REDUCED_PLACES);
+  return dipAtList(t, REDUCED_PLACES);
+}
+
+// The film's dip (OvertureSequence dipAt: rises over REDUCED_DIP s, opaque at
+// its centre, falls over REDUCED_DIP s), written with index loops and a
+// single-centre form so the frame loop builds no array or iterator.
+export function dipOne(t, c) {
+  const D = REDUCED_DIP;
+  let v = 0;
+  if (t === c) v = 1;
+  else if (t >= c - D && t < c) v = 1 - (c - t) / D;
+  else if (t > c && t < c + D) v = 1 - (t - c) / D;
+  return clamp01(v);
+}
+export function dipAtList(t, centres) {
+  let a = 0;
+  for (let k = 0; k < centres.length; k++) { const v = dipOne(t, centres[k]); if (v > a) a = v; }
+  return a;
 }
 
 // ─── The grade ───────────────────────────────────────────────────────────────
@@ -482,10 +599,18 @@ export function settleMinute() {
   if (sceneRefs.filmDip) sceneRefs.filmDip.a = 0;
 }
 
+// fx.ground is recomputed only when the drain changed (or someone else wrote
+// it): groundFor builds closures, and the frame loop must not allocate.
+let groundDesat = NaN;
+let groundLast = null;
 function writeFx(o) {
   const fx = sceneRefs.fx;
   fx.desat = o.desat;
-  fx.ground = groundFor(false, o.desat);
+  if (o.desat !== groundDesat || fx.ground !== groundLast) {
+    fx.ground = groundFor(false, o.desat);
+    groundDesat = o.desat;
+    groundLast = fx.ground;
+  }
   fx.ignite = 0;
   fx.ember = o.ember;
   fx.glowSuppress = o.glowSuppress;
@@ -537,7 +662,16 @@ export function createMinuteEngine(env = {}) {
   };
   const camDist = () => env.camDist || 1120;
   const reduced = () => !!env.reduced;
-  const shape = () => (env.shape ? env.shape() : { portrait: false, aspect: 1.6 });
+  // The window's shape, written into one reused object (no allocation in the
+  // frame loop).
+  const shapeNow = { portrait: false, aspect: 1.6 };
+  const shape = () => {
+    if (env.shape) {
+      const s = env.shape(shapeNow);
+      if (s !== shapeNow) { shapeNow.portrait = !!s.portrait; shapeNow.aspect = s.aspect; }
+    }
+    return shapeNow;
+  };
 
   function stopStore() {
     if (useMinute.getState().active) useMinute.getState().stop();
@@ -574,7 +708,10 @@ export function createMinuteEngine(env = {}) {
     }
     const { portrait, aspect } = shape();
     const field = minuteField(diseases, curPos);
-    r.plan = minutePlan({ from, fromTarget, field, subjects, rest, portrait, aspect, turn0, camDist: camDist() });
+    r.build = { from, fromTarget, field, subjects, rest, turn0, camDist: camDist() };
+    r.plan = minutePlan({ ...r.build, portrait, aspect });
+    r.planShape = { portrait, aspect };
+    r.rebuilds = 0;
     r.base = st.storyView === 'deaths' ? 1 : st.storyView === 'papers' ? 0 : st.sizeMode === 'mortality' ? 1 : 0;
 
     const story = sceneRefs.story;
@@ -591,12 +728,13 @@ export function createMinuteEngine(env = {}) {
     sceneRefs.handover.speed = null;
     sceneRefs.handover.cancelled = false;
     sceneRefs.minuteLive = true;
-    if (st.uiRevealed) st.setUiRevealed(false);
+    // The chrome (header, filter bar, legend, home band) fades out on the
+    // overlay (HtmlOverlay.jsx, keyed on useMinute.active); uiRevealed stays.
     if (st.hoveredNode) st.setHovered(null);
 
     r.mode = 'run';
     r.t0 = clock;
-    r.fired = new Set();
+    r.cueNext = 0;
     r.lastT = -Infinity;
     r.nextReq = useMinute.getState()._nextReq;
     r.blend = null;
@@ -626,7 +764,8 @@ export function createMinuteEngine(env = {}) {
   // Something else took the scene (the tour, a story, the roulette, a pick or
   // a sphere click): everything at rest at once, the camera theirs.
   function claim() {
-    if (r.mode === 'idle') return;
+    // Pressed this frame and not begun yet: still hand the story row back.
+    if (r.mode === 'idle') { stopStore(); return; }
     sceneRefs.handover.speed = null;
     if (sceneRefs.controls) sceneRefs.controls.autoRotateSpeed = REST_ROTATE_SPEED;
     finishAll();
@@ -657,16 +796,18 @@ export function createMinuteEngine(env = {}) {
       target0: ctl ? [ctl.target.x, ctl.target.y, ctl.target.z] : [...r.pose.target],
       placed: false,
       landed: false,
+      D: MINUTE_CAM.RELEASE,
     };
     if (kind !== 'hand' && !reduced()) {
       const field = minuteField(useStore.getState().diseases, useStore.getState().curPos);
       const rest = seatPos(camDist(), SEAT.rest);
+      rel.D = releaseTime(dist3(rel.from.pos, rest), camDist());
       rel.path = travelPath({ from: rel.from.pos, fromTarget: rel.from.target, to: rest, toTarget: [0, 0, 0], spheres: field.spheres, arrive: restArrive() });
       const { s0 } = pathSpeeds(rel.path);
       const v = r.hasPrev ? len(r.vel) : 0;
-      rel.m0 = slopeCap(s0 > 0 ? (v * MINUTE_CAM.RELEASE) / s0 : 0);
+      rel.m0 = slopeCap(s0 > 0 ? (v * rel.D) / s0 : 0);
       rel.m1 = RESIDUAL;
-      const e = 0.02 / MINUTE_CAM.RELEASE;
+      const e = 0.02 / rel.D;
       const pa = rel.path.at(easeHermite(1 - e, rel.m0, rel.m1)).pos;
       const pb = rel.path.at(1).pos;
       rel.base = turnSpeedOf(pa, pb, 0.02);
@@ -688,7 +829,7 @@ export function createMinuteEngine(env = {}) {
 
   function stepRelease(clock) {
     const rel = r.rel;
-    const D = MINUTE_CAM.RELEASE;
+    const D = rel.D;
     const tau = clock - rel.c0;
     const story = sceneRefs.story;
     const n = r.sched ? r.sched.n : 0;
@@ -732,14 +873,14 @@ export function createMinuteEngine(env = {}) {
       // A dip in place of the glide: the camera is placed at home on the
       // frame the sheet is opaque.
       const c = REDUCED_DIP;
-      sceneRefs.filmDip.a = dipAt(tau, [c]);
+      if (sceneRefs.filmDip) sceneRefs.filmDip.a = dipOne(tau, c);
       if (!rel.placed && tau >= c) {
         rel.placed = true;
         setPose(r.pose, seatPos(camDist(), SEAT.rest), [0, 0, 0]);
         writePose(r.pose);
       }
       if (tau > 2 * c && tau >= D) {
-        sceneRefs.filmDip.a = 0;
+        if (sceneRefs.filmDip) sceneRefs.filmDip.a = 0;
         sceneRefs.handover.speed = REST_ROTATE_SPEED;
         r.mode = 'idle'; r.rel = null;
       }
@@ -765,10 +906,25 @@ export function createMinuteEngine(env = {}) {
   }
 
   // Captions (and every other cue) up to t, as if the clock had played there.
+  // A blend from where the camera and the grade are now into the plan at the
+  // new clock (a jump to the next act, a rebuilt plan), over JUMP_BLEND.
+  // One reused object.
+  const blendObj = { c0: 0, from: mkPose(), fx: { desat: 0, glowSuppress: 0, ember: 1, morph: null }, off: mkPose(), first: true };
+  function startBlend(clock) {
+    const b = blendObj;
+    b.c0 = clock;
+    copyPose(b.from, r.pose);
+    b.fx.desat = r.fx.desat; b.fx.glowSuppress = r.fx.glowSuppress; b.fx.ember = r.fx.ember; b.fx.morph = r.fx.morph;
+    b.first = true;
+    r.blend = b;
+  }
+
+  // The cues are in time order: a cursor, no array, no iterator.
   function fireUpTo(t) {
-    for (const i of dueMinuteCues(r.cues, r.fired, t)) {
-      r.fired.add(i);
-      const c = r.cues[i];
+    const cues = r.cues;
+    while (r.cueNext < cues.length && t >= cues[r.cueNext].t) {
+      const c = cues[r.cueNext];
+      r.cueNext++;
       if (c.id === 'caption') useMinute.getState()._set({ caption: c.caption });
     }
   }
@@ -803,8 +959,13 @@ export function createMinuteEngine(env = {}) {
     }
   }
 
+  // The camera's real motion (the controls hold it after the pull-back), for
+  // a release that enters the glide at the speed the camera has.
+  const _cam = [0, 0, 0];
   function trackVelocity(clock) {
-    const p = r.pose.pos;
+    const cam = sceneRefs.camera;
+    let p = r.pose.pos;
+    if (cam) { _cam[0] = cam.position.x; _cam[1] = cam.position.y; _cam[2] = cam.position.z; p = _cam; }
     if (r.hasPrev && r.lastClock != null) {
       const dt = clock - r.lastClock;
       if (dt > 1e-4 && dt < 0.25) for (let k = 0; k < 3; k++) r.vel[k] = (p[k] - r.prev[k]) / dt;
@@ -843,7 +1004,7 @@ export function createMinuteEngine(env = {}) {
       r.t0 = clock - T;
       r.paused = T;
       r.resume = false;
-      r.fired = new Set();
+      r.cueNext = 0;
       r.blend = null;
       r.hArmed = false;
       sceneRefs.handover.speed = null;
@@ -866,11 +1027,7 @@ export function createMinuteEngine(env = {}) {
         const tNow = clock - r.t0;
         const tn = nextActTime(tNow);
         if (tn >= MINUTE.END) { release(clock, 'next'); return; }
-        r.blend = {
-          c0: clock, from: copyPose(mkPose(), r.pose),
-          fx: { desat: r.fx.desat, glowSuppress: r.fx.glowSuppress, ember: r.fx.ember, morph: r.fx.morph },
-          off: mkPose(), first: true, placed: false,
-        };
+        startBlend(clock);
         r.t0 = clock - tn;
       }
     }
@@ -878,6 +1035,18 @@ export function createMinuteEngine(env = {}) {
     const t = r.paused != null ? r.paused : clock - r.t0;
     const prevT = r.lastT;
     r.lastT = t;
+
+    // The frame changed shape (a rotation, a resize to portrait): the plan is
+    // rebuilt for the new shape. Before the travel the opening does not
+    // depend on it; after, the camera blends into the new plan the way a jump
+    // does, and the story carries on.
+    if (shapeChanged(r.planShape, shape())) {
+      r.planShape.portrait = shapeNow.portrait;
+      r.planShape.aspect = shapeNow.aspect;
+      r.plan = minutePlan({ ...r.build, portrait: shapeNow.portrait, aspect: shapeNow.aspect });
+      r.rebuilds = (r.rebuilds || 0) + 1;
+      if (r.paused == null && t >= MINUTE.A_TRAVEL0) startBlend(clock);
+    }
 
     if (t >= MINUTE.END) {
       fireUpTo(t);
@@ -919,12 +1088,12 @@ export function createMinuteEngine(env = {}) {
       if (b && w > 0) {
         // A jump: hold the frame we had until the dip is opaque.
         copyPose(r.tmp, b.from);
-        a = Math.max(a, dipAt(clock - b.c0, [REDUCED_DIP]));
+        a = Math.max(a, dipOne(clock - b.c0, REDUCED_DIP));
       } else if (b) {
-        a = Math.max(a, dipAt(clock - b.c0, [REDUCED_DIP]));
+        a = Math.max(a, dipOne(clock - b.c0, REDUCED_DIP));
         if (clock - b.c0 > 2 * REDUCED_DIP) r.blend = null;
       }
-      sceneRefs.filmDip.a = a;
+      if (sceneRefs.filmDip) sceneRefs.filmDip.a = a;
       copyPose(r.pose, r.tmp);
       writePose(r.pose);
     } else if (r.paused != null || t < MINUTE.PULL1 || prevT < MINUTE.PULL1) {
@@ -945,8 +1114,8 @@ export function createMinuteEngine(env = {}) {
       }
       copyPose(r.pose, r.tmp);
       writePose(r.pose);
-      trackVelocity(clock);
     }
+    trackVelocity(clock);
     // A held frame overrides any hand on the controls (the harness's hold).
     if (r.paused != null) sceneRefs.handover.cancelled = false;
 
@@ -985,6 +1154,8 @@ export function createMinuteEngine(env = {}) {
       clock: mm.clock,
       tally: { ...mm.tally },
       caption: mm.caption,
+      rebuilds: r.rebuilds || 0,
+      shape: r.planShape ? { ...r.planShape } : null,
       plan: p ? {
         a: seat(p.a), b: seat(p.b),
         wide: { pos: [...p.wide.pos], target: [...p.wide.target], dist: p.wide.dist, omegaDeg: p.wide.omega / DEG },
@@ -1016,12 +1187,12 @@ function prefersReduced() {
   return typeof window !== 'undefined' && !!window.matchMedia &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-function windowShape() {
+// Writes the window's shape into `out` (reused by the engine every frame).
+function windowShape(out) {
   const ok = typeof window !== 'undefined' && window.innerHeight > 0;
-  return {
-    portrait: ok && window.innerHeight > window.innerWidth,
-    aspect: ok ? window.innerWidth / window.innerHeight : undefined,
-  };
+  out.portrait = ok && window.innerHeight > window.innerWidth;
+  out.aspect = ok ? window.innerWidth / window.innerHeight : undefined;
+  return out;
 }
 
 export default function MinuteStory({ camDist }) {

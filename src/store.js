@@ -261,6 +261,7 @@ const useStore = create(
     setActiveMode: (mode) => {
       const s = get();
       if (s.tmPhase !== 'idle') s.stopTimeMachine();
+      if (mode) endMinute();
       set({ activeMode: mode });
     },
     setNeglectMode: (v) => set({ neglectMode: v }),
@@ -268,7 +269,7 @@ const useStore = create(
     setStoryCaption: (v) => set({ storyCaption: v }),
     setStoryProvenance: (v) => set({ storyProvenance: v }),
     setConnFocusIdx: (v) => set({ connFocusIdx: v }),
-    setSpotlightActive: (v) => set({ spotlightActive: v }),
+    setSpotlightActive: (v) => { if (v) endMinute(); set({ spotlightActive: v }); },
     setSpotlightCaption: (v) => set({ spotlightCaption: v }),
     setMethodologyOpen: (v) => set({ methodologyOpen: v }),
     setMeshRef: (ref) => set({ meshRef: ref }),

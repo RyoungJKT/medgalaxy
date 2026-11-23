@@ -197,9 +197,9 @@ describe('particles and rings read row 3', () => {
   it('a sparking disease turns its motes white at the cap', () => {
     expect(pv).toMatch(/col\s*=\s*mix\(\s*col\s*,\s*vec3\(\s*CAP\s*\)\s*,\s*spark\s*\)\s*;/);
   });
-  it('rings fetch row 3, swell up to 15 percent and widen 1 px with a spark', () => {
+  it('rings fetch row 3, swell up to 60 percent and widen 1 px with a spark', () => {
     expect(rv).toMatch(/texelFetch\(\s*uNodes\s*,\s*ivec2\(\s*i\s*,\s*3\s*\)\s*,\s*0\s*\)/);
-    expect(rv).toMatch(/const\s+float\s+SPARK_SWELL\s*=\s*0\.15\s*;/);
+    expect(rv).toMatch(/const\s+float\s+SPARK_SWELL\s*=\s*0\.6\s*;/);
     expect(rv).toMatch(/vLineW\s*=\s*uLineW\s*\+\s*\w+\s*\*\s*uPixelRatio\s*;/);
     expect(rf).toMatch(/const\s+float\s+SPARK_LIT\s*=\s*0\.84\s*;/);
   });

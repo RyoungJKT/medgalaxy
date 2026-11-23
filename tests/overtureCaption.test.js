@@ -436,12 +436,20 @@ describe('StoryClock', () => {
       const all = texts(tree).join('');
       expect(all.replace(/\s+/g, ' ')).toBe('0:07deaths 37 · papers 1');
       const clock = byText(tree, '0:07');
-      expect(clock.props.style.fontSize).toBe(13);
+      expect(clock.props.style.fontSize).toBe(28);
+      expect(clock.props.style.fontVariantNumeric).toBe('tabular-nums');
       const deaths = find(tree, (n) => n.type === 'span' && n.children[0] && n.children[0].text === 'deaths')[0];
-      const papers = find(tree, (n) => n.type === 'span' && n.children[0] && n.children[0].text === 'papers')[0];
+      const papers = find(tree, (n) => n.type === 'span' && n.children[0] && /^papers/.test(n.children[0].text || ''))[0];
       expect(deaths.props.style.color).toBe(EMBER_RED);
       expect(papers.props.style.color).toBe('#ffffff');
-      expect(find(tree, (n) => n.children && n.children.includes(deaths))[0].props.style.fontSize).toBe(11);
+      // A new paper pulses "papers N" once (keyed on the value; none at 0).
+      expect(papers.props.className).toBe('mg-paper-pulse');
+      expect(find(tree, (n) => n.children && n.children.includes(deaths))[0].props.style.fontSize).toBe(14);
+      useMinute.setState({ tally: { deaths: 37, papers: 0 } });
+      m.render(React.createElement(StoryClock, { tick: 2 }));
+      const t2 = { children: m.container.children, type: 'root' };
+      const p0 = find(t2, (n) => n.type === 'span' && n.children[0] && /^papers/.test(n.children[0].text || ''))[0];
+      expect(p0.props.className).toBeUndefined();
       useMinute.setState({ active: false });
       m.render(React.createElement(StoryClock, { tick: 1 }));
       expect(m.container.children.length).toBe(0);
