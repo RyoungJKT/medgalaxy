@@ -7,7 +7,7 @@
 //
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
 //     [--url U] [--standin] [--label L] [--seconds N] [--start-tour] [--free] [--uncapped]
-//     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N]
+//     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N] [--minute]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
@@ -38,6 +38,14 @@
 //             state: sizeMode 'mortality', film done, Time Machine idle,
 //             nothing selected. If --seconds ended before the tour did, the
 //             run waits (up to 3 minutes) for the tour to end first.
+// --minute    after everything else (the selection cleared and the size mode
+//             set back to papers first, then 2 s to settle), press "Play one
+//             minute" on the home band (a DOM click on the button, not an
+//             input event) and record the whole story; reported as an extra
+//             phase, `minute`: every frame drawn while window.__scene.story.on
+//             is true (read per frame by the probe, so it works on the built
+//             site). The run waits up to 120 s for the story to end, then 2 s.
+//             Exits 1 when the minute phase has no frame.
 //
 // Each row also reports the effect chain's render target, read directly from
 // window.__scene.composer.inputBuffer (the largest seen in the phase; "none"
@@ -56,6 +64,7 @@
 //   beat3     the release
 //   tour      only with --start-tour
 //   rest, selected, deaths  as before
+//   minute    only with --minute (it takes precedence over rest and deaths)
 //
 // Exits 1 when the store was never hooked or any of assembly, beat1, beat2,
 // hold or beat3 recorded no frame: such a run did not measure the opening. Exits 3 when
@@ -84,6 +93,7 @@ const selectId = get('--select');
 const selectSeconds = Number(get('--select-seconds') || 12);
 const deathsSeconds = args.includes('--deaths-seconds') ? Number(get('--deaths-seconds')) : null;
 const queryArg = get('--query');
+const minute = args.includes('--minute');
 const label = get('--label') || `${standin ? 'standin' : 'normal'}${uncapped ? '-uncapped' : ''}`;
 const base = get('--url') || process.env.MG_URL;
 if (!base) {
@@ -124,6 +134,7 @@ const PROBE = `(() => {
   const P = window.__probe = {
     t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
     cb: [],                                     // per frame: composer input buffer [w, h], or null
+    mn: [],                                     // per frame: window.__scene.story.on (the minute story)
     levels: [],                                 // [time, level] per change of __scene.load.level
     programs: [],                               // createProgram call times
     rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
@@ -185,7 +196,8 @@ const PROBE = `(() => {
   };
   window.requestAnimationFrame = (cb) => raf((t) => {
     if (t !== lastT) {
-      if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); P.cb.push(readScene()); }
+      if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); P.cb.push(readScene());
+        const sc = window.__scene; P.mn.push(!!(sc && sc.story && sc.story.on)); }
       lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
       if (!P.hooked) hook();
     }
@@ -289,13 +301,31 @@ try {
     await wait(deathsSeconds * 1000 + 2000);
   }
 
+  let tMinute = null;
+  if (minute) {
+    // Home first: nothing selected, the papers sizes, the tour done.
+    await page.evaluate(() => { const s = window._store.getState(); if (s.selectedNode) s.deselect(); if (s.sizeMode !== 'papers') s.setSizeMode('papers'); });
+    await page.waitForFunction('window._store.getState().overtureDone && window._store.getState().tmPhase === "idle" && !window._store.getState().storyActive', { timeout: 180000, polling: 250 });
+    await wait(2000);
+    tMinute = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Play one minute'));
+      if (!b) return null;
+      b.click();
+      return performance.now();
+    });
+    if (tMinute == null) throw new Error('no "Play one minute" button on home');
+    await page.waitForFunction('window.__scene.story && window.__scene.story.on', { timeout: 10000, polling: 16 });
+    await page.waitForFunction('!window.__scene.story.on', { timeout: 120000, polling: 100 });
+    await wait(2000);
+  }
+
   raw = await page.evaluate(() => {
     const P = window.__probe;
     const sc = window.__scene || {};
     const cv = sc.canvasElement || P.canvas;
     const plain = (o) => { try { return o == null ? null : JSON.parse(JSON.stringify(o)); } catch { return String(o); } };
     return {
-      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb },
+      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb, mn: P.mn },
       levels: P.levels,
       programs: P.programs, rb: P.rb, log: P.log, maxSamples: P.maxSamples, hooked: P.hooked,
       canvas: cv ? [cv.width, cv.height] : null,
@@ -308,6 +338,7 @@ try {
   raw.tClick = tClick;
   raw.tSelect = tSelect;
   raw.tDeaths = tDeaths;
+  raw.tMinute = tMinute;
 } finally {
   await browser.close();
 }
@@ -315,7 +346,7 @@ try {
 // ── phases, from the logged state ──────────────────────────────────────────
 // Replays the state log into segments. A frame belongs to the phase in force
 // at its start time. Rest (and selected, deaths) begin 2 s after the last logged change.
-const PHASES = ['assembly', 'title', 'beat1', 'beat2', 'hold', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : [])];
+const PHASES = ['assembly', 'title', 'beat1', 'beat2', 'hold', 'beat3', 'tour', 'rest', ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : []), ...(minute ? ['minute'] : [])];
 const classify = (s) => {
   if (s.tmPhase === 'tour') return 'tour';
   if (s.introStarted && s.introPhase < 5) return 'assembly';
@@ -343,15 +374,23 @@ const segs = [];
   }
 }
 const phaseAt = (t) => { for (const [a, b, p] of segs) if (t >= a && t < b) return p; return null; };
+// A frame's phase: the minute story wherever the probe saw it on, else the
+// phase cut from the state log.
+const frameIsMinute = (i) => !!(raw.frames.mn && raw.frames.mn[i]);
+const framePhase = (i) => (frameIsMinute(i) ? 'minute' : phaseAt(raw.frames.t[i]));
 
 const pct = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
 const F = raw.frames;
 const rows = PHASES.map((name) => {
   const idx = [];
-  for (let i = 0; i < F.t.length; i++) if (phaseAt(F.t[i]) === name) idx.push(i);
+  for (let i = 0; i < F.t.length; i++) if (framePhase(i) === name) idx.push(i);
   const dt = idx.map((i) => F.dt[i]);
-  const span = segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0);
+  const span = name === 'minute'
+    ? idx.reduce((n, i) => n + F.dt[i], 0)
+    : segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0)
+      // time the minute story took out of this phase's segments
+      - F.t.reduce((n, t, i) => (frameIsMinute(i) && phaseAt(t) === name ? n + F.dt[i] : n), 0);
   let vp = [0, 0];
   for (const i of idx) if (F.vp[i][0] * F.vp[i][1] > vp[0] * vp[1]) vp = F.vp[i];
   // The composer's input buffer, read directly: the largest in the phase, and
@@ -404,7 +443,7 @@ const steps = levelSteps.slice(1);
 console.log(`load level at start: ${levelSteps.length ? levelSteps[0].level : 'n/a'}; level steps: ${steps.length
   ? steps.map((x) => `${x.level} at ${x.sinceClickSec.toFixed(2)} s`).join(', ')
   : 'none'}`);
-const unclassified = F.t.filter((t) => t >= raw.tClick && !phaseAt(t)).length;
+const unclassified = F.t.filter((t, i) => t >= raw.tClick && !framePhase(i)).length;
 console.log(`frames after the click in no phase (tour exit, settling): ${unclassified}`);
 console.log(`programs created in all: ${raw.programs.length}; multisample buffers: ${raw.rb.map(([, s, w, h]) => `${w}x${h}@${s}`).join(' ') || 'none'} (max samples ${raw.maxSamples})`);
 console.log(`final canvas: ${raw.canvas ? raw.canvas.join('x') : 'n/a'}`);
@@ -419,7 +458,7 @@ mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
   label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
-  select: selectId, selectSeconds: selectId ? selectSeconds : null, deathsSeconds, query: queryArg,
+  select: selectId, selectSeconds: selectId ? selectSeconds : null, deathsSeconds, minute, query: queryArg,
   rows, levelSteps: steps, levelLog: levelSteps, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
 }));
 console.log(`raw result: ${out}`);
@@ -432,6 +471,10 @@ const MUST = ['assembly', 'beat1', 'beat2', 'hold', 'beat3'];
 const empty = rows.filter((r) => MUST.includes(r.phase) && !r.frames).map((r) => r.phase);
 if (!raw.hooked) {
   console.error('perf-standin: FAILED: window._store never appeared, so no phase could be measured.');
+  process.exit(1);
+}
+if (minute && !rows.find((r) => r.phase === 'minute').frames) {
+  console.error('perf-standin: FAILED: --minute was asked for and the minute phase recorded no frame.');
   process.exit(1);
 }
 if (empty.length) {

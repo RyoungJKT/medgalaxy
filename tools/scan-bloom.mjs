@@ -32,7 +32,9 @@
 //   with its compare card, the Mortality view at rest for 4 s, a selection made
 //   in the Mortality view, a cancelled supernova left at 'complete', and the
 //   Time Machine opened by hand and scrubbed across 2019 to 2021 both ways
-//   (by the rail's own target year, then by the arrow keys). Store actions are
+//   (by the rail's own target year, then by the arrow keys), and the "One
+//   minute" story held at 10, 25, 40 and 55 s by window.__minute.seek, then
+//   released with Escape. Store actions are
 //   used where a pointer path is awkward; each state's line says how it was
 //   driven. Fails (exit 4) on any frame the gate rests with a peak of 0.1 or
 //   more; prints per state the largest peak while resting and while awake.
@@ -242,6 +244,18 @@ async function runStates() {
     for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowLeft'); await wait(600); }
     await label('time machine closed', 'store stopTimeMachine()');
     await act(() => window._store.getState().stopTimeMachine()); await wait(3500);
+
+    // The "One minute" story, held at four times through window.__minute.seek
+    // (the seek starts it), then released with Escape as a visitor does.
+    await page.waitForFunction('window.__minute !== undefined', { timeout: 10000 });
+    for (const t of [10, 25, 40, 55]) {
+      await label(`minute ${t} s`, `window.__minute.seek(${t}), held 2.5 s`);
+      await act((x) => window.__minute.seek(x), t); await wait(2500);
+    }
+    await label('minute released', 'Escape, then until sceneRefs.story.on is false');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction('!window.__scene.story || !window.__scene.story.on', { timeout: 10000, polling: 50 });
+    await wait(2500);
 
     res = await act(() => window.__stateScan);
   } catch (e) {

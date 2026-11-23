@@ -17,6 +17,15 @@
 //   select:ID   home, then the disease with this id selected, +2.5 s
 //   deaths-select:ID  home with the size toggle on mortality, +2 s, then the
 //               disease with this id selected, +2.5 s
+//   minute:SEC  home, then the "One minute" story held at SEC on its own clock
+//               through window.__minute.seek(SEC) (the seek starts the story)
+//   story:ID:STEP  home, then story ID (researched, killers, forgotten, silent,
+//               richpoor, mismatch) shown at step STEP (0 based) through
+//               window.__story, self-advance held (hold()), the still taken
+//               1.2 s after the step's reveal has completed
+//   tour:PAUSE  home, then the Time Machine tour held at pause index PAUSE
+//               (a fraction is that far into the next leg) through
+//               window.__tour.seek(PAUSE), +1.2 s
 //
 // Options:
 //   --query     appended to the address (for example "level=1"); the
@@ -54,7 +63,7 @@ const dprArg = get('--dpr');
 const base = get('--url') || process.env.MG_URL;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|select:ID|deaths-select:ID> --out <png> [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion] [--returning]';
+const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|select:ID|deaths-select:ID|minute:SEC|story:ID:STEP|tour:PAUSE> --out <png> [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion] [--returning]';
 {
   const VALUE = new Set(['--at', '--out', '--url', '--query', '--size', '--dpr']);
   const FLAG = new Set(['--mobile', '--reduced-motion', '--returning']);
@@ -66,6 +75,7 @@ const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|s
 if (!at || !outArg) { console.error(usage); process.exit(2); }
 if (!base) { console.error('shot: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).'); process.exit(2); }
 let filmSec = null, titleSec = null, selectId = null, deathsFirst = false;
+let minuteSec = null, storyAt = null, tourPause = null;
 if (at.startsWith('title:')) {
   titleSec = Number(at.slice(6));
   if (!at.slice(6) || !Number.isFinite(titleSec) || titleSec < 0) { console.error(`bad title time: ${at}`); process.exit(2); }
@@ -79,6 +89,16 @@ if (at.startsWith('title:')) {
   selectId = at.slice(14);
   deathsFirst = true;
   if (!selectId) { console.error(usage); process.exit(2); }
+} else if (at.startsWith('minute:')) {
+  minuteSec = Number(at.slice(7));
+  if (!at.slice(7) || !Number.isFinite(minuteSec) || minuteSec < 0) { console.error(`bad minute time: ${at}`); process.exit(2); }
+} else if (at.startsWith('story:')) {
+  const m = /^story:([a-z-]+):(\d+)$/.exec(at);
+  if (!m) { console.error(`bad story moment (story:ID:STEP): ${at}`); process.exit(2); }
+  storyAt = { id: m[1], step: Number(m[2]) };
+} else if (at.startsWith('tour:')) {
+  tourPause = Number(at.slice(5));
+  if (!at.slice(5) || !Number.isFinite(tourPause) || tourPause < 0) { console.error(`bad tour pause: ${at}`); process.exit(2); }
 } else if (at !== 'home' && at !== 'deaths') {
   console.error(`unknown moment: ${at}\n${usage}`); process.exit(2);
 }
@@ -209,6 +229,35 @@ try {
       if (idx == null) throw new Error(`no disease with id "${selectId}" in idMap`);
       await page.evaluate((i) => window._store.getState().selectDisease(i), idx);
       await wait(2500);
+    }
+    if (minuteSec != null) {
+      await page.waitForFunction('window.__minute !== undefined', { timeout: 20000 });
+      await page.evaluate((t) => window.__minute.seek(t), minuteSec);
+      await wait(1200);
+      // The seek must have landed: the story's clock held at exactly this time.
+      const st = await page.evaluate(() => { const s = window.__minute && window.__minute.state(); return s ? { t: s.t, act: s.act } : null; });
+      if (!st || st.t == null || Math.abs(st.t - minuteSec) > 1e-6) {
+        throw new Error(`minute not held at ${minuteSec} s: __minute.state() reports ${JSON.stringify(st)}`);
+      }
+    }
+    if (storyAt != null) {
+      await page.waitForFunction('window.__story !== undefined', { timeout: 20000 });
+      const st0 = await page.evaluate((id) => { window.__story.start(id); window.__story.hold(); return window.__story.state(); }, storyAt.id);
+      if (st0.id !== storyAt.id || !st0.steps) throw new Error(`no story "${storyAt.id}": __story.state() reports ${JSON.stringify(st0)}`);
+      if (storyAt.step >= st0.steps) throw new Error(`story "${storyAt.id}" has ${st0.steps} steps (0 to ${st0.steps - 1}); asked for ${storyAt.step}`);
+      if (storyAt.step > 0) await page.evaluate((n) => { window.__story.step(n); window.__story.hold(); }, storyAt.step);
+      await page.waitForFunction((n) => { const s = window.__story.state(); return s.step === n && s.phase === 'read'; },
+        { timeout: 20000, polling: 50 }, storyAt.step);
+      await wait(1200);
+      const st = await page.evaluate(() => window.__story.state());
+      if (st.step !== storyAt.step || st.phase !== 'read') throw new Error(`story not held at step ${storyAt.step}: ${JSON.stringify(st)}`);
+    }
+    if (tourPause != null) {
+      await page.waitForFunction('window.__tour !== undefined', { timeout: 20000 });
+      await page.evaluate((p) => window.__tour.seek(p), tourPause);
+      await wait(1200);
+      const ph = await page.evaluate(() => window._store.getState().tmPhase);
+      if (ph !== 'tour') throw new Error(`tour not held: tmPhase is "${ph}"`);
     }
   }
 

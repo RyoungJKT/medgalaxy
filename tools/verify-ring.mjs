@@ -8,8 +8,10 @@
 //             heart-disease, rheumatic-heart-disease, cystic-fibrosis.
 //             Fires a plain (non-story) supernova on each and samples the ring
 //             through the burst, in world units AND in on-screen pixels.
-//   story     the `killers` chip played end to end: per-step phase timings, so
-//             a ring change that quietly moved the pacing is caught.
+//   story     the `killers` chip played end to end by itself (stories advance
+//             on their own since stage 4): per-step phase timings, so a ring
+//             change that quietly moved the pacing is caught, and one
+//             supernova per subject step.
 //   reduced   prefers-reduced-motion: the ring must be a fixed-radius opacity
 //             pulse, never an expansion.
 //   fps       frame rate across a burst.
@@ -33,7 +35,8 @@ const mobile = argv.includes('--mobile');
 const reduced = argv.includes('--reduced');
 const tagI = argv.indexOf('--tag');
 const TAG = tagI >= 0 ? argv[tagI + 1] : 'now';
-const tasks = argv.filter((a, i) => !a.startsWith('--') && i !== tagI + 1);
+// (tagI is -1 without --tag: then no argument is the tag's value.)
+const tasks = argv.filter((a, i) => !a.startsWith('--') && (tagI < 0 || i !== tagI + 1));
 const want = (t) => !tasks.length || tasks.includes(t);
 const PRE = `ring-${TAG}${mobile ? '-m' : ''}`;
 
@@ -315,15 +318,26 @@ async function latency() {
   }
 }
 
-/** The killers chip, played through: phase timings per step. */
+/**
+ * The killers chip, played through: phase timings per step. Stories play by
+ * themselves since stage 4 (each step holds for its stepMs, then the next
+ * reveal starts), so nothing is pushed: the story is left alone until it is
+ * back home, and a still is taken in each step's read phase.
+ */
 async function story() {
-  log('\n== story `killers`, played end to end ==');
+  log('\n== story `killers`, played end to end by itself ==');
   await page.evaluate(() => {
     window._store.setState({ supernovaPhase: 'idle', selectedNode: null, storyActive: null });
   });
   await wait(400);
+  // How many subject steps the story has, from the page's own module.
+  const subjects = await page.evaluate(async () => {
+    const m = await import('/src/utils/storyTiming.js');
+    const s = window._store.getState();
+    return m.buildSequences(s.idMap, s.diseases).killers.filter((x) => m.isSubjectStep(x)).length;
+  });
   const t0 = Date.now();
-  const marks = await page.evaluate(`(() => {
+  await page.evaluate(`(() => {
     window.__ringMarks = [];
     const un = window._store.subscribe(
       (s) => s.supernovaPhase,
@@ -333,17 +347,18 @@ async function story() {
     return true;
   })()`);
   await page.evaluate(() => window._store.getState().setStoryActive('killers'));
-  // Step 1 runs on its own; advance the remaining steps the way the UI does.
-  for (let step = 1; step <= 3; step++) {
+  for (let step = 0; step < subjects; step++) {
     await page.waitForFunction(
-      'window._store.getState().supernovaPhase === "complete" || window._store.getState().supernovaPhase === "idle"',
-      { timeout: 20000, polling: 20 }
+      (n) => window.__story && window.__story.state().step === n && window.__story.state().phase === 'read',
+      { timeout: 30000, polling: 20 }, step
     );
-    await wait(1200);
-    await shot(`${PRE}-story-killers-step${step}`);
-    await page.evaluate((s) => window._store.setState({ storyStep: s }), step);
-    await wait(200);
+    await wait(600);
+    await shot(`${PRE}-story-killers-step${step + 1}`);
   }
+  await page.waitForFunction(
+    'window._store.getState().storyActive == null && window._store.getState().storyVisible',
+    { timeout: 60000, polling: 50 }
+  );
   const raw = await page.evaluate('window.__ringMarks');
   await page.evaluate('window.__ringUnsub && window.__ringUnsub()');
   const rel = raw.map(([ph, t]) => [ph, t - t0]);
@@ -361,8 +376,8 @@ async function story() {
   const okBst = (byPhase.burst || []).every((m) => Math.abs(m - 250) <= 140);
   check('story pacing unchanged (prefocus 1200 / charge 1000 / burst 250, +-140ms)',
     okPre && okChg && okBst);
-  check('all three killers steps fired a supernova',
-    (byPhase.prefocus || []).length >= 3, `${(byPhase.prefocus || []).length} prefocus legs`);
+  check(`every killers subject step fired a supernova (${subjects})`,
+    (byPhase.prefocus || []).length === subjects, `${(byPhase.prefocus || []).length} prefocus legs`);
   return byPhase;
 }
 

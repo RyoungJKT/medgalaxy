@@ -30,7 +30,9 @@
 //      separately). The check is therefore relative: the ring's widening
 //      (selected over unselected width at half peak) is at most 1.2 times
 //      the sphere outline's widening (the width at half peak of the brightness gradient across
-//      it) in the same two frames. Breast Cancer, whose ring lies
+//      it) in the same two frames, that reference floored at 1.0 (the
+//      outline's width is quantised in steps of about 0.13 px, and a blur
+//      cannot sharpen it). Breast Cancer, whose ring lies
 //      over the stage rather than its own sphere, is measured the same way.
 //   k  --dpr 1 and --dpr 2: the same line width in CSS px within 0.5 px
 //   l  --mobile: (b) and (c) hold on the phone tier
@@ -454,9 +456,12 @@ const fmt = (m) => `hit ${m.nHit}/${m.hits.length}, ring ${m.pr.ringPx.toFixed(1
 function jCheck(name, un, se) {
   const f = (v) => (v == null ? '-' : v.toFixed(2));
   const rU = un.width, rS = se.width, eU = un.edge && un.edge.med, eS = se.edge && se.edge.med;
-  const ok = se.nHit >= 6 && rU && rS && eU && eS && rS / rU <= 1.2 * (eS / eU);
+  // The outline's width is quantised in steps of about 0.13 px and a blur
+  // cannot make an outline sharper, so its ratio is floored at 1.0 (both raw
+  // widths are still printed).
+  const ok = se.nHit >= 6 && rU && rS && eU && eS && rS / rU <= 1.2 * Math.max(1, eS / eU);
   check(`j  ${name} selected: ring widening at most 1.2x its sphere outline's widening`, !!ok,
-    `ring ${f(rU)} -> ${f(rS)} px (x${rU && rS ? (rS / rU).toFixed(2) : '-'}), sphere outline ${f(eU)} -> ${f(eS)} px (x${eU && eS ? (eS / eU).toFixed(2) : '-'}; rays ${un.edge ? un.edge.n : 0}, ${se.edge ? se.edge.n : 0}); ${fmt(se)}`);
+    `ring ${f(rU)} -> ${f(rS)} px (x${rU && rS ? (rS / rU).toFixed(2) : '-'}), sphere outline ${f(eU)} -> ${f(eS)} px (x${eU && eS ? (eS / eU).toFixed(2) : '-'}, reference x${eU && eS ? Math.max(1, eS / eU).toFixed(2) : '-'}; rays ${un.edge ? un.edge.n : 0}, ${se.edge ? se.edge.n : 0}); ${fmt(se)}`);
 }
 
 async function shot(S, name) {
