@@ -3,50 +3,79 @@
 // both at the rate the data gives. Pure module, built like the opening film's
 // timeline (src/utils/filmTimeline.js): plain numbers, every continuous
 // channel a function of one clock, captions as data that cues fire once.
-// Every time is in seconds on the story clock, which starts at the press.
+// Every time is in seconds of story time, which starts at the press: a
+// prologue of PRE seconds, then the minute itself, PRE to PRE + 60.
 import { SECONDS_PER_YEAR } from './filmTimeline';
 import { igniteWeights } from './igniteWeights';
-import { ringGroup, GROUP } from './lookState';
-import { mortalitySourceLabel } from './mortalityLabel';
+import { ringGroup, GROUP, ringVisibility } from './lookState';
+import { readMs } from './storyTiming';
+import { plainName, plainSource } from '../content/plainWords';
+import { nR, nRM } from './helpers';
 import { fmtFull } from './captions';
 import { hashAt } from './assembly';
 
+// The prologue (0 to PRE) teaches the picture while the clock holds at 0:00:
+// what a ball is, what its size means, what its ring means, and what a red
+// flash and a white spark mean. Its caption times follow the reading rule
+// (readMs in storyTiming.js): every line is up for its reading time before the
+// next one comes, and the small line for its own. The minute runs from PRE to
+// PRE + 60 on the clock; every later time is the old story's time moved by PRE.
+const P = 24.4;
 export const MINUTE = {
+  PRE: P,
   CLOCK: 60,
-  END: 65,
+  END: P + 68,
+  // The prologue's four captions.
+  NAMES_LINE: 0.5,
+  NAMES_OUT: 4.6,
+  SIZE_LINE: 4.9,
+  SIZE_OUT: 10.1,
+  RING_LINE: 10.4,
+  RING_OUT: 15.6,
+  SYMBOL_LINE: 15.9,
+  SYMBOL_OUT: 24.1,
+  // The camera eases toward the ring example during the ring caption.
+  APPROACH0: 10.4,
+  APPROACH1: 14.4,
+  // The example flash and spark come this long after their caption line.
+  EX_AFTER: 0.7,
   DRAIN_END: 2.0,
-  MORPH0: 1.0,
-  MORPH1: 4.5,
-  OPEN_LINE: 0.5,
-  A_TRAVEL0: 5.0,
-  A_SEAT: 9.0,
-  A_LINE: 9.4,
-  A_OUT: 17.0,
-  B_SEAT: 21.0,
-  B_LINE: 21.4,
-  B_OUT: 30.0,
-  WIDE_SEAT: 36.0,
-  WIDE_LINE: 36.4,
-  WIDE_OUT: 49.0,
-  LIT0: 49.5,
+  // The sizes change from papers to deaths inside the size caption.
+  MORPH0: 5.4,
+  MORPH1: 8.9,
+  // The minute.
+  OPEN_LINE: P + 0.2,
+  A_TRAVEL0: P + 5.0,
+  A_SEAT: P + 9.0,
+  A_LINE: P + 9.0,
+  A_OUT: P + 17.0,
+  B_SEAT: P + 21.0,
+  B_LINE: P + 21.0,
+  B_OUT: P + 30.0,
+  WIDE_SEAT: P + 36.0,
+  WIDE_LINE: P + 36.4,
+  WIDE_OUT: P + 49.0,
+  LIT0: P + 49.5,
   LIT_STEP: 0.45,
   LIT_RISE: 1.2,
-  LIT_LINE: 50.0,
-  PULL0: 60.0,
-  PULL1: 63.6,
-  UNMORPH0: 61.2,
-  UNMORPH1: 62.6,
-  LINE2_AFTER: 2.2,
+  LIT_LINE: P + 50.0,
+  PULL0: P + 60.0,
+  PULL1: P + 63.6,
+  UNMORPH0: P + 61.2,
+  UNMORPH1: P + 62.6,
+  // The last caption leaves 0.7 s before the end, as the film's release line does.
+  LAST_OUT: P + 67.3,
 };
 
-// Open, close pass A, close pass B, the wide shot, the finale, the release.
-export const MINUTE_ACTS = [0, 5.0, 17.0, 30.0, 49.5, 60.0];
+// The prologue, the open, close pass A, close pass B, the wide shot, the
+// finale, the release.
+export const MINUTE_ACTS = [0, MINUTE.PRE, MINUTE.A_TRAVEL0, MINUTE.A_OUT, MINUTE.B_OUT, MINUTE.LIT0, MINUTE.PULL0];
 
 export const FLASH = { rise: 0.18, fall: 1.1 };
 export const SPARK = { rise: 0.1, fall: 0.9 };
 
-// The last caption leaves 0.7 s before the end, as the film's release line does.
-const LAST_OUT = 64.3;
+// Reading time in seconds (storyTiming.js readMs).
+const readS = (text) => readMs(text) / 1000;
 
 // Hash salts: the phase of each disease's first death, and the pick of the
 // disease a spark lands on.
@@ -152,7 +181,8 @@ export function phase(i) {
 const byTime = (x, y) => x.t - y.t || x.i - y.i;
 
 // One flash per death on every disease with a global death figure, inside the
-// minute: the first at phase(i) * interval, then one every interval.
+// minute (PRE to PRE + CLOCK): the first at PRE + phase(i) * interval, then
+// one every interval.
 export function flashSchedule(diseases) {
   const out = [];
   for (let i = 0; i < diseases.length; i++) {
@@ -164,14 +194,14 @@ export function flashSchedule(diseases) {
     for (let k = 0; ; k++) {
       const t = t0 + k * step;
       if (!(t < MINUTE.CLOCK)) break;
-      out.push({ t, i });
+      out.push({ t: MINUTE.PRE + t, i });
     }
   }
   return out.sort(byTime);
 }
 
 // One spark per new paper on the whole map at the last year's rate: event k at
-// (k + 0.5) / rate, on a disease picked by a fixed hash of k weighted by that
+// PRE + (k + 0.5) / rate, on a disease picked by a fixed hash of k weighted by that
 // disease's papers in the last year.
 export function sparkSchedule(diseases) {
   const cum = new Float64Array(diseases.length);
@@ -193,7 +223,7 @@ export function sparkSchedule(diseases) {
       const mid = (lo + hi) >> 1;
       if (cum[mid] > u) hi = mid; else lo = mid + 1;
     }
-    out.push({ t, i: lo });
+    out.push({ t: MINUTE.PRE + t, i: lo });
   }
   return out;
 }
@@ -280,54 +310,121 @@ export function minuteFx(t, out) {
   return o;
 }
 
+
 // ─── Captions ────────────────────────────────────────────────────────────────
 
 const count = (n, unit) => `${fmtFull(n)} ${unit}${n === 1 ? '' : 's'}`;
+const noStop = (text) => String(text).replace(/\.+$/, '');
 
-function subjectCaption(id, d, t, end, year) {
-  const dw = isGlobal(d) ? intervalWords(deathInterval(d)) : null;
-  const pw = intervalWords(paperInterval(d));
-  const first = dw ? `${d.label}. One death every ${dw}.` : `${d.label}. No global death figure.`;
-  const second = pw ? `One new paper every ${pw}.` : `No new papers in ${year}.`;
-  const src = mortalitySourceLabel(d.mortalitySource, d.mortalityYear);
-  return {
-    id, t, end,
-    lines: [first, second],
-    lineTimes: [t, t + MINUTE.LINE2_AFTER],
-    data: src ? `${src} · PubMed, ${year}` : `PubMed, ${year}`,
-  };
+// The prologue's words, fixed.
+export const PROLOGUE = {
+  names: 'Every ball on this map is one disease.',
+  namesData: 'The largest ones carry their names.',
+  size: "Now a ball's size shows how many people that disease kills each year.",
+  sizeData: 'Deaths: the latest worldwide estimate for each disease.',
+  ring: 'The thin ring around a ball shows how much it is studied.',
+  ringData: 'Research papers counted in PubMed, the main index of medical research.',
+  flash: 'A red flash: one person has just died of that disease.',
+  spark: 'A white spark on a ring: one new research paper.',
+};
+export const RING_SMALL = 'Its ring is small because it is studied so little.';
+
+// A caption whose lines come one after another at reading pace: line k
+// appears when line k - 1 has been up for its reading time; the caption stays
+// until `end` or until its last line (and its small line) have been up for
+// theirs, whichever is later. `swap`: a small line that replaces `data` once
+// the lines have been read, up for its own reading time.
+function paced(id, t, end, lines, data, swap) {
+  const lineTimes = [t];
+  for (let k = 1; k < lines.length; k++) lineTimes.push(lineTimes[k - 1] + readS(lines[k - 1]));
+  let last = lineTimes[lines.length - 1] + readS(lines[lines.length - 1]);
+  if (data) last = Math.max(last, t + readS(data));
+  const c = { id, t, end, lines, lineTimes, data: data || undefined };
+  if (swap) {
+    c.swap = { t: last, data: swap };
+    last = last + readS(swap);
+  }
+  c.end = Math.max(end, last);
+  return c;
 }
 
-// The six captions (fewer only on degenerate data): { id, t, end, lines, lineTimes, data }. Each line appears
-// at its lineTimes entry and stays until `end`. counts: minuteCounts(...).
-// low: the phone tier, which draws no sparks.
-export function minuteCaptions(diseases, subjects, counts, low) {
+// The example flash and spark of the prologue: EX_AFTER after the caption line
+// that explains each, which is fixed text, so the times are constants.
+const symbolCap = paced('symbol', MINUTE.SYMBOL_LINE, MINUTE.SYMBOL_OUT, [PROLOGUE.flash, PROLOGUE.spark]);
+export const EX_FLASH = symbolCap.lineTimes[0] + MINUTE.EX_AFTER;
+export const EX_SPARK = symbolCap.lineTimes[1] + MINUTE.EX_AFTER;
+
+// Whether d's papers ring is drawn smaller than its sphere in the deaths sizes
+// (the ring shows once the sphere is 2 percent off the ring's radius).
+export function ringDrawnSmall(d) {
+  const ring = nR(d.papers);
+  const ball = nRM(d.mortality || 0);
+  return ring < ball && ringVisibility(ball, ring) > 0;
+}
+
+function subjectCaption(id, d, t, end, year, only, small) {
+  const name = plainName(d);
+  const dw = isGlobal(d) ? intervalWords(deathInterval(d)) : null;
+  const pw = intervalWords(paperInterval(d));
+  const first = dw ? `${name} kills one person every ${dw}.` : `${name} has no worldwide death count.`;
+  const second = pw
+    ? `A new research paper on it appears ${only ? 'only ' : ''}every ${pw}.`
+    : `No new research papers on it in ${year}.`;
+  const data = `${noStop(plainSource(d))}. Research papers: PubMed, ${year}.`;
+  return paced(id, t, end, [first, second], data, small ? RING_SMALL : null);
+}
+
+// The captions in order: the prologue's four, then the minute's six (fewer
+// only on degenerate data): { id, t, end, lines, lineTimes, data, swap? }.
+// Each line appears at its lineTimes entry and stays until `end`; a caption
+// never starts before the one before it has ended. counts: minuteCounts(...).
+export function minuteCaptions(diseases, subjects, counts) {
+  const M = MINUTE;
   const year = lastYear(diseases);
   const nGlobal = diseases.filter(isGlobal).length;
-  const one = (id, t, end, line, data) => ({ id, t, end, lines: [line], lineTimes: [t], data });
   const { flashes, sparks, flashDiseases } = counts;
-  // A subject the data cannot supply (-1, degenerate data) has no caption.
-  const subject = (id, idx, t, end) => (idx >= 0 && diseases[idx] ? subjectCaption(id, diseases[idx], t, end, year) : null);
-  return [
-    one('open', MINUTE.OPEN_LINE, MINUTE.A_TRAVEL0, 'One minute, in real time.',
-      low ? "A flash is one death, at each disease's own rate."
-        : 'A red flash is one death. A white spark is one new paper.'),
-    subject('a', subjects.a, MINUTE.A_LINE, MINUTE.A_OUT),
-    subject('b', subjects.b, MINUTE.B_LINE, MINUTE.B_OUT),
-    one('wide', MINUTE.WIDE_LINE, MINUTE.WIDE_OUT, 'The same minute, across the whole map.',
-      `${count(nGlobal, 'disease')} with a global death figure. Some figures overlap.`),
-    one('lit', MINUTE.LIT_LINE, MINUTE.PULL0,
-      `${count(subjects.lit.length, 'disease')} get the fewest papers for each death.`,
-      'The lowest tenth by papers per death.'),
-    one('total', MINUTE.PULL0, LAST_OUT,
-      `In that minute: ${count(flashes, 'death')} across ${count(flashDiseases, 'disease')}, ${sparks === 1 ? '1 new paper' : `${fmtFull(sparks)} new papers`}.`,
-      `Figures for different diseases can overlap. Papers: PubMed, ${year}.`),
-  ].filter(Boolean);
+  const nLit = subjects.lit.length;
+  const specs = [
+    ['names', M.NAMES_LINE, M.NAMES_OUT, [PROLOGUE.names], `${count(diseases.length, 'disease')}. ${PROLOGUE.namesData}`],
+    ['size', M.SIZE_LINE, M.SIZE_OUT, [PROLOGUE.size], PROLOGUE.sizeData],
+    ['ring', M.RING_LINE, M.RING_OUT, [PROLOGUE.ring], PROLOGUE.ringData],
+    ['symbol', M.SYMBOL_LINE, M.SYMBOL_OUT, [PROLOGUE.flash, PROLOGUE.spark], null],
+    ['open', M.OPEN_LINE, M.A_TRAVEL0, ['One real minute starts now.'], null],
+    ['a', M.A_LINE, M.A_OUT],
+    ['b', M.B_LINE, M.B_OUT],
+    ['wide', M.WIDE_LINE, M.WIDE_OUT, ['The same minute, for every disease on the map.'],
+      `Each flash is one death. ${count(nGlobal, 'disease')} ${nGlobal === 1 ? 'has' : 'have'} a worldwide death count.`],
+    ['lit', M.LIT_LINE, M.PULL0,
+      [nLit === 1 ? 'This disease gets the least research for every death.' : `These ${count(nLit, 'disease')} get the least research for every death.`],
+      nLit === 1 ? 'It lights up, with its name.' : 'They light up one by one, with their names.'],
+    ['total', M.PULL0, M.LAST_OUT,
+      [`In that minute: ${count(flashes, 'death')}, across ${count(flashDiseases, 'disease')}.`,
+        `And ${sparks === 1 ? '1 new research paper' : `${fmtFull(sparks)} new research papers`}.`],
+      `Some deaths are counted under more than one disease. Research papers: PubMed, ${year}.`],
+  ];
+  const out = [];
+  let prevEnd = -Infinity;
+  for (const [id, t0, end, lines, data] of specs) {
+    const t = Math.max(t0, prevEnd);
+    let c;
+    if (id === 'a' || id === 'b') {
+      const idx = subjects[id];
+      // A subject the data cannot supply (-1, degenerate data) has no caption.
+      if (!(idx >= 0 && diseases[idx])) continue;
+      const d = diseases[idx];
+      c = subjectCaption(id, d, t, Math.max(end, t), year, id === 'b', id === 'b' && ringDrawnSmall(d));
+    } else {
+      c = paced(id, t, Math.max(end, t), lines, data);
+    }
+    out.push(c);
+    prevEnd = c.end;
+  }
+  return out;
 }
 
 // Discrete cues { t, id, caption? }, sorted: one per caption line (the caption
-// as it reads from then on, or null to clear it), and 'end' at END. A caption
-// that ends where the next begins hands over without a clear in between.
+// as it reads from then on), one for a swapped small line, a clear (caption
+// null) at each end unless the next caption starts there, and 'end' at END.
 export function minuteCues(captions) {
   const cues = [];
   const starts = new Set(captions.map((c) => c.t));
@@ -335,6 +432,7 @@ export function minuteCues(captions) {
     c.lineTimes.forEach((t, k) => {
       cues.push({ t, id: 'caption', caption: { lines: c.lines.slice(0, k + 1), data: c.data } });
     });
+    if (c.swap) cues.push({ t: c.swap.t, id: 'caption', caption: { lines: c.lines.slice(), data: c.swap.data } });
     if (!starts.has(c.end)) cues.push({ t: c.end, id: 'caption', caption: null });
   }
   cues.push({ t: MINUTE.END, id: 'end' });
@@ -346,6 +444,76 @@ export function dueMinuteCues(cues, fired, t) {
   const out = [];
   for (let i = 0; i < cues.length; i++) if (!fired.has(i) && t >= cues[i].t) out.push(i);
   return out;
+}
+
+// ─── The prologue's example ──────────────────────────────────────────────────
+
+// How far off its sphere a ring must be drawn to serve as the example: 40
+// percent larger or smaller.
+export const RING_CONTRAST = 0.4;
+
+// The diseases the prologue may show as its ring example, best first: a
+// worldwide death count (it flashes as one death), not a close subject, the
+// ring drawn at least RING_CONTRAST off the sphere in the deaths sizes. A ring
+// around its ball (larger) before one inside it; then the larger ball first.
+export function ringExampleOrder(diseases, subjects) {
+  const out = [];
+  for (let i = 0; i < diseases.length; i++) {
+    const d = diseases[i];
+    if (!isGlobal(d) || i === subjects.a || i === subjects.b) continue;
+    const ratio = nR(d.papers) / nRM(d.mortality);
+    if (Math.abs(ratio - 1) < RING_CONTRAST) continue;
+    out.push({ i, outside: ratio > 1, r: nRM(d.mortality) });
+  }
+  out.sort((x, y) => (y.outside - x.outside) || (y.r - x.r) || (x.i - y.i));
+  return out.map((x) => x.i);
+}
+
+// The example events: one flash and one spark on disease `i`, at EX_FLASH and
+// EX_SPARK. Not counted: the tally and the last caption read the schedules.
+export function exampleEvents(i) {
+  return i >= 0 ? { i, flash: EX_FLASH, spark: EX_SPARK } : null;
+}
+
+// ─── Names ───────────────────────────────────────────────────────────────────
+
+// The names each act shows (sceneRefs.storyLabels), built once per play:
+// `acts[k]` from `times[k]` on (null: no names). `times` are MINUTE_ACTS,
+// except that close pass B keeps its names until its caption has ended when
+// that caption runs into the rise (`captions`: minuteCaptions(...)). `pinned`
+// is the finale's one array, which the engine fills in place from `pins`
+// ({ t, i }, in time order: each lit disease from the moment it starts to
+// light).
+export const LABEL_CAPS = {
+  prologue: { cap: 14, capPhone: 6 },
+  close: { cap: 6, capPhone: 2 },
+  wide: { cap: 24, capPhone: 8 },
+};
+export function minuteLabelPlan(subjects, captions = []) {
+  const pinned = [];
+  const prologue = { subject: -1, pinned: [], ...LABEL_CAPS.prologue };
+  const close = (i) => ({ subject: i >= 0 ? i : -1, pinned: [], ...LABEL_CAPS.close });
+  const acts = [
+    prologue,
+    prologue,
+    close(subjects.a),
+    close(subjects.b),
+    { subject: -1, pinned: [], ...LABEL_CAPS.wide },
+    { subject: -1, pinned, ...LABEL_CAPS.wide },
+    null,
+  ];
+  const pins = subjects.lit.map((i, k) => ({ t: MINUTE.LIT0 + k * MINUTE.LIT_STEP, i }));
+  const times = MINUTE_ACTS.slice();
+  const capB = captions.find((c) => c.id === 'b');
+  if (capB) times[4] = Math.min(Math.max(times[4], capB.end), times[5]);
+  return { acts, times, pinned, pins };
+}
+
+// The index into a label plan's acts at story time t.
+export function labelIndexAt(plan, t) {
+  let k = 0;
+  for (let j = 1; j < plan.times.length; j++) if (t >= plan.times[j]) k = j;
+  return k;
 }
 
 // ─── Acts, clock, tally ──────────────────────────────────────────────────────
@@ -362,9 +530,9 @@ export function nextActTime(t) {
   return MINUTE.END;
 }
 
-// Whole seconds 0..60, shown as m:ss.
+// Whole seconds 0..60 of the minute, shown as m:ss: 0:00 through the prologue.
 export function clockAt(t) {
-  return Math.max(0, Math.min(MINUTE.CLOCK, Math.floor(t)));
+  return Math.max(0, Math.min(MINUTE.CLOCK, Math.floor(t - MINUTE.PRE)));
 }
 
 function countUpTo(events, t) {

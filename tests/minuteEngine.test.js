@@ -5,14 +5,15 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import useStore from '../src/store';
 import { useMinute } from '../src/minuteStore';
 import { sceneRefs } from '../src/sceneRefs';
-import { MINUTE, MINUTE_ACTS, minuteSubjects, flashSchedule, sparkSchedule } from '../src/utils/minuteStory';
+import { MINUTE, MINUTE_ACTS, minuteSubjects, flashSchedule, sparkSchedule, minuteLabelPlan, labelIndexAt, minuteCaptions, minuteCounts, EX_FLASH, EX_SPARK, ringExampleOrder } from '../src/utils/minuteStory';
+import { plainName } from '../src/content/plainWords';
 import { fracAt, project, CLEAR_MIN, HERO_Y, HERO_Y_PORTRAIT, FOV_DEG } from '../src/utils/filmCamera';
 import { SEAT, seatPos, REST_ROTATE_SPEED } from '../src/components/OvertureSequence';
 import { groundFor } from '../src/utils/stage';
 import {
   MINUTE_CAM, minutePlan, minutePose, minuteField, closeSeat, holdPose, reducedPose, reducedDip,
   REDUCED_PLACES, storyFx, reducedMinuteFx, settleMinute, createMinuteEngine, easeHermite, FX_REST,
-  behindCount, releaseTime,
+  behindCount, releaseTime, exampleSeat,
 } from '../src/components/MinuteStory';
 import { screenBox } from '../src/utils/filmCamera';
 
@@ -29,15 +30,21 @@ const subjects = minuteSubjects(diseases);
 // The field the engine plans on: the resting layout, every sphere grown by
 // the idle drift's reach.
 const field = minuteField(diseases, st0.catPos, MINUTE_CAM.DRIFT);
+const P = MINUTE.PRE;
+const END1 = MINUTE.END + 1;
 
 const SHAPES = [
   { name: 'desktop', portrait: false, aspect: 1.6, camDist: 1120, yFrac: HERO_Y, frac: MINUTE_CAM.HOLD_FRAC },
   { name: 'phone', portrait: true, aspect: 390 / 844, camDist: 1920, yFrac: HERO_Y_PORTRAIT, frac: MINUTE_CAM.HOLD_FRAC_PORTRAIT },
 ];
 
+function exampleFor(sh) {
+  const rest = seatPos(sh.camDist, SEAT.rest);
+  return exampleSeat({ diseases, subjects, field, from: rest, fromTarget: [0, 0, 0], turn0: 0, portrait: sh.portrait });
+}
 function planFor(sh, extra = {}) {
   const rest = seatPos(sh.camDist, SEAT.rest);
-  return minutePlan({ from: rest, fromTarget: [0, 0, 0], field, subjects, rest, portrait: sh.portrait, aspect: sh.aspect, camDist: sh.camDist, ...extra });
+  return minutePlan({ from: rest, fromTarget: [0, 0, 0], field, subjects, rest, portrait: sh.portrait, aspect: sh.aspect, camDist: sh.camDist, example: exampleFor(sh), ...extra });
 }
 
 // Smallest distance from the camera to any sphere's surface, at its largest.
@@ -51,6 +58,28 @@ describe('the camera plan', () => {
   for (const sh of SHAPES) {
     describe(sh.name, () => {
       const plan = planFor(sh);
+
+      it('the prologue eases toward a ring example and holds it at the frame centre, in sight', () => {
+        const pick = exampleFor(sh);
+        expect(pick).toEqual({ i: expect.any(Number), push: true });
+        expect(ringExampleOrder(diseases, subjects)).toContain(pick.i);
+        expect(plan.ex.idx).toBe(pick.i);
+        expect(plan.ex.k).toBeGreaterThan(0);
+        const s = field.spheres[pick.i];
+        // Before the ring caption the camera is the opening turn alone.
+        const before = minutePose(plan, MINUTE.APPROACH0, mk());
+        expect(len(before.target)).toBeLessThan(1e-6);
+        for (let t = MINUTE.APPROACH1; t <= MINUTE.A_TRAVEL0; t += 0.5) {
+          const p = minutePose(plan, t, mk());
+          expect(d3(p.target, s.pos)).toBeLessThan(1e-6);
+          const q = project(p.pos, p.target, s.pos);
+          expect(q.y).toBeCloseTo(0.5, 6);
+          expect(Math.abs(q.x)).toBeLessThan(1e-6);
+          // Large enough to read: at least half the share it asks for.
+          expect(fracAt(s.rShown, d3(p.pos, s.pos))).toBeGreaterThan(0.5 * (sh.portrait ? MINUTE_CAM.EX_FRAC_PORTRAIT : MINUTE_CAM.EX_FRAC));
+        }
+        expect(plan.exPose).toEqual(minutePose(plan, MINUTE.APPROACH1, mk()));
+      });
 
       it('frames each close subject at the hold share, its centre on the film hero line', () => {
         for (const [h, idx] of [[plan.a, subjects.a], [plan.b, subjects.b]]) {
@@ -154,7 +183,7 @@ describe('the camera plan', () => {
         const h = 1e-5;
         const o = mk(), q = mk();
         const speed = (t, dt = h) => d3(minutePose(plan, t, o).pos, minutePose(plan, t + dt, q).pos) / dt;
-        const seams = [MINUTE.A_TRAVEL0, MINUTE.A_SEAT, MINUTE.A_OUT, MINUTE.B_SEAT, MINUTE.B_OUT, MINUTE.WIDE_SEAT, MINUTE.PULL0];
+        const seams = [MINUTE.APPROACH0, MINUTE.APPROACH1, MINUTE.A_TRAVEL0, MINUTE.A_SEAT, MINUTE.A_OUT, MINUTE.B_SEAT, MINUTE.B_OUT, MINUTE.WIDE_SEAT, MINUTE.PULL0];
         for (const T of seams) {
           const jump = d3(minutePose(plan, T - 1e-6, o).pos, minutePose(plan, T + 1e-6, q).pos);
           expect(jump).toBeLessThan(1e-2);
@@ -171,7 +200,7 @@ describe('the camera plan', () => {
 
       it('is pure: the same t gives the same pose, written into the given object', () => {
         const o = mk();
-        for (const t of [0, 3.3, 7, 12.5, 19, 25, 33, 42, 55, 61, 64]) {
+        for (const t of [0, 3.3, 7, 12.5, 19, 25, P + 7, P + 12.5, P + 19, P + 33, P + 42, P + 55, P + 61, P + 64]) {
           const a = minutePose(plan, t, o);
           expect(a).toBe(o);
           const b = minutePose(plan, t, mk());
@@ -225,7 +254,7 @@ describe('the camera plan', () => {
     expect((1 - easeHermite(1 - e, 0.7, 0.3)) / e).toBeCloseTo(0.3, 4);
   });
 
-  it('reduced motion: five held frames joined by dips', () => {
+  it('reduced motion: six held frames joined by dips, one for the prologue', () => {
     const plan = planFor(SHAPES[0]);
     const seen = [];
     const o = mk();
@@ -233,8 +262,9 @@ describe('the camera plan', () => {
       const k = reducedPose(plan, t, o).pos.join(',');
       if (seen[seen.length - 1] !== k) seen.push(k);
     }
-    expect(seen.length).toBe(5);
-    expect(seen[0]).toBe(seen[4]);
+    expect(seen.length).toBe(6);
+    expect(seen[0]).toBe(seen[5]);
+    expect(seen[1]).toBe(plan.exPose.pos.join(','));
     for (const c of REDUCED_PLACES) {
       expect(reducedDip(c)).toBe(1);
       expect(reducedDip(c + 0.31)).toBe(0);
@@ -260,6 +290,8 @@ describe('the grade', () => {
 // ─── The engine on a fake clock ──────────────────────────────────────────────
 
 const FPS = 60;
+// The flash's peak: its rise (FLASH.rise) after the event.
+const FLASH_PEAK = 0.18;
 let poses;
 let engine;
 
@@ -312,7 +344,7 @@ describe('the engine', () => {
     expect(useMinute.getState().start()).toBe(true);
     let sawLit = 0, sawFlash = 0, captions = new Set();
     const unsub = useMinute.subscribe((s) => { if (s.caption) captions.add(s.caption.lines[0]); });
-    const n = Math.round(66 * FPS);
+    const n = Math.round(END1 * FPS);
     for (let k = 0; k <= n; k++) {
       engine.frame(k / FPS);
       const s = sceneRefs.story;
@@ -324,7 +356,7 @@ describe('the engine', () => {
     unsub();
     expect(sawLit).toBeGreaterThan(0.99);
     expect(sawFlash).toBeGreaterThan(0.99);
-    expect(captions.size).toBeGreaterThanOrEqual(6);
+    expect(captions.size).toBeGreaterThanOrEqual(10);
     for (const p of poses) for (const v of p) expect(Number.isFinite(v)).toBe(true);
     // The chrome went away for the story and came back.
     atRest();
@@ -336,10 +368,10 @@ describe('the engine', () => {
     useMinute.getState().start();
     let writes = 0;
     const unsub = useMinute.subscribe((s, p) => { if (s.tally !== p.tally) writes++; });
-    run(0, 30);
+    run(0, P + 30);
     unsub();
-    const flashes = flashSchedule(diseases).filter((e) => e.t <= 30).length;
-    const sparks = sparkSchedule(diseases).filter((e) => e.t <= 30).length;
+    const flashes = flashSchedule(diseases).filter((e) => e.t <= P + 30).length;
+    const sparks = sparkSchedule(diseases).filter((e) => e.t <= P + 30).length;
     expect(useMinute.getState().tally).toEqual({ deaths: flashes, papers: sparks });
     expect(writes).toBeLessThanOrEqual(flashes + sparks + 1);
     expect(useMinute.getState().clock).toBe(30);
@@ -374,12 +406,12 @@ describe('the engine', () => {
     expect(engine.cacheSize() - warmed).toBeLessThanOrEqual(2);
     // The plan is the pure plan of the same inputs.
     const b = engine.r.build;
-    const pure = minutePlan({ from: b.from, fromTarget: b.fromTarget, field: minuteField(diseases, useStore.getState().catPos, MINUTE_CAM.DRIFT), subjects: b.subjects, rest: b.rest, turn0: b.turn0, camDist: b.camDist, portrait: false, aspect: 1.6 });
+    const pure = minutePlan({ from: b.from, fromTarget: b.fromTarget, field: minuteField(diseases, useStore.getState().catPos, MINUTE_CAM.DRIFT), subjects: b.subjects, rest: b.rest, turn0: b.turn0, camDist: b.camDist, portrait: false, aspect: 1.6, example: b.example });
     const o1 = holdPose(engine.r.plan.a, 0.5, { pos: [0, 0, 0], target: [0, 0, 0] });
     const o2 = holdPose(pure.a, 0.5, { pos: [0, 0, 0], target: [0, 0, 0] });
     expect(o1).toEqual(o2);
     const q1 = { pos: [0, 0, 0], target: [0, 0, 0] }, q2 = { pos: [0, 0, 0], target: [0, 0, 0] };
-    for (let t = 0; t < 66; t += 0.5) expect(minutePose(engine.r.plan, t, q1)).toEqual(minutePose(pure, t, q2));
+    for (let t = 0; t < END1; t += 0.5) expect(minutePose(engine.r.plan, t, q1)).toEqual(minutePose(pure, t, q2));
   });
 
   it('plans on the resting layout: the phase of the drift at the press does not change the plan', () => {
@@ -396,7 +428,7 @@ describe('the engine', () => {
       useMinute.getState().start();
       engine.frame(0);
       const q1 = mk(), q2 = mk();
-      for (let t = 4; t < 66; t += 0.5) expect(minutePose(engine.r.plan, t, q1)).toEqual(minutePose(p1, t, q2));
+      for (let t = 4; t < END1; t += 0.5) expect(minutePose(engine.r.plan, t, q1)).toEqual(minutePose(p1, t, q2));
       const bare = minuteField(diseases, useStore.getState().catPos);
       engine.r.build.field.spheres.forEach((sp, i) => expect(sp.r - bare.spheres[i].r).toBeCloseTo(MINUTE_CAM.DRIFT, 9));
     } finally {
@@ -429,10 +461,10 @@ describe('the engine', () => {
       if (s.paper) seen.push({ ...s.paper, tally: s.tally.papers, at: engine.state().t });
       else if (p.paper) clears++;
     });
-    run(0, 66);
+    run(0, END1);
     unsub();
     // One write per spark, naming the sparking disease, with the tally's rise.
-    expect(seen.map((x) => x.label)).toEqual(sparks.map((e) => diseases[e.i].label));
+    expect(seen.map((x) => x.label)).toEqual(sparks.map((e) => plainName(diseases[e.i])));
     seen.forEach((x, j) => {
       expect(x.k).toBe(j + 1);
       expect(x.tally).toBe(j + 1);
@@ -448,7 +480,7 @@ describe('the engine', () => {
     const sp = sparkSchedule(diseases)[0];
     useMinute.getState().start();
     run(0, sp.t + MINUTE_CAM.PAPER_LINE - 0.05);
-    expect(useMinute.getState().paper).toMatchObject({ k: 1, label: diseases[sp.i].label });
+    expect(useMinute.getState().paper).toMatchObject({ k: 1, label: plainName(diseases[sp.i]) });
     run(sp.t + MINUTE_CAM.PAPER_LINE - 0.05 + 1 / FPS, sp.t + MINUTE_CAM.PAPER_LINE + 0.05);
     expect(useMinute.getState().paper).toBe(null);
     useMinute.getState().stop();
@@ -467,7 +499,7 @@ describe('the engine', () => {
     engine.frame(100);
     engine.frame(101);
     const p = useMinute.getState().paper;
-    expect(p).toMatchObject({ k: 1, label: diseases[sp.i].label, held: true });
+    expect(p).toMatchObject({ k: 1, label: plainName(diseases[sp.i]), held: true });
     expect(p.since).toBeCloseTo(0.4, 9);
     engine.seek(sp.t + MINUTE_CAM.PAPER_LINE + 0.1);
     engine.frame(102);
@@ -477,7 +509,7 @@ describe('the engine', () => {
     expect(useMinute.getState().paper).toBe(null);
   });
 
-  for (const T of [3, 12, 33, 52, 61]) {
+  for (const T of [3, 12, P + 3, P + 12, P + 33, P + 52, P + 61]) {
     it(`Escape at ${T} s glides home with no cut and leaves everything at rest`, () => {
       useMinute.getState().start();
       const c = run(0, T);
@@ -515,7 +547,7 @@ describe('the engine', () => {
   it('a grab in the middle of the glide home: the orbit centre carries on from where the glide has it', () => {
     const ctl = fakeControls();
     useMinute.getState().start();
-    let c = run(0, 12);
+    let c = run(0, P + 12);
     useMinute.getState().stop();
     c = run(c + 1 / FPS, c + 0.6);
     expect(engine.r.mode).toBe('release');
@@ -541,7 +573,7 @@ describe('the engine', () => {
   it('a view mode entered during the glide home: the camera and the orbit centre go home', () => {
     fakeControls();
     useMinute.getState().start();
-    let c = run(0, 12);
+    let c = run(0, P + 12);
     useMinute.getState().stop();
     run(c + 1 / FPS, c + 0.6);
     expect(engine.r.mode).toBe('release');
@@ -580,10 +612,15 @@ describe('the engine', () => {
     // The camera is on the plan again.
     const want = engine.pose(engine.r.lastT);
     expect(d3(poses[poses.length - 1], want.pos)).toBeLessThan(1e-6);
-    // Next in the last act releases.
-    run(c + 1 / FPS, 61);
+    // The prologue is act 0: one press lands on the minute's open line.
+    expect(useMinute.getState().caption.lines).toEqual(['One real minute starts now.']);
+    expect(useMinute.getState().clock).toBeLessThanOrEqual(2);
+    // Next in the last act releases (wall clock = story time + t0).
+    const wall = engine.r.t0 + P + 61;
+    run(c + 1 / FPS, wall);
+    expect(engine.r.act).toBe(MINUTE_ACTS.length - 1);
     useMinute.getState().next();
-    run(61 + 1 / FPS, 64);
+    run(wall + 1 / FPS, wall + 3);
     atRest();
   });
 
@@ -613,13 +650,14 @@ describe('the engine', () => {
   for (const [name, go, row, undo] of ENTRIES) {
     it(`${name} ends it at once, the story row handed back first`, () => {
       useMinute.getState().start();
-      run(0, 12);
+      run(0, P + 12);
       expect(sceneRefs.story.on).toBe(true);
       go();
       try {
         atRest();
+        expect(sceneRefs.storyLabels).toBe(null);
         expect(row(useStore.getState())).toBe(true);
-        engine.frame(12.5);
+        engine.frame(P + 12.5);
         expect(sceneRefs.story.on).toBe(false);
       } finally {
         undo();
@@ -639,7 +677,7 @@ describe('the engine', () => {
     expect(useStore.getState().storyVisible).toBe(true);
   });
 
-  for (const flipAt of [2, 25]) {
+  for (const flipAt of [2, P + 25]) {
     it(`the frame turning portrait at ${flipAt} s rebuilds the plan for it and the camera blends, no cut`, () => {
       let sh = { portrait: false, aspect: 1.6 };
       makeEngine({ shape: () => sh });
@@ -663,7 +701,7 @@ describe('the engine', () => {
         expect(d3(prev, p)).toBeLessThan(15);
         prev = p;
       }
-      run(c + 2, 67);
+      run(c + 2, MINUTE.END + 2);
       atRest();
       expect(engine.state().rebuilds).toBe(1);
     });
@@ -671,8 +709,8 @@ describe('the engine', () => {
 
   it('a tab hidden past the end lands in the end state on the home seat', () => {
     useMinute.getState().start();
-    run(0, 20);
-    engine.frame(80);
+    run(0, P + 20);
+    engine.frame(MINUTE.END + 15);
     atRest();
     const last = poses[poses.length - 1];
     expect(len(last)).toBeCloseTo(len(seatPos(1120, SEAT.rest)), 3);
@@ -681,17 +719,17 @@ describe('the engine', () => {
   it('a held seek equals playback at the same time', () => {
     useMinute.getState().start();
     engine.frame(0);
-    engine.frame(33);
+    engine.frame(P + 33);
     const played = poses[poses.length - 1];
     const playedFx = { ...sceneRefs.fx };
     const playedFlash = Float32Array.from(sceneRefs.story.flash);
     const playedCaption = useMinute.getState().caption;
     const playedTally = { ...useMinute.getState().tally };
     useMinute.getState().stop();
-    run(33 + 1 / FPS, 36);
+    run(P + 33 + 1 / FPS, P + 36);
     makeEngine();
     useMinute.getState().start();
-    engine.seek(33);
+    engine.seek(P + 33);
     engine.frame(100);
     engine.frame(101);
     const held = poses[poses.length - 1];
@@ -699,7 +737,7 @@ describe('the engine', () => {
     expect(sceneRefs.fx.desat).toBe(playedFx.desat);
     expect(sceneRefs.fx.morphOverride).toBe(playedFx.morphOverride);
     expect(Array.from(sceneRefs.story.flash)).toEqual(Array.from(playedFlash));
-    expect(engine.state().t).toBe(33);
+    expect(engine.state().t).toBe(P + 33);
     expect(useMinute.getState().caption).toEqual(playedCaption);
     expect(useMinute.getState().tally).toEqual(playedTally);
     expect(useMinute.getState().clock).toBe(33);
@@ -710,26 +748,98 @@ describe('the engine', () => {
     useMinute.getState().start();
     const seen = new Set();
     let maxDip = 0;
-    const n = Math.round(66 * FPS);
+    const n = Math.round(END1 * FPS);
     for (let k = 0; k <= n; k++) {
       engine.frame(k / FPS);
       maxDip = Math.max(maxDip, sceneRefs.filmDip.a);
     }
-    // Home, A, B, wide, home: five held frames (home twice), in that order.
+    // Home, the ring example, A, B, wide, home: six held frames (home
+    // twice), in that order.
     const seq = [];
     for (const p of poses) { const k = p.join(','); if (seq[seq.length - 1] !== k) seq.push(k); seen.add(k); }
-    expect(seq.length).toBe(5);
-    expect(seq[0]).toBe(seq[4]);
+    expect(seq.length).toBe(6);
+    expect(seq[0]).toBe(seq[5]);
     expect(maxDip).toBeGreaterThan(0.9);
     atRest();
   });
 
   it('the finale ignites with the gain riding the lit ramp, only in the finale', () => {
     useMinute.getState().start();
-    run(0, 49);
+    run(0, P + 49);
     expect(sceneRefs.story.litGain).toBe(1);
-    run(49 + 1 / FPS, 58);
+    run(P + 49 + 1 / FPS, P + 58);
     expect(sceneRefs.story.litGain).toBeCloseTo(MINUTE_CAM.LIT_GAIN, 6);
     expect(engine.state().litMax).toBeGreaterThan(0.99);
+  });
+
+  it('the names follow the acts, set only when the act changes, the finale pinning each disease as it lights', () => {
+    useMinute.getState().start();
+    const plan = minuteLabelPlan(subjects, minuteCaptions(diseases, subjects, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases))));
+    const sets = [];
+    let last = undefined;
+    const n = Math.round(END1 * FPS);
+    for (let k = 0; k <= n; k++) {
+      const t = k / FPS;
+      engine.frame(t);
+      const sl = sceneRefs.storyLabels;
+      if (sl !== last) { sets.push({ t, sl }); last = sl; }
+      if (sl && engine.r.mode === 'run') {
+        const k = labelIndexAt(plan, t);
+        const want = plan.acts[k];
+        expect(sl).toEqual(k === 5 ? { ...want, pinned: sl.pinned } : want);
+        if (k === 5) {
+          const lit = plan.pins.filter((p) => p.t <= t).map((p) => p.i);
+          expect(sl.pinned).toEqual(lit);
+        }
+      }
+    }
+    // One object per act (the prologue's carries over the open), then null at
+    // the release; the objects are set at the act times, never between.
+    expect(sets.map((x) => x.sl && x.sl.subject)).toEqual([-1, subjects.a, subjects.b, -1, -1, null]);
+    const at = [0, ...plan.times.slice(2)];
+    sets.forEach((x, k) => expect(x.t - at[k]).toBeLessThan(1.5 / FPS));
+    expect(sets[4].sl.pinned.length).toBe(subjects.lit.length);
+    expect(sceneRefs.storyLabels).toBe(null);
+  });
+
+  it('Escape takes the names away at once; a seek back empties the finale pins and fills them to the new time', () => {
+    useMinute.getState().start();
+    engine.seek(MINUTE.LIT0 + 2 * MINUTE.LIT_STEP + 0.01);
+    engine.frame(100);
+    expect(engine.state().labels.pinned).toEqual(subjects.lit.slice(0, 3));
+    engine.seek(MINUTE.LIT0 + 0.01);
+    engine.frame(101);
+    expect(engine.state().labels.pinned).toEqual(subjects.lit.slice(0, 1));
+    engine.seek(P + 6);
+    engine.frame(102);
+    expect(engine.state().labels).toEqual({ subject: subjects.a, pinned: [], cap: 6, capPhone: 2 });
+    expect(engine.state().pre).toBe(P);
+    engine.resume();
+    engine.frame(103);
+    useMinute.getState().stop();
+    engine.frame(103 + 1 / FPS);
+    expect(sceneRefs.storyLabels).toBe(null);
+  });
+
+  it('the prologue: the clock holds 0:00, the example flashes and sparks on its channels and is not counted', () => {
+    useMinute.getState().start();
+    let flash = 0, spark = 0;
+    const ex = () => engine.state().example;
+    run(0, EX_FLASH + FLASH_PEAK);
+    expect(ex()).not.toBe(null);
+    const i = ex().i;
+    flash = sceneRefs.story.flash[i];
+    run(EX_FLASH + FLASH_PEAK + 1 / FPS, EX_SPARK + 0.1);
+    spark = sceneRefs.story.spark[i];
+    expect(flash).toBeGreaterThan(0.9);
+    expect(spark).toBeGreaterThan(0.9);
+    expect(useMinute.getState().tally).toEqual({ deaths: 0, papers: 0 });
+    expect(useMinute.getState().paper).toBe(null);
+    expect(useMinute.getState().clock).toBe(0);
+    run(EX_SPARK + 0.1 + 1 / FPS, P - 0.05);
+    expect(useMinute.getState().clock).toBe(0);
+    expect(useMinute.getState().tally).toEqual({ deaths: 0, papers: 0 });
+    expect(engine.state().act).toBe(0);
+    expect(engine.state().labels).toEqual({ subject: -1, pinned: [], cap: 14, capPhone: 6 });
   });
 });

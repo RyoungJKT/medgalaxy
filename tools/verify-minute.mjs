@@ -18,6 +18,13 @@
 //            story never starts:
 //              length    start to end (useMinute.active true to false) is
 //                        MINUTE.END within 0.2 s, on the page clock
+//              prologue  the clock reads 0:00 and the tally 0 until PRE; the
+//                        sizes change (fx.morphOverride 0 to 1) inside the
+//                        size caption; the example flash starts while "A red
+//                        flash" is the newest line and the example spark while
+//                        "A white spark" is, both on state().example's disease
+//              clock     the tally line reads "deaths N · new research papers
+//                        N" and the clock block keeps one height all through
 //              captions  the captions in order, each the expected strings
 //                        (minuteCues of minuteCaptions), each within 0.25 s of
 //                        its cue, and each one's lines in the caption box
@@ -26,13 +33,26 @@
 //                        each within 0.15 s of a scheduled death on that
 //                        disease, and every scheduled death is shown
 //              sparks    the same for sparks and the spark schedule
-//              count     the last caption's deaths and new papers equal the
-//                        flashes and sparks shown, and the store's tally on
-//                        the story's last frame agrees
-//              paper line  after each spark "+1 paper: <label>" (the label
-//                        from the schedule and the data) within 0.15 s, on
-//                        screen for PAPER_LINE within 0.25 s, gone before the
-//                        next spark
+//              count     the last caption's deaths and new research papers
+//                        equal the flashes and sparks shown in the minute (the
+//                        example's not counted), and the store's tally on the
+//                        story's last frame agrees
+//              paper line  after each spark of the minute "+1 research paper:
+//                        <name>" (plainName from the schedule and the data)
+//                        within 0.15 s, on screen for PAPER_LINE within
+//                        0.25 s, gone before the next spark; none for the
+//                        example spark
+//   names    held by __minute.seek at five moments (the first caption, close
+//            pass A, close pass B, the wide hold, the end of the finale; and
+//            the line about B's small ring when there is one): at
+//            least one name on screen; in each close pass the subject's name
+//            (plainName) and its description (glossOf) are on screen; in the
+//            finale, 0.6 s after each lit disease starts to light, its name
+//            is in state().labels.pinned and on screen; at every moment no
+//            name's box meets the caption box or the clock block
+//   prologue Space in the prologue lands on "One real minute starts now." with
+//            the clock at 0:00; Escape in the prologue ends at rest; a story
+//            chip started in the prologue ends the minute and plays
 //   bloom    desktop: bloom forced on, the story held by __minute.seek at
 //            times before MINUTE.LIT0: the bloom peak stays under 0.1; held
 //            at times from LIT0 to PULL0: the gate is awake (bloomGate ===
@@ -68,10 +88,11 @@
 //            playback: no motion inside any held frame; each place change
 //            (REDUCED_PLACES) is one jump on the dip's darkest frame (within
 //            one frame of its peak, the sheet at 0.8 or more);
-//            the distinct poses seen are exactly the plan's (home, A, B,
-//            wide, home); Escape, then rest
+//            the distinct poses seen are exactly the plan's (home, the ring
+//            example, A, B, wide, home); Escape, then rest
 //   phone    only with --mobile (exit 2 without it): TIER is 'LOW', no
-//            composer (no bloom), and the open caption is the phone line
+//            composer (no bloom), and the captions are the desktop's (the
+//            spark is explained on the phone too)
 //
 // The rest every check compares with is taken once, at first home, before
 // any check runs.
@@ -85,7 +106,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
 const usage = 'usage: node tools/verify-minute.mjs [--mobile] [--only name,name] [--inject FILE]';
-const ALL = ['play', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused', 'reduced', 'phone'];
+const ALL = ['play', 'names', 'prologue', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused', 'reduced', 'phone'];
 let ONLY = null, INJECT = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
@@ -139,13 +160,14 @@ async function openHome({ reduced = false } = {}) {
     const tiers = await import('/src/utils/tiers.js');
     const eng = await import('/src/components/MinuteStory.jsx');
     const ov = await import('/src/components/OvertureSequence.jsx');
+    const pw = await import('/src/content/plainWords.js');
     const D = window._store.getState().diseases;
     const low = tiers.TIER === 'LOW';
     const subjects = ms.minuteSubjects(D);
     const flashes = ms.flashSchedule(D);
     const sparks = ms.sparkSchedule(D);
     const counts = ms.minuteCounts(flashes, sparks);
-    const caps = ms.minuteCaptions(D, subjects, counts, low);
+    const caps = ms.minuteCaptions(D, subjects, counts);
     const cues = ms.minuteCues(caps).filter((c) => c.id === 'caption');
     window.__vmMinute = mst.useMinute;
     window.__vm = {
@@ -158,7 +180,12 @@ async function openHome({ reduced = false } = {}) {
       CAM: JSON.parse(JSON.stringify(eng.MINUTE_CAM)),
       PLACES: [...eng.REDUCED_PLACES],
       restM: ov.SEAT.rest.m,
-      paperLabels: sparks.map((e) => D[e.i].label),
+      paperLabels: sparks.map((e) => pw.plainName(D[e.i])),
+      names: D.map((d) => pw.plainName(d)),
+      glosses: D.map((d) => pw.glossOf(d)),
+      subjects,
+      pins: ms.minuteLabelPlan(subjects).pins,
+      EX_FLASH: ms.EX_FLASH, EX_SPARK: ms.EX_SPARK,
     };
     window.__vmEng = eng;
     return { minute: window.__minute !== undefined };
@@ -252,7 +279,9 @@ async function play(page) {
     const fOn = [], sOn = [], caps = [], dom = [], papers = [];
     let startAt = null, endAt = null, lastCap = 'unset', lastT = 0, frames = 0, lastDom = null, lastPaper = 'unset';
     const t00 = performance.now();
-    let finalTally = null, sawStateT = true;
+    let finalTally = null, sawStateT = true, example = null;
+    const pro = { clockBad: null, tallyBad: null, morph0: null, morph1: null };
+    const heights = new Set(), tallyTexts = new Set();
     const tick = () => {
       const now = performance.now();
       const m = M.getState();
@@ -267,6 +296,22 @@ async function play(page) {
         try { const s = window.__minute.state(); t = s && Number.isFinite(s.t) ? s.t : null; } catch (e) { t = null; }
         if (t == null) { sawStateT = false; t = (now - startAt) / 1000; }
         lastT = t;
+        if (example == null) { try { example = window.__minute.state().example; } catch (e) { example = null; } }
+        // The prologue: the clock holds 0:00 and the tally 0 until PRE; the
+        // sizes change during it.
+        if (t < vm.MINUTE.PRE - 0.05) {
+          if (m.clock !== 0 && !pro.clockBad) pro.clockBad = `clock ${m.clock} at ${t.toFixed(2)} s`;
+          if ((m.tally.deaths || m.tally.papers) && !pro.tallyBad) pro.tallyBad = `tally ${JSON.stringify(m.tally)} at ${t.toFixed(2)} s`;
+        }
+        const mo = sc.fx.morphOverride;
+        if (pro.morph0 == null && mo != null && mo > 0.02) pro.morph0 = t;
+        if (pro.morph1 == null && mo != null && mo >= 0.98) pro.morph1 = t;
+        const clk = document.querySelector('[data-mg-story-clock]');
+        if (clk) {
+          heights.add(Math.round(clk.getBoundingClientRect().height));
+          const tl = clk.children[1];
+          if (tl) tallyTexts.add(tl.textContent.replace(/\s+/g, ' ').replace(/[0-9]+/g, 'N').trim());
+        }
         const st = sc.story;
         if (st && st.flash && st.flash.length === n) {
           for (let i = 0; i < n; i++) {
@@ -286,10 +331,10 @@ async function play(page) {
         const pt = pl ? pl.textContent.replace(/\s+/g, ' ').trim() : null;
         if (pt !== lastPaper) { lastPaper = pt; papers.push([t, pt]); }
       }
-      // Never started within 10 s, or still running 90 s after the start.
-      const stuck = startAt == null ? now - t00 > 10000 : now - startAt > 90000;
+      // Never started within 10 s, or still running 30 s past its end.
+      const stuck = startAt == null ? now - t00 > 10000 : now - startAt > (vm.MINUTE.END + 30) * 1000;
       if (endAt != null || stuck) {
-        res({ ms: endAt == null ? null : endAt - startAt, started: startAt != null, fOn, sOn, caps, frames, finalTally, sawStateT, lastT, dom, papers });
+        res({ ms: endAt == null ? null : endAt - startAt, started: startAt != null, fOn, sOn, caps, frames, finalTally, sawStateT, lastT, dom, papers, example, pro, heights: [...heights], tallyTexts: [...tallyTexts] });
         return;
       }
       requestAnimationFrame(tick);
@@ -300,6 +345,22 @@ async function play(page) {
   const END = vm.MINUTE.END;
   check('play length: start to end is MINUTE.END within 0.2 s', r.ms != null && Math.abs(r.ms / 1000 - END) <= 0.2,
     `${r.ms == null ? 'never ended' : `${(r.ms / 1000).toFixed(3)} s`} (MINUTE.END ${END}); ${r.frames} frames; story time ${r.sawStateT ? 'from __minute.state().t' : 'from the page clock (state().t missing)'}`);
+
+  // The prologue.
+  const capOf = (id) => vm.caps.find((c) => c.id === id);
+  const size = capOf('size'), sym = capOf('symbol');
+  const ex = r.example;
+  const exFlash = ex ? r.fOn.find(([t, i]) => i === ex.i && t < vm.MINUTE.PRE) : null;
+  const exSpark = ex ? r.sOn.find(([t, i]) => i === ex.i && t < vm.MINUTE.PRE) : null;
+  const okPro = !r.pro.clockBad && !r.pro.tallyBad && r.pro.morph0 != null && r.pro.morph1 != null
+    && r.pro.morph0 >= size.t && r.pro.morph1 <= size.end
+    && !!exFlash && exFlash[0] >= sym.lineTimes[0] && exFlash[0] < sym.lineTimes[1]
+    && !!exSpark && exSpark[0] >= sym.lineTimes[1] && exSpark[0] < sym.end;
+  check('play prologue: the clock holds 0:00 until PRE, the sizes change in the size caption, the example flash and spark inside their lines', okPro,
+    `PRE ${vm.MINUTE.PRE}; ${r.pro.clockBad || 'clock 0:00 throughout'}; ${r.pro.tallyBad || 'tally 0 throughout'}; sizes ${r.pro.morph0 == null ? '-' : r.pro.morph0.toFixed(2)} to ${r.pro.morph1 == null ? '-' : r.pro.morph1.toFixed(2)} s (caption ${size.t} to ${size.end}); example ${ex ? `${vm.names[ex.i]}` : 'none'}: flash ${exFlash ? exFlash[0].toFixed(2) : 'not seen'} s (line ${sym.lineTimes[0]} to ${sym.lineTimes[1].toFixed(2)}), spark ${exSpark ? exSpark[0].toFixed(2) : 'not seen'} s (line ${sym.lineTimes[1].toFixed(2)} to ${sym.end})`);
+  const okClock = r.heights.length === 1 && r.tallyTexts.length === 1 && r.tallyTexts[0] === 'deaths N · new research papers N';
+  check('play clock: the tally reads "deaths N · new research papers N" and the clock block keeps one height', okClock,
+    `heights ${JSON.stringify(r.heights)} px; tally lines ${JSON.stringify(r.tallyTexts)}`);
 
   const lastOf = (list) => { for (let k = list.length - 1; k >= 0; k--) { const c = JSON.parse(list[k][1]); if (c) return c; } return null; };
   // Captions: the expected cue sequence (consecutive equal captions merged).
@@ -349,21 +410,25 @@ async function play(page) {
     const ok = !wrong.length && !off.length && missed <= 0 && onsets.length === sched.length;
     return { ok, detail: `${onsets.length} shown, ${sched.length} scheduled; worst offset ${worst.toFixed(3)} s; off schedule ${off.length}${off.length ? ` (${off.slice(0, 4).join(', ')})` : ''}${onlyGlobal ? `; on a disease without a global figure ${wrong.length}` : ''}; not shown ${Math.max(0, missed)}` };
   };
-  const fm = match(r.fOn, vm.flashes, 'flash', true);
-  check('play flashes: only global-figure diseases, each within 0.15 s of its scheduled death, all shown', fm.ok, fm.detail);
-  const sm = match(r.sOn, vm.sparks, 'spark', false);
-  check('play sparks: each within 0.15 s of its scheduled paper, all shown', sm.ok, sm.detail);
+  // The example's one flash and one spark are on screen too (not counted).
+  const exF = ex ? [{ t: ex.flash, i: ex.i }] : [], exS = ex ? [{ t: ex.spark, i: ex.i }] : [];
+  const fm = match(r.fOn, [...exF, ...vm.flashes], 'flash', true);
+  check('play flashes: only global-figure diseases, each within 0.15 s of its scheduled death (or the example), all shown', fm.ok, fm.detail);
+  const sm = match(r.sOn, [...exS, ...vm.sparks], 'spark', false);
+  check('play sparks: each within 0.15 s of its scheduled paper (or the example), all shown', sm.ok, sm.detail);
+  const minuteF = r.fOn.filter(([t]) => t >= vm.MINUTE.PRE - 0.15).length;
+  const minuteS = r.sOn.filter(([t]) => t >= vm.MINUTE.PRE - 0.15).length;
 
   // The last caption's numbers against what was shown.
   const last = lastOf(exp);
   const seenLast = lastOf(gotCut);
-  const line = seenLast && seenLast.lines ? seenLast.lines[0] : '';
+  const line = seenLast && seenLast.lines ? seenLast.lines.join(' ') : '';
   const nums = (line.match(/\d[\d,]*/g) || []).map((x) => Number(x.replace(/,/g, '')));
   const deaths = nums[0], papers = nums[2];
-  const okCount = last && nums.length >= 3 && deaths === r.fOn.length && papers === r.sOn.length
-    && r.finalTally && r.finalTally.deaths === r.fOn.length && r.finalTally.papers === r.sOn.length;
-  check('play count: the last caption equals the flashes and sparks shown, and the tally agrees', !!okCount,
-    `"${line}"; shown: ${r.fOn.length} flashes, ${r.sOn.length} sparks; tally on the last frame of the story ${JSON.stringify(r.finalTally)}`);
+  const okCount = last && nums.length >= 3 && deaths === minuteF && papers === minuteS
+    && r.finalTally && r.finalTally.deaths === minuteF && r.finalTally.papers === minuteS;
+  check('play count: the last caption equals the flashes and sparks shown in the minute, and the tally agrees', !!okCount,
+    `"${line}"; shown in the minute: ${minuteF} flashes, ${minuteS} sparks (plus the example's ${r.fOn.length - minuteF} and ${r.sOn.length - minuteS}); tally on the last frame of the story ${JSON.stringify(r.finalTally)}`);
 
   // The paper line: after each spark, "+1 paper: <label>" (the label from the
   // schedule and the data) for about PAPER_LINE, gone before the next spark.
@@ -380,15 +445,144 @@ async function play(page) {
   if (shows.length !== vm.sparks.length) pBad = `${shows.length} lines shown, ${vm.sparks.length} sparks`;
   else vm.sparks.forEach((e, k) => {
     if (pBad) return;
-    const sh = shows[k], want = `+1 paper: ${vm.paperLabels[k]}`;
+    const sh = shows[k], want = `+1 research paper: ${vm.paperLabels[k]}`;
     const next = k + 1 < vm.sparks.length ? vm.sparks[k + 1].t : Infinity;
     if (sh.text !== want) pBad = `#${k + 1} reads "${sh.text}", expected "${want}"`;
     else if (Math.abs(sh.t - e.t) > 0.15) pBad = `#${k + 1} at ${sh.t.toFixed(2)} s, spark at ${e.t.toFixed(2)} s`;
     else if (sh.off == null || Math.abs(sh.off - sh.t - HOLD) > 0.25) pBad = `#${k + 1} on screen ${sh.off == null ? 'to the end' : `${(sh.off - sh.t).toFixed(2)} s`} (PAPER_LINE ${HOLD})`;
     else if (sh.off >= next) pBad = `#${k + 1} still up at the next spark`;
   });
-  check('play paper line: "+1 paper: <label>" after each spark, for PAPER_LINE, gone before the next', !pBad,
+  check('play paper line: "+1 research paper: <name>" after each spark of the minute, for PAPER_LINE, gone before the next', !pBad,
     pBad || shows.map((sh, k) => `"${sh.text}" ${vm.sparks[k].t.toFixed(2)} s to ${(sh.off - sh.t).toFixed(2)} s`).join('; '));
+}
+
+// ── names ──
+// The names layer as it is drawn: every label shown (display not none, the
+// layer not faded out), with its text, its description when that line shows,
+// and its box; the caption box and the clock block.
+const NAMES = `(() => {
+  const n = window.__vm.n;
+  const layer = [...document.querySelectorAll('div')].find((d) => d.children.length === n && /pointer-events-none/.test(d.className) && /inset-0/.test(d.className));
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+  const out = { layer: !!layer, faded: layer ? Number(getComputedStyle(layer).opacity) < 0.5 : true, shown: [] };
+  if (layer) {
+    for (let i = 0; i < layer.children.length; i++) {
+      const el = layer.children[i];
+      if (el.style.display === 'none' || Number(el.style.opacity || 1) <= 0) continue;
+      const b = box(el);
+      if (!(b.r > b.l) || b.r < 0 || b.l > innerWidth || b.b < 0 || b.t > innerHeight) continue;
+      const g = el.children[1];
+      const gloss = g && g.style.display !== 'none' ? g.textContent.trim() : null;
+      out.shown.push({ i, name: el.children[0] ? el.children[0].textContent.trim() : el.textContent.trim(), gloss, box: b });
+    }
+  }
+  out.caption = box(document.querySelector('[data-mg-overture-caption]'));
+  out.clock = box(document.querySelector('[data-mg-story-clock]'));
+  return out;
+})()`;
+const meets = (a, b) => !!a && !!b && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+async function namesAt(page, t) {
+  await page.evaluate((x) => window.__minute.seek(x, 6), t);
+  // The layer measures the caption once its words have settled (about half
+  // a second after a change).
+  await wait(900);
+  return page.evaluate(NAMES);
+}
+async function names(page) {
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE;
+  await settleHome(page);
+  if (!(await startMinute(page))) { check('names: the "Play one minute" button is on home', false); return; }
+  const capOf = (id) => vm.caps.find((c) => c.id === id);
+  const mid = (c) => +((c.t + c.end) / 2).toFixed(2);
+  const moments = [
+    ['the first caption', mid(capOf('names')), -1],
+    ['close pass A', +((M.A_SEAT + M.A_OUT) / 2).toFixed(2), vm.subjects.a],
+    ['close pass B', +((M.B_SEAT + M.B_OUT) / 2).toFixed(2), vm.subjects.b],
+    // The line about B's small ring can run on into the rise: B stays named.
+    ...(capOf('b') && capOf('b').swap ? [['close pass B, its small ring', +((capOf('b').swap.t + capOf('b').end) / 2).toFixed(2), vm.subjects.b]] : []),
+    ['the wide hold', +((M.WIDE_SEAT + M.WIDE_OUT) / 2).toFixed(2), -1],
+    ['the end of the finale', +(M.PULL0 - 0.5).toFixed(2), -1],
+  ];
+  const overlapBad = [];
+  for (const [name, t, subj] of moments) {
+    const s = await namesAt(page, t);
+    for (const x of s.shown) if (meets(x.box, s.caption) || meets(x.box, s.clock)) overlapBad.push(`${name} ${t} s: "${x.name}"`);
+    check(`names ${name} (${t} s): at least one name on screen`, !s.faded && s.shown.length > 0,
+      `${s.shown.length} names: ${s.shown.slice(0, 8).map((x) => x.name).join(', ')}${s.shown.length > 8 ? ', ...' : ''}`);
+    if (subj >= 0) {
+      const x = s.shown.find((y) => y.i === subj);
+      check(`names ${name}: the subject's name and description on screen`, !!x && x.name === vm.names[subj] && x.gloss === vm.glosses[subj],
+        x ? `"${x.name}" / "${x.gloss}" (want "${vm.names[subj]}" / "${vm.glosses[subj]}")` : `"${vm.names[subj]}" not on screen`);
+    }
+  }
+  // The finale: each lit disease pinned from the moment it lights (the pins
+  // are exactly the lit diseases whose time has come), and its name on
+  // screen then.
+  const finBad = [], late = [];
+  const samples = [];
+  for (let k = 0; k < vm.pins.length; k++) {
+    const t = +(vm.pins[k].t + 0.6).toFixed(2);
+    const s = await namesAt(page, t);
+    const st = await page.evaluate(() => window.__minute.state().labels);
+    samples.push(s);
+    for (const x of s.shown) if (meets(x.box, s.caption) || meets(x.box, s.clock)) overlapBad.push(`finale ${t} s: "${x.name}"`);
+    const due = vm.pins.filter((p) => p.t <= t).map((p) => p.i);
+    if (!st || JSON.stringify(st.pinned) !== JSON.stringify(due)) finBad.push(`at ${t} s pins ${JSON.stringify(st && st.pinned)}, due ${JSON.stringify(due)}`);
+    const i = vm.pins[k].i;
+    if (!s.shown.some((x) => x.i === i)) late.push({ k, i, t });
+  }
+  // A name not on screen at its moment must be by the end of the finale.
+  const never = late.filter(({ k, i }) => !samples.slice(k + 1).some((s) => s.shown.some((x) => x.i === i)));
+  check('names finale: each lit disease is pinned as it lights and named on screen', !finBad.length && !never.length,
+    [...finBad, ...late.map(({ i, t }) => `${vm.names[i]} not on screen at ${t} s${never.some((x) => x.i === i) ? ', nor later in the finale' : ', on screen later'}`)].join('; ')
+      || `${vm.pins.length} names, each pinned and on screen 0.6 s after it starts to light`);
+  check('names: no name\'s box meets the caption box or the clock block', !overlapBad.length, overlapBad.slice(0, 6).join('; ') || 'none meet');
+  await key(page, 'Escape');
+  await settleHome(page);
+}
+
+// ── prologue keys ──
+async function prologue(page) {
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE;
+  const base = page.__base;
+  // Space in the prologue: the next act is the minute's start.
+  await settleHome(page);
+  if (!(await startMinute(page))) { check('prologue: the "Play one minute" button is on home', false); return; }
+  await playFrom(page, 6);
+  await key(page, ' ');
+  let lands = true;
+  try {
+    await page.waitForFunction(() => { const c = window.__vmMinute.getState().caption; return c && c.lines[c.lines.length - 1] === 'One real minute starts now.'; }, { timeout: 1500, polling: 16 });
+  } catch { lands = false; }
+  const s = await page.evaluate(() => ({ t: window.__minute.state().t, clock: window.__vmMinute.getState().clock, act: window.__vmMinute.getState().act }));
+  check('prologue: Space lands on "One real minute starts now.", the clock at 0:00', lands && s.clock === 0 && s.act === 1 && s.t >= M.PRE && s.t < M.PRE + 1.5,
+    `${lands ? 'caption up' : 'caption not up within 1.5 s'}; story time ${s.t == null ? '-' : s.t.toFixed(2)} (PRE ${M.PRE}), act ${s.act}, clock ${s.clock}`);
+  await key(page, 'Escape');
+  let w = await waitRest(page, base, {});
+  check('prologue: Escape after the jump, everything at rest', w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
+  // Escape in the prologue.
+  await settleHome(page);
+  if (await startMinute(page)) {
+    await playFrom(page, 12);
+    await key(page, 'Escape');
+    w = await waitRest(page, base, {});
+    const labels = await page.evaluate(() => window.__scene.storyLabels);
+    check('prologue: Escape at 12 s, everything at rest and no story names', w.ok && labels === null, w.ok ? `${w.ms} ms; storyLabels ${JSON.stringify(labels)}` : w.bad.join('; '));
+  }
+  // A story chip in the prologue: the minute ends and the story plays.
+  await settleHome(page);
+  if (await startMinute(page)) {
+    await playFrom(page, 8);
+    await page.evaluate(() => window.__story.start('killers'));
+    let took = true;
+    try { await page.waitForFunction('!window.__vmMinute.getState().active && window._store.getState().storyActive', { timeout: 2000, polling: 16 }); } catch { took = false; }
+    const r = await page.evaluate(() => ({ story: window._store.getState().storyActive, minute: window.__vmMinute.getState().active, on: window.__scene.story.on, labels: window.__scene.storyLabels }));
+    check('prologue: a story chip at 8 s ends the minute at once and its story plays', took && !r.on && r.labels === null, JSON.stringify(r));
+    await key(page, 'Escape');
+    await settleHome(page);
+  }
 }
 
 // ── bloom ──
@@ -700,7 +894,7 @@ async function reducedCheck() {
   // The plan is built on the engine's first frame after the press.
   await page.waitForFunction('window.__minute.state().plan', { timeout: 5000, polling: 16 });
   const plan = await page.evaluate(() => window.__minute.state().plan);
-  const expected = [fromPose, plan.a.pos, plan.b.pos, plan.wide.pos, plan.rest];
+  const expected = [fromPose, plan.example ? plan.example.pos : fromPose, plan.a.pos, plan.b.pos, plan.wide.pos, plan.rest];
   const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1;
   const distinct = (list) => { const o = []; for (const p of list) if (!o.some((q) => near(p, q))) o.push(p); return o; };
   const expDistinct = distinct(expected);
@@ -753,8 +947,8 @@ async function reducedCheck() {
   check('reduced: each place change is one jump on the dip\'s darkest frame (0.8 or more)', !jumpBad.length, jumpBad.join('; ') || jumps.join('; '));
   const seenD = distinct(seen);
   const unknown = seenD.filter((p) => !expDistinct.some((q) => near(p, q)));
-  check(`reduced: the poses seen are the plan's ${expDistinct.length} (home, A, B, wide, home)`, seenD.length === expDistinct.length && !unknown.length,
-    `${seenD.length} distinct poses seen, ${unknown.length} not in the plan; the plan has ${expDistinct.length} distinct of 5 (home before the press ${near(from, fromPose) ? 'held' : 'moved'})`);
+  check(`reduced: the poses seen are the plan's ${expDistinct.length} (home, the ring example, A, B, wide, home)`, seenD.length === expDistinct.length && !unknown.length,
+    `${seenD.length} distinct poses seen, ${unknown.length} not in the plan; the plan has ${expDistinct.length} distinct of 6 (home before the press ${near(from, fromPose) ? 'held' : 'moved'})`);
   if (await page.evaluate(() => window.__vmMinute.getState().active)) await key(page, 'Escape');
   await settleHome(page);
   if (await startMinute(page)) {
@@ -767,19 +961,21 @@ async function reducedCheck() {
 
 // ── phone ──
 async function phone(page) {
-  const r = await page.evaluate(() => ({ tier: window.__vm.tier, composer: !!window.__scene.composer, open: window.__vm.caps[0].data }));
-  check('phone: the LOW tier, no composer, the phone open line', r.tier === 'LOW' && !r.composer && /flash is one death/.test(r.open) && !/spark/.test(r.open),
+  const r = await page.evaluate(() => ({ tier: window.__vm.tier, composer: !!window.__scene.composer, symbol: window.__vm.caps.find((c) => c.id === 'symbol').lines }));
+  check('phone: the LOW tier, no composer, the same captions as the desktop (the spark explained)', r.tier === 'LOW' && !r.composer && r.symbol.some((l) => /white spark/.test(l)),
     JSON.stringify(r));
 }
 
 let code = 0;
 try {
-  if (['play', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused'].some(want) || (MOBILE && want('phone'))) {
+  if (['play', 'names', 'prologue', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused'].some(want) || (MOBILE && want('phone'))) {
     const page = await openHome();
     const browser = browsers[browsers.length - 1];
     if (MOBILE && want('phone')) await phone(page);
     if (want('refused')) await refused(page);
     if (want('play')) { await play(page); await settleHome(page); }
+    if (want('names')) await names(page);
+    if (want('prologue')) await prologue(page);
     if (want('bloom')) await bloom(page);
     if (want('wide')) await wide(page);
     if (want('release')) await release(page);

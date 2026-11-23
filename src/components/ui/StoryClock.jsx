@@ -6,20 +6,24 @@ import { DUR } from '../../utils/motion';
 import { MINUTE_CAM } from '../MinuteStory';
 
 // The clock of "One minute": the story's own time as m:ss, top centre, and
-// under it what has been shown so far ("deaths 37 · papers 1"), the word
-// deaths in ember red (a flash is one death) and papers in white (a spark is
-// one new paper). Drawn only while the story plays, at the very top: the
+// under it what has been shown so far ("deaths 37 · new research papers 1"),
+// the word deaths in ember red (a flash is one death) and the papers in white
+// (a spark is one new research paper). Through the prologue it holds at 0:00
+// with both counts at 0. Drawn only while the story plays, at the very top: the
 // header is faded out for the story, and the wide shot's field reaches up to
 // about 5 percent of the frame height. It re-renders when the
 // store's whole second or tally changes, never per frame, and reads no layout.
-// A new paper is rare (about two a minute), so "papers N" pulses once when it
+// A new paper is rare (about two a minute), so its count pulses once when it
 // rises (mg-paper-pulse in src/index.css, keyed on the value); the deaths
 // count ticks every few seconds and stays steady.
-// Under the tally, the paper just counted is named ("+1 paper: <label>") for
+// Under the tally, the paper just counted is named ("+1 research paper:
+// <name>") for
 // PAPER_LINE seconds from its spark, written by the engine with the tally's
 // rise (the same moment as the pulse). It fades in and out over DUR.mid and
 // slides up 4 px on the way in (reduced motion: opacity only). A held seek
-// holds it where the seeked time puts it.
+// holds it where the seeked time puts it. The line's space is kept when no
+// paper is named, so the block (which the story's names keep clear of, measured
+// only when it changes) does not grow and shrink.
 
 /** @param {number} sec whole seconds, 0..60 @returns {string} m:ss */
 export function formatClock(sec) {
@@ -38,6 +42,13 @@ function prefersReduced() {
     return false;
   }
 }
+
+// The paper line's box, kept empty when no paper is named. Its height is one
+// line at its line height.
+const lineStyle = (mob) => ({
+  fontSize: mob ? 12 : 14, lineHeight: 1.35, minHeight: `${1.35 * (mob ? 12 : 14)}px`, marginTop: 4,
+  maxWidth: '90vw', marginLeft: 'auto', marginRight: 'auto', textWrap: 'balance',
+});
 
 function PaperLine({ paper, mob }) {
   const ref = useRef(null);
@@ -63,9 +74,9 @@ function PaperLine({ paper, mob }) {
     <div
       ref={ref}
       data-mg-paper-line=""
-      style={{ fontSize: mob ? 12 : 14, marginTop: 4, color: '#ffffff', maxWidth: '90vw', marginLeft: 'auto', marginRight: 'auto', textWrap: 'balance' }}
+      style={{ ...lineStyle(mob), color: '#ffffff' }}
     >
-      +1 paper: {paper.label}
+      +1 research paper: {paper.label}
     </div>
   );
 }
@@ -92,9 +103,9 @@ export default function StoryClock() {
       <div style={{ fontSize: mob ? 22 : 28, lineHeight: 1.1, fontWeight: 500, color: '#f1f5f9', fontVariantNumeric: 'tabular-nums', letterSpacing: 1 }}>{formatClock(clock)}</div>
       <div style={{ fontSize: mob ? 12 : 14, marginTop: 4, color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
         <span style={{ color: EMBER_RED }}>deaths</span> {deaths} &middot;{' '}
-        <span key={papers} className={papers > 0 ? 'mg-paper-pulse' : undefined} style={{ display: 'inline-block', color: '#ffffff' }}>papers {papers}</span>
+        <span key={papers} className={papers > 0 ? 'mg-paper-pulse' : undefined} style={{ display: 'inline-block', color: '#ffffff' }}>new research papers {papers}</span>
       </div>
-      {paper ? <PaperLine key={paper.k} paper={paper} mob={mob} /> : null}
+      {paper ? <PaperLine key={paper.k} paper={paper} mob={mob} /> : <div data-mg-paper-space="" aria-hidden="true" style={lineStyle(mob)} />}
     </div>
   );
 }

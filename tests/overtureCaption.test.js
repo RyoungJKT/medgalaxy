@@ -434,30 +434,37 @@ describe('StoryClock', () => {
       expect(root.props.style.top).toBeDefined();
       expect(root.props.style.left).toBe('50%');
       const all = texts(tree).join('');
-      expect(all.replace(/\s+/g, ' ')).toBe('0:07deaths 37 · papers 1');
+      expect(all.replace(/\s+/g, ' ')).toBe('0:07deaths 37 · new research papers 1');
       const clock = byText(tree, '0:07');
       expect(clock.props.style.fontSize).toBe(28);
       expect(clock.props.style.fontVariantNumeric).toBe('tabular-nums');
       const deaths = find(tree, (n) => n.type === 'span' && n.children[0] && n.children[0].text === 'deaths')[0];
-      const papers = find(tree, (n) => n.type === 'span' && n.children[0] && /^papers/.test(n.children[0].text || ''))[0];
+      const papers = find(tree, (n) => n.type === 'span' && n.children[0] && /^new research papers/.test(n.children[0].text || ''))[0];
       expect(deaths.props.style.color).toBe(EMBER_RED);
       expect(papers.props.style.color).toBe('#ffffff');
-      // A new paper pulses "papers N" once (keyed on the value; none at 0).
+      // A new paper pulses its count once (keyed on the value; none at 0).
       expect(papers.props.className).toBe('mg-paper-pulse');
       expect(find(tree, (n) => n.children && n.children.includes(deaths))[0].props.style.fontSize).toBe(14);
       expect(byAttr(tree, 'data-mg-paper-line')).toBeFalsy();
+      // The paper line's space is kept while no paper is named: the block
+      // does not grow and shrink.
+      const space = byAttr(tree, 'data-mg-paper-space');
+      expect(space).toBeTruthy();
+      expect(texts({ children: [space], type: 'root' }).join('')).toBe('');
       // The paper just counted is named under the tally, white, 14 px.
       useMinute.setState({ paper: { k: 1, label: 'Congenital Heart Defects', since: 0.3, held: true } });
       m.render(React.createElement(StoryClock, { tick: 3 }));
       const tp = { children: m.container.children, type: 'root' };
       const line = byAttr(tp, 'data-mg-paper-line');
-      expect(texts({ children: [line], type: 'root' }).join('')).toBe('+1 paper: Congenital Heart Defects');
+      expect(texts({ children: [line], type: 'root' }).join('')).toBe('+1 research paper: Congenital Heart Defects');
       expect(line.props.style.color).toBe('#ffffff');
       expect(line.props.style.fontSize).toBe(14);
+      expect(byAttr(tp, 'data-mg-paper-space')).toBeFalsy();
+      for (const k of ['fontSize', 'lineHeight', 'minHeight', 'marginTop']) expect(line.props.style[k]).toBe(space.props.style[k]);
       useMinute.setState({ paper: null, tally: { deaths: 37, papers: 0 } });
       m.render(React.createElement(StoryClock, { tick: 2 }));
       const t2 = { children: m.container.children, type: 'root' };
-      const p0 = find(t2, (n) => n.type === 'span' && n.children[0] && /^papers/.test(n.children[0].text || ''))[0];
+      const p0 = find(t2, (n) => n.type === 'span' && n.children[0] && /^new research papers/.test(n.children[0].text || ''))[0];
       expect(p0.props.className).toBeUndefined();
       useMinute.setState({ active: false });
       m.render(React.createElement(StoryClock, { tick: 1 }));

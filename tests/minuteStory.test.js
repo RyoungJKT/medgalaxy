@@ -9,11 +9,16 @@ import {
   minuteSubjects, flashSchedule, sparkSchedule, timesByDisease, minuteCounts,
   flashAt, sparkAt, litAt, minuteFx, minuteCaptions, minuteCues, dueMinuteCues,
   actAt, nextActTime, tallyAt, clockAt,
+  PROLOGUE, RING_SMALL, EX_FLASH, EX_SPARK, RING_CONTRAST, ringDrawnSmall, ringExampleOrder, exampleEvents,
+  minuteLabelPlan, LABEL_CAPS, labelIndexAt,
 } from '../src/utils/minuteStory';
+import { readMs } from '../src/utils/storyTiming';
+import { plainName, plainSource } from '../src/content/plainWords';
+import { nR, nRM } from '../src/utils/helpers';
+import { ringVisibility } from '../src/utils/lookState';
 import { SECONDS_PER_YEAR } from '../src/utils/filmTimeline';
 import { igniteWeights } from '../src/utils/igniteWeights';
 import { ringGroup, GROUP } from '../src/utils/lookState';
-import { mortalitySourceLabel } from '../src/utils/mortalityLabel';
 import { fmtFull } from '../src/utils/captions';
 
 const clone = () => diseases.map((d) => ({ ...d, yearlyPapers: [...d.yearlyPapers] }));
@@ -35,17 +40,31 @@ function expectSubjects(ds) {
 }
 
 describe('constants', () => {
-  it('carries the agreed times', () => {
+  it('carries the agreed times, every time of the minute restated from PRE', () => {
+    const P = MINUTE.PRE;
+    expect(P).toBeGreaterThan(15);
+    expect(P).toBeLessThan(30);
     expect(MINUTE).toEqual({
-      CLOCK: 60, END: 65, DRAIN_END: 2.0, MORPH0: 1.0, MORPH1: 4.5, OPEN_LINE: 0.5,
-      A_TRAVEL0: 5.0, A_SEAT: 9.0, A_LINE: 9.4, A_OUT: 17.0, B_SEAT: 21.0, B_LINE: 21.4,
-      B_OUT: 30.0, WIDE_SEAT: 36.0, WIDE_LINE: 36.4, WIDE_OUT: 49.0, LIT0: 49.5,
-      LIT_STEP: 0.45, LIT_RISE: 1.2, LIT_LINE: 50.0, PULL0: 60.0, PULL1: 63.6,
-      UNMORPH0: 61.2, UNMORPH1: 62.6, LINE2_AFTER: 2.2,
+      PRE: P, CLOCK: 60, END: P + 68,
+      NAMES_LINE: 0.5, NAMES_OUT: 4.6, SIZE_LINE: 4.9, SIZE_OUT: 10.1, RING_LINE: 10.4, RING_OUT: 15.6,
+      SYMBOL_LINE: 15.9, SYMBOL_OUT: 24.1, APPROACH0: 10.4, APPROACH1: 14.4, EX_AFTER: 0.7,
+      DRAIN_END: 2.0, MORPH0: 5.4, MORPH1: 8.9,
+      OPEN_LINE: P + 0.2, A_TRAVEL0: P + 5.0, A_SEAT: P + 9.0, A_LINE: P + 9.0, A_OUT: P + 17.0,
+      B_SEAT: P + 21.0, B_LINE: P + 21.0, B_OUT: P + 30.0, WIDE_SEAT: P + 36.0, WIDE_LINE: P + 36.4,
+      WIDE_OUT: P + 49.0, LIT0: P + 49.5, LIT_STEP: 0.45, LIT_RISE: 1.2, LIT_LINE: P + 50.0,
+      PULL0: P + 60.0, PULL1: P + 63.6, UNMORPH0: P + 61.2, UNMORPH1: P + 62.6, LAST_OUT: P + 67.3,
     });
-    expect(MINUTE_ACTS).toEqual([0, 5.0, 17.0, 30.0, 49.5, 60.0]);
+    expect(MINUTE_ACTS).toEqual([0, P, P + 5.0, P + 17.0, P + 30.0, P + 49.5, P + 60.0]);
     expect(FLASH).toEqual({ rise: 0.18, fall: 1.1 });
     expect(SPARK).toEqual({ rise: 0.1, fall: 0.9 });
+  });
+
+  it('the prologue ends before the minute starts, the sizes change inside the size caption', () => {
+    expect(MINUTE.SYMBOL_OUT).toBeLessThan(MINUTE.PRE);
+    expect(MINUTE.MORPH0).toBeGreaterThan(MINUTE.SIZE_LINE);
+    expect(MINUTE.MORPH1).toBeLessThan(MINUTE.SIZE_OUT);
+    expect(MINUTE.APPROACH0).toBeGreaterThanOrEqual(MINUTE.RING_LINE);
+    expect(MINUTE.APPROACH1).toBeLessThanOrEqual(MINUTE.RING_OUT);
   });
 });
 
@@ -146,8 +165,8 @@ describe('flashSchedule', () => {
 
   it('is sorted, inside the minute and only on global-figure diseases', () => {
     for (let k = 0; k < fl.length; k++) {
-      expect(fl[k].t).toBeGreaterThanOrEqual(0);
-      expect(fl[k].t).toBeLessThan(MINUTE.CLOCK);
+      expect(fl[k].t).toBeGreaterThanOrEqual(MINUTE.PRE);
+      expect(fl[k].t).toBeLessThan(MINUTE.PRE + MINUTE.CLOCK);
       expect(isGlobal(diseases[fl[k].i])).toBe(true);
       if (k) expect(fl[k].t).toBeGreaterThanOrEqual(fl[k - 1].t);
     }
@@ -159,8 +178,8 @@ describe('flashSchedule', () => {
       const ts = by[i];
       if (!isGlobal(diseases[i])) { expect(ts.length).toBe(0); continue; }
       const step = deathInterval(diseases[i]);
-      expect(ts.length).toBe(ts.length ? Math.floor((MINUTE.CLOCK - ts[0]) / step - 1e-9) + 1 : 0);
-      if (ts.length) expect(ts[0]).toBeLessThan(step);
+      expect(ts.length).toBe(ts.length ? Math.floor((MINUTE.PRE + MINUTE.CLOCK - ts[0]) / step - 1e-9) + 1 : 0);
+      if (ts.length) expect(ts[0] - MINUTE.PRE).toBeLessThan(step);
       for (let k = 1; k < ts.length; k++) expect(ts[k] - ts[k - 1]).toBeCloseTo(step, 9);
     }
   });
@@ -192,10 +211,10 @@ describe('sparkSchedule', () => {
   const total = diseases.reduce((s, d) => s + lastPapers(d), 0);
   const rate = total / SECONDS_PER_YEAR;
 
-  it('falls at (k + 0.5) / rate inside the minute', () => {
+  it('falls at PRE + (k + 0.5) / rate inside the minute', () => {
     const n = Math.max(0, Math.ceil(MINUTE.CLOCK * rate - 0.5));
     expect(sp.length).toBe(n);
-    sp.forEach((e, k) => expect(e.t).toBeCloseTo((k + 0.5) / rate, 9));
+    sp.forEach((e, k) => expect(e.t).toBeCloseTo(MINUTE.PRE + (k + 0.5) / rate, 9));
   });
 
   it('lands only on diseases with papers in the last year', () => {
@@ -292,29 +311,34 @@ describe('minuteFx', () => {
 });
 
 describe('acts, clock and tally', () => {
-  it('actAt and nextActTime walk the act list', () => {
+  const P = MINUTE.PRE;
+  it('actAt and nextActTime walk the act list, the prologue being act 0', () => {
     expect(actAt(0)).toBe(0);
-    expect(actAt(4.99)).toBe(0);
-    expect(actAt(5)).toBe(1);
-    expect(actAt(49.5)).toBe(4);
-    expect(actAt(64)).toBe(5);
-    expect(nextActTime(0)).toBe(5);
-    expect(nextActTime(5)).toBe(17);
-    expect(nextActTime(31)).toBe(49.5);
-    expect(nextActTime(60)).toBe(MINUTE.END);
+    expect(actAt(P - 0.01)).toBe(0);
+    expect(actAt(P)).toBe(1);
+    expect(actAt(P + 5)).toBe(2);
+    expect(actAt(P + 49.5)).toBe(5);
+    expect(actAt(P + 64)).toBe(6);
+    expect(nextActTime(0)).toBe(P);
+    expect(nextActTime(P)).toBe(P + 5);
+    expect(nextActTime(P + 31)).toBe(P + 49.5);
+    expect(nextActTime(P + 60)).toBe(MINUTE.END);
   });
 
-  it('clockAt is whole seconds 0..60', () => {
+  it('clockAt holds 0:00 through the prologue, then whole seconds 0..60', () => {
     expect(clockAt(0)).toBe(0);
-    expect(clockAt(7.9)).toBe(7);
-    expect(clockAt(63)).toBe(60);
+    expect(clockAt(P - 0.01)).toBe(0);
+    expect(clockAt(P + 7.9)).toBe(7);
+    expect(clockAt(P + 63)).toBe(60);
+    expect(clockAt(MINUTE.END)).toBe(60);
   });
 
-  it('tallyAt counts the events at or before t', () => {
+  it('tallyAt counts the events at or before t, from PRE', () => {
     const fl = flashSchedule(diseases);
     const sp = sparkSchedule(diseases);
     expect(tallyAt(-1, fl, sp)).toEqual({ deaths: 0, papers: 0 });
-    for (const t of [3, 12.5, 30, 59.99]) {
+    expect(tallyAt(P - 0.001, fl, sp)).toEqual({ deaths: 0, papers: 0 });
+    for (const t of [P + 3, P + 12.5, P + 30, P + 59.99]) {
       expect(tallyAt(t, fl, sp)).toEqual({
         deaths: fl.filter((e) => e.t <= t).length,
         papers: sp.filter((e) => e.t <= t).length,
@@ -330,75 +354,143 @@ describe('captions', () => {
   const fl = flashSchedule(diseases);
   const sp = sparkSchedule(diseases);
   const counts = minuteCounts(fl, sp);
-  const caps = minuteCaptions(diseases, subj, counts, false);
+  const caps = minuteCaptions(diseases, subj, counts);
   const year = lastYear(diseases);
+  const P = MINUTE.PRE;
+  const byId = Object.fromEntries(caps.map((c) => [c.id, c]));
+  const sec = (text) => readMs(text) / 1000;
 
-  function subjectLines(d) {
+  function subjectLines(d, only) {
     return [
-      `${d.label}. One death every ${intervalWords(deathInterval(d))}.`,
-      `One new paper every ${intervalWords(paperInterval(d))}.`,
+      `${plainName(d)} kills one person every ${intervalWords(deathInterval(d))}.`,
+      `A new research paper on it appears ${only ? 'only ' : ''}every ${intervalWords(paperInterval(d))}.`,
     ];
   }
+  const sourceLine = (d) => `${plainSource(d).replace(/\.+$/, '')}. Research papers: PubMed, ${year}.`;
 
-  it('are six, in order, with the agreed times', () => {
-    expect(caps.map((c) => c.t)).toEqual([0.5, 9.4, 21.4, 36.4, 50.0, 60.0]);
-    expect(caps.map((c) => c.end)).toEqual([MINUTE.A_TRAVEL0, 17.0, 30.0, 49.0, 60.0, 64.3]);
+  it('are ten, in order: the prologue, then the minute', () => {
+    expect(caps.map((c) => c.id)).toEqual(['names', 'size', 'ring', 'symbol', 'open', 'a', 'b', 'wide', 'lit', 'total']);
+    for (let k = 1; k < caps.length; k++) expect(caps[k].t).toBeGreaterThanOrEqual(caps[k - 1].end);
+    // The prologue's four end before the clock starts; the minute's open is at 0:00.
+    for (const id of ['names', 'size', 'ring', 'symbol']) expect(byId[id].end).toBeLessThanOrEqual(P);
+    expect(byId.open.t).toBeGreaterThanOrEqual(P);
+    expect(byId.open.t).toBeLessThan(P + 1);
+    // Each close caption while its pass plays, the finale's during the
+    // ignition, the last one after the minute and before the end.
+    expect(byId.a.t).toBeGreaterThanOrEqual(MINUTE.A_SEAT);
+    expect(byId.a.t).toBeLessThan(MINUTE.A_OUT);
+    expect(byId.b.t).toBeGreaterThanOrEqual(MINUTE.B_SEAT);
+    expect(byId.b.t).toBeLessThan(MINUTE.B_OUT);
+    expect(byId.lit.t).toBeGreaterThanOrEqual(MINUTE.LIT0);
+    expect(byId.total.t).toBe(MINUTE.PULL0);
+    expect(byId.total.end).toBeLessThanOrEqual(MINUTE.END - 0.5);
   });
 
-  it('reads as the brief says, every number recomputed', () => {
-    expect(caps[0].lines).toEqual(['One minute, in real time.']);
-    expect(caps[0].data).toBe('A red flash is one death. A white spark is one new paper.');
-    for (const [c, i] of [[caps[1], subj.a], [caps[2], subj.b]]) {
-      const d = diseases[i];
-      expect(c.lines).toEqual(subjectLines(d));
-      expect(c.lineTimes).toEqual([c.t, c.t + MINUTE.LINE2_AFTER]);
-      expect(c.data).toBe(`${mortalitySourceLabel(d.mortalitySource, d.mortalityYear)} · PubMed, ${year}`);
+  it('each line is up for its reading time before the next comes, and the small line for its own', () => {
+    for (const c of caps) {
+      for (let k = 0; k + 1 < c.lines.length; k++) {
+        expect(c.lineTimes[k + 1] - c.lineTimes[k], `${c.id} line ${k}`).toBeGreaterThanOrEqual(sec(c.lines[k]) - 1e-9);
+      }
+      const until = c.swap ? c.swap.t : c.end;
+      const last = c.lines.length - 1;
+      expect(until - c.lineTimes[last], `${c.id} last line`).toBeGreaterThanOrEqual(sec(c.lines[last]) - 1e-9);
+      if (c.data) expect(until - c.t, `${c.id} small line`).toBeGreaterThanOrEqual(sec(c.data) - 1e-9);
+      if (c.swap) expect(c.end - c.swap.t, `${c.id} swapped line`).toBeGreaterThanOrEqual(sec(c.swap.data) - 1e-9);
     }
+  });
+
+  it('the prologue reads as the brief says', () => {
+    expect(byId.names.lines).toEqual(['Every ball on this map is one disease.']);
+    expect(byId.names.data).toBe(`${fmtFull(diseases.length)} diseases. The largest ones carry their names.`);
+    expect(byId.size.lines).toEqual(["Now a ball's size shows how many people that disease kills each year."]);
+    expect(byId.size.data).toBe('Deaths: the latest worldwide estimate for each disease.');
+    expect(byId.ring.lines).toEqual(['The thin ring around a ball shows how much it is studied.']);
+    expect(byId.ring.data).toBe('Research papers counted in PubMed, the main index of medical research.');
+    expect(byId.symbol.lines).toEqual([
+      'A red flash: one person has just died of that disease.',
+      'A white spark on a ring: one new research paper.',
+    ]);
+    expect(byId.symbol.data).toBeUndefined();
+    expect(PROLOGUE.flash).toBe(byId.symbol.lines[0]);
+  });
+
+  it('the example flash comes with its line and the spark with its own, both inside the prologue', () => {
+    const c = byId.symbol;
+    expect(EX_FLASH).toBeGreaterThan(c.lineTimes[0]);
+    expect(EX_FLASH + FLASH.rise + FLASH.fall).toBeLessThanOrEqual(c.lineTimes[1]);
+    expect(EX_SPARK).toBeGreaterThan(c.lineTimes[1]);
+    expect(EX_SPARK + SPARK.rise + SPARK.fall).toBeLessThanOrEqual(c.end);
+  });
+
+  it('the minute reads as the brief says, every number recomputed', () => {
+    expect(byId.open.lines).toEqual(['One real minute starts now.']);
+    expect(byId.open.data).toBeUndefined();
+    const a = diseases[subj.a], b = diseases[subj.b];
+    expect(byId.a.lines).toEqual(subjectLines(a, false));
+    expect(byId.a.data).toBe(sourceLine(a));
+    expect(byId.b.lines).toEqual(subjectLines(b, true));
+    expect(byId.b.data).toBe(sourceLine(b));
     const nGlobal = diseases.filter(isGlobal).length;
-    expect(caps[3].lines).toEqual(['The same minute, across the whole map.']);
-    expect(caps[3].data).toBe(`${fmtFull(nGlobal)} diseases with a global death figure. Some figures overlap.`);
-    expect(caps[4].lines).toEqual([`${fmtFull(subj.lit.length)} diseases get the fewest papers for each death.`]);
-    expect(caps[4].data).toBe('The lowest tenth by papers per death.');
-    expect(caps[5].data).toBe(`Figures for different diseases can overlap. Papers: PubMed, ${year}.`);
+    expect(byId.wide.lines).toEqual(['The same minute, for every disease on the map.']);
+    expect(byId.wide.data).toBe(`Each flash is one death. ${fmtFull(nGlobal)} diseases have a worldwide death count.`);
+    expect(byId.lit.lines).toEqual([`These ${fmtFull(subj.lit.length)} diseases get the least research for every death.`]);
+    expect(byId.lit.data).toBe('They light up one by one, with their names.');
+    expect(byId.total.data).toBe(`Some deaths are counted under more than one disease. Research papers: PubMed, ${year}.`);
+  });
+
+  it('a third cue explains a ring drawn smaller than its sphere, only then', () => {
+    const b = diseases[subj.b];
+    const small = nR(b.papers) < nRM(b.mortality) && ringVisibility(nRM(b.mortality), nR(b.papers)) > 0;
+    expect(ringDrawnSmall(b)).toBe(small);
+    if (small) expect(byId.b.swap).toEqual({ t: expect.any(Number), data: RING_SMALL });
+    else expect(byId.b.swap).toBeUndefined();
+    expect(RING_SMALL).toBe('Its ring is small because it is studied so little.');
+    expect(byId.a.swap).toBeUndefined();
+    // B with its papers raised past its deaths size: no third cue.
+    const ds = clone();
+    ds[subj.b].papers = ds[subj.b].papers * 100;
+    const c = minuteCaptions(ds, subj, counts).find((x) => x.id === 'b');
+    expect(c.swap).toBeUndefined();
   });
 
   it('every count in the last caption equals the schedules', () => {
     const nd = new Set(fl.map((e) => e.i)).size;
-    const papers = sp.length === 1 ? '1 new paper' : `${fmtFull(sp.length)} new papers`;
+    const papers = sp.length === 1 ? '1 new research paper' : `${fmtFull(sp.length)} new research papers`;
     const deaths = fl.length === 1 ? '1 death' : `${fmtFull(fl.length)} deaths`;
     const across = nd === 1 ? '1 disease' : `${fmtFull(nd)} diseases`;
-    expect(caps[5].lines).toEqual([`In that minute: ${deaths} across ${across}, ${papers}.`]);
+    expect(byId.total.lines).toEqual([`In that minute: ${deaths}, across ${across}.`, `And ${papers}.`]);
     expect(counts).toEqual({ flashes: fl.length, sparks: sp.length, flashDiseases: nd });
   });
 
-  it('says "1 new paper" for one spark', () => {
-    const c = minuteCaptions(diseases, subj, { flashes: 40, sparks: 1, flashDiseases: 9 }, false);
-    expect(c[5].lines[0]).toBe('In that minute: 40 deaths across 9 diseases, 1 new paper.');
+  it('says "1 new research paper" for one spark', () => {
+    const c = minuteCaptions(diseases, subj, { flashes: 40, sparks: 1, flashDiseases: 9 });
+    expect(c.find((x) => x.id === 'total').lines).toEqual(['In that minute: 40 deaths, across 9 diseases.', 'And 1 new research paper.']);
   });
 
-  it('the phone line has no white spark', () => {
-    const c = minuteCaptions(diseases, subj, counts, true);
-    expect(c[0].data).toBe("A flash is one death, at each disease's own rate.");
-  });
-
-  it('carries no em dash, no section sign and only recomputable numbers', () => {
+  it('carries no em dash, no section sign, never "papers per death", and only recomputable numbers', () => {
     const allowed = new Set([
       String(year), fmtFull(fl.length), fmtFull(sp.length), fmtFull(counts.flashDiseases),
-      fmtFull(diseases.filter(isGlobal).length), fmtFull(subj.lit.length),
+      fmtFull(diseases.filter(isGlobal).length), fmtFull(subj.lit.length), fmtFull(diseases.length),
     ]);
     for (const i of [subj.a, subj.b]) {
       const d = diseases[i];
       for (const w of [intervalWords(deathInterval(d)), intervalWords(paperInterval(d))]) {
         for (const n of w.match(/[\d.,]+/g)) allowed.add(n);
       }
-      const src = mortalitySourceLabel(d.mortalitySource, d.mortalityYear) || '';
-      for (const n of src.match(/\d[\d.,]*/g) || []) allowed.add(n);
+      for (const n of plainSource(d).match(/\d[\d.,]*/g) || []) allowed.add(n.replace(/[.,]$/, ''));
     }
     for (const c of caps) {
-      const text = [...c.lines, c.data || ''].join(' ');
+      const text = [...c.lines, c.data || '', c.swap ? c.swap.data : ''].join(' ');
       expect(text).not.toMatch(/—|§/);
+      expect(text).not.toMatch(/papers per death/i);
       for (const n of text.match(/\d[\d,]*(\.\d+)?/g) || []) expect(allowed, `${n} in "${text}"`).toContain(n);
     }
+  });
+
+  it('says "research paper" in full before it ever says "paper" alone', () => {
+    const words = caps.flatMap((c) => [...c.lines, c.data || '', c.swap ? c.swap.data : '']).join(' ');
+    const first = words.search(/paper/i);
+    expect(words.slice(first - 9, first + 5).toLowerCase()).toBe('research paper');
   });
 
   it('degenerate data with no second subject (subjects.b is -1) drops that caption, no throw', () => {
@@ -408,58 +500,140 @@ describe('captions', () => {
     ds.forEach((d, i) => { if (i !== s0.hero) d.mortality = 0; });
     const s = minuteSubjects(ds);
     expect(s.b).toBe(-1);
-    const c = minuteCaptions(ds, s, counts, false);
+    const c = minuteCaptions(ds, s, counts);
     expect(c.map((x) => x.id)).not.toContain('b');
     expect(c.map((x) => x.id)).toContain('a');
     expect(() => minuteCues(c)).not.toThrow();
-    const none = minuteCaptions(ds, { ...s, a: -1 }, counts, false);
-    expect(none.map((x) => x.id)).toEqual(['open', 'wide', 'lit', 'total']);
+    const none = minuteCaptions(ds, { ...s, a: -1 }, counts);
+    expect(none.map((x) => x.id)).toEqual(['names', 'size', 'ring', 'symbol', 'open', 'wide', 'lit', 'total']);
   });
 
-  it('a subject with no new papers last year says so without a number', () => {
+  it('a subject with no new papers last year or no worldwide count says so without a number', () => {
     const ds = clone();
     const s = minuteSubjects(ds);
     ds[s.a].yearlyPapers[ds[s.a].yearlyPapers.length - 1] = 0;
-    const c = minuteCaptions(ds, s, counts, false);
-    expect(c[1].lines[1]).toBe(`No new papers in ${lastYear(ds)}.`);
+    ds[s.a].mortalitySource = 'No global estimate; national registries only';
+    const c = minuteCaptions(ds, s, counts).find((x) => x.id === 'a');
+    expect(c.lines).toEqual([`${plainName(ds[s.a])} has no worldwide death count.`, `No new research papers on it in ${lastYear(ds)}.`]);
+    expect(c.data).toBe(`No worldwide death count. Research papers: PubMed, ${lastYear(ds)}.`);
   });
 });
 
 describe('cues', () => {
   const subj = minuteSubjects(diseases);
-  const caps = minuteCaptions(diseases, subj, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)), false);
+  const caps = minuteCaptions(diseases, subj, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
   const cues = minuteCues(caps);
+  const shown = (t) => {
+    let cap = null;
+    for (const c of cues) if (c.t <= t && c.id === 'caption') cap = c.caption;
+    return cap;
+  };
 
   it('are sorted and end with the finish at END', () => {
     for (let k = 1; k < cues.length; k++) expect(cues[k].t).toBeGreaterThanOrEqual(cues[k - 1].t);
     expect(cues[cues.length - 1]).toMatchObject({ t: MINUTE.END, id: 'end' });
   });
 
-  it('show each caption line by line, then clear it unless the next takes over', () => {
-    const shown = (t) => {
-      let cap = null;
-      for (const c of cues) if (c.t <= t && c.id === 'caption') cap = c.caption;
-      return cap;
-    };
-    expect(shown(0.4)).toBe(null);
-    expect(shown(0.5).lines).toEqual(caps[0].lines);
-    expect(shown(9.5).lines).toEqual(caps[1].lines.slice(0, 1));
-    expect(shown(9.4 + 2.2).lines).toEqual(caps[1].lines);
-    expect(shown(9.4 + 2.2).data).toBe(caps[1].data);
-    expect(shown(17.5)).toBe(null);
-    expect(shown(55).lines).toEqual(caps[4].lines);
-    expect(shown(60).lines).toEqual(caps[5].lines);
-    expect(shown(64.5)).toBe(null);
-    // One caption change per instant: caption (5) hands over to (6) at 60.
-    const at60 = cues.filter((c) => c.t === 60 && c.id === 'caption');
-    expect(at60.length).toBe(1);
+  it('show one caption at a time, line by line, then clear it unless the next takes over', () => {
+    expect(shown(caps[0].t - 0.01)).toBe(null);
+    for (const c of caps) {
+      c.lineTimes.forEach((lt, k) => {
+        const mid = k + 1 < c.lineTimes.length ? (lt + c.lineTimes[k + 1]) / 2 : (lt + (c.swap ? c.swap.t : c.end)) / 2;
+        expect(shown(mid).lines, `${c.id} ${k}`).toEqual(c.lines.slice(0, k + 1));
+        expect(shown(mid).data).toBe(c.data);
+      });
+      if (c.swap) {
+        const s = shown((c.swap.t + c.end) / 2);
+        expect(s.lines).toEqual(c.lines);
+        expect(s.data).toBe(c.swap.data);
+      }
+    }
+    // Between captions that do not meet, nothing.
+    for (let k = 1; k < caps.length; k++) {
+      if (caps[k].t > caps[k - 1].end) expect(shown((caps[k].t + caps[k - 1].end) / 2)).toBe(null);
+    }
+    expect(shown(MINUTE.END - 0.01)).toBe(null);
+    // One caption change per instant.
+    const at = new Map();
+    for (const c of cues) if (c.id === 'caption') at.set(c.t, (at.get(c.t) || 0) + 1);
+    for (const n of at.values()) expect(n).toBe(1);
   });
 
   it('each cue fires once even when the clock jumps', () => {
     const fired = new Set();
-    const first = dueMinuteCues(cues, fired, 30);
+    const first = dueMinuteCues(cues, fired, MINUTE.PRE + 30);
     first.forEach((i) => fired.add(i));
-    expect(first.length).toBe(cues.filter((c) => c.t <= 30).length);
-    expect(dueMinuteCues(cues, fired, 30)).toEqual([]);
+    expect(first.length).toBe(cues.filter((c) => c.t <= MINUTE.PRE + 30).length);
+    expect(dueMinuteCues(cues, fired, MINUTE.PRE + 30)).toEqual([]);
+  });
+});
+
+describe('the prologue example', () => {
+  const subj = minuteSubjects(diseases);
+
+  it('candidates have a worldwide count, are not a close subject, and a ring clearly off the sphere, outside first', () => {
+    const order = ringExampleOrder(diseases, subj);
+    expect(order.length).toBeGreaterThan(0);
+    const want = [...diseases.keys()].filter((i) => isGlobal(diseases[i]) && i !== subj.a && i !== subj.b &&
+      Math.abs(nR(diseases[i].papers) / nRM(diseases[i].mortality) - 1) >= RING_CONTRAST);
+    expect([...order].sort((x, y) => x - y)).toEqual(want);
+    const outside = (i) => nR(diseases[i].papers) > nRM(diseases[i].mortality);
+    for (let k = 1; k < order.length; k++) {
+      const a = order[k - 1], b = order[k];
+      if (outside(a) === outside(b)) expect(nRM(diseases[a].mortality)).toBeGreaterThanOrEqual(nRM(diseases[b].mortality));
+      else expect(outside(a)).toBe(true);
+    }
+  });
+
+  it('its flash and spark are not counted', () => {
+    const ev = exampleEvents(ringExampleOrder(diseases, subj)[0]);
+    expect(ev).toMatchObject({ flash: EX_FLASH, spark: EX_SPARK });
+    const fl = flashSchedule(diseases), sp = sparkSchedule(diseases);
+    expect(fl.some((e) => e.t < MINUTE.PRE)).toBe(false);
+    expect(sp.some((e) => e.t < MINUTE.PRE)).toBe(false);
+    expect(tallyAt(MINUTE.PRE - 0.001, fl, sp)).toEqual({ deaths: 0, papers: 0 });
+    expect(minuteCounts(fl, sp)).toEqual({ flashes: fl.length, sparks: sp.length, flashDiseases: new Set(fl.map((e) => e.i)).size });
+    expect(exampleEvents(-1)).toBe(null);
+  });
+});
+
+describe('names per act', () => {
+  const subj = minuteSubjects(diseases);
+  const plan = minuteLabelPlan(subj);
+
+  it('the brief\'s names for each act, null from the release on', () => {
+    expect(plan.acts.length).toBe(MINUTE_ACTS.length);
+    expect(plan.acts[0]).toEqual({ subject: -1, pinned: [], cap: 14, capPhone: 6 });
+    expect(plan.acts[1]).toBe(plan.acts[0]);
+    expect(plan.acts[2]).toEqual({ subject: subj.a, pinned: [], cap: 6, capPhone: 2 });
+    expect(plan.acts[3]).toEqual({ subject: subj.b, pinned: [], cap: 6, capPhone: 2 });
+    expect(plan.acts[4]).toEqual({ subject: -1, pinned: [], cap: 24, capPhone: 8 });
+    expect(plan.acts[5]).toEqual({ subject: -1, pinned: [], cap: 24, capPhone: 8 });
+    expect(plan.acts[5].pinned).toBe(plan.pinned);
+    expect(plan.acts[6]).toBe(null);
+    expect(LABEL_CAPS).toEqual({ prologue: { cap: 14, capPhone: 6 }, close: { cap: 6, capPhone: 2 }, wide: { cap: 24, capPhone: 8 } });
+  });
+
+  it('the names change at the act times, B\'s kept until its caption has ended', () => {
+    expect(plan.times).toEqual(MINUTE_ACTS);
+    const caps = minuteCaptions(diseases, subj, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
+    const withCaps = minuteLabelPlan(subj, caps);
+    const capB = caps.find((c) => c.id === 'b');
+    const want = MINUTE_ACTS.slice();
+    want[4] = Math.min(Math.max(MINUTE.B_OUT, capB.end), MINUTE.LIT0);
+    expect(withCaps.times).toEqual(want);
+    expect(labelIndexAt(withCaps, MINUTE.B_OUT + 0.01)).toBe(capB.end > MINUTE.B_OUT ? 3 : 4);
+    expect(labelIndexAt(withCaps, want[4])).toBe(4);
+    expect(labelIndexAt(withCaps, 0)).toBe(0);
+    expect(labelIndexAt(withCaps, MINUTE.END)).toBe(6);
+  });
+
+  it('pins each finale disease from the moment it starts to light', () => {
+    expect(plan.pins.map((p) => p.i)).toEqual(subj.lit);
+    plan.pins.forEach((p, k) => {
+      expect(p.t).toBeCloseTo(MINUTE.LIT0 + k * MINUTE.LIT_STEP, 9);
+      expect(litAt(p.t, k)).toBe(0);
+      expect(litAt(p.t + 0.05, k)).toBeGreaterThan(0);
+    });
   });
 });
