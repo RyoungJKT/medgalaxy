@@ -3,7 +3,7 @@ import diseases from '../data/diseases.json';
 import { CATS } from '../src/utils/constants';
 import { ringGroup, GROUP } from '../src/utils/lookState';
 import {
-  PLAIN, CATEGORY_WORDS, glossOf, plainName, plainSource,
+  PLAIN, CATEGORY_WORDS, glossOf, plainName, plainSource, sourceName,
 } from '../src/content/plainWords';
 
 // Clinical words a general reader may not know. A gloss never uses them.
@@ -101,13 +101,85 @@ describe('CATEGORY_WORDS and the fallback', () => {
   });
 });
 
+describe('sourceName', () => {
+  const cases = [
+    ['IHME GBD 2021 (cardiomyopathy)', 'Global Burden of Disease study 2021'],
+    ['WHO Global Health Estimates 2021 (kidney diseases)', 'WHO Global Health Estimates 2021'],
+    ['IARC GLOBOCAN 2022', 'Global Cancer Observatory 2022'],
+    ['Rudd et al., Lancet 2020 (GBD 2017), WHO-cited; sepsis-associated deaths overlap underlying causes', 'Rudd et al., Lancet 2020'],
+    ['IHME Global Burden of Disease 2021', 'Global Burden of Disease study 2021'],
+    ['Paget et al. 2019, J Glob Health (GLaMOR study)', 'Paget et al. 2019, Journal of Global Health'],
+    ['Ali et al. 2015, PLOS NTD', 'Ali et al. 2015, PLOS Neglected Tropical Diseases'],
+    ['WHO plague fact sheet: 3,248 cases', 'WHO plague fact sheet'],
+    ['UNAIDS Global AIDS Update 2025.', 'UNAIDS Global AIDS Update 2025'],
+    ['CDC, US mean 2014-2023; no global estimate exists', 'CDC, US mean 2014-2023'],
+    ['Lopman et al., PLOS Medicine 2016 modeling, WHO-cited', 'Lopman et al., PLOS Medicine 2016 modeling'],
+    ['GBD/Troeger et al. 2018, WHO-cited (under-5 deaths)', 'Global Burden of Disease study/Troeger et al. 2018'],
+    ['Smith et al. 2020, WHO-cited, Lancet', 'Smith et al. 2020, Lancet'],
+    ['WHO-cited estimate', 'WHO-cited estimate'],
+    ['No citable global figure; national registry data only', 'No citable global figure'],
+    ['', ''],
+    [undefined, ''],
+    [null, ''],
+  ];
+  for (const [raw, want] of cases) {
+    it(`${JSON.stringify(raw)} gives ${JSON.stringify(want)}`, () => {
+      expect(sourceName(raw)).toBe(want);
+    });
+  }
+  it('cuts a long name at the last comma that leaves 64 characters or fewer', () => {
+    const raw = 'IHME GBD 2021, total sickle cell mortality burden, more words here';
+    expect(sourceName(raw)).toBe('Global Burden of Disease study 2021');
+  });
+  it('leaves a long name with no usable comma as it is', () => {
+    const raw = 'A'.repeat(70);
+    expect(sourceName(raw)).toBe(raw);
+  });
+  it('never empties a non-empty input', () => {
+    expect(sourceName('(only a note)')).toBe('(only a note)');
+    expect(sourceName(': x')).toBe(': x');
+  });
+});
+
 describe('plainSource', () => {
   it('names the source only for a worldwide figure', () => {
     for (const d of diseases) {
-      const want = ringGroup(d) === GROUP.GLOBAL
-        ? 'Deaths: ' + d.mortalitySource
-        : 'No worldwide death count.';
+      const name = sourceName(d.mortalitySource);
+      let want = 'No worldwide death count.';
+      if (ringGroup(d) === GROUP.GLOBAL) {
+        want = name.startsWith('No ')
+          ? 'Deaths: an estimate. No worldwide count is published.'
+          : 'Deaths: ' + name;
+      }
       expect(plainSource(d), d.id).toBe(want);
+    }
+  });
+  it('says "an estimate" for a worldwide row whose source says none is published', () => {
+    const NO_COUNT = 'Deaths: an estimate. No worldwide count is published.';
+    expect(plainSource({
+      mortality: 500, mortalitySource: 'No citable global figure; national registry data only',
+    })).toBe(NO_COUNT);
+    // Case-sensitive, as the data writes it: a source that merely starts
+    // with the letters "No" is named as usual.
+    expect(plainSource({ mortality: 500, mortalitySource: 'Norwegian registry 2020' }))
+      .toBe('Deaths: Norwegian registry 2020');
+    for (const d of diseases.filter((r) => ringGroup(r) === GROUP.GLOBAL)) {
+      const caught = sourceName(d.mortalitySource).startsWith('No ');
+      if (caught) expect(plainSource(d), d.id).toBe(NO_COUNT);
+      else expect(plainSource(d).startsWith('Deaths: No '), d.id).toBe(false);
+    }
+  });
+  it('prints a short source in plain words for every worldwide row', () => {
+    for (const d of diseases.filter((r) => ringGroup(r) === GROUP.GLOBAL)) {
+      const s = plainSource(d);
+      expect(s.startsWith('Deaths: '), d.id).toBe(true);
+      const rest = s.slice('Deaths: '.length);
+      expect(rest, d.id).not.toMatch(/[(;:]/);
+      expect(rest, d.id).not.toMatch(/IHME|GLOBOCAN|\bGBD\b|WHO-cited/);
+      expect(s, d.id).not.toMatch(/—/);
+      // At most 72 characters, unless the cut rule had no comma to cut at
+      // (such rows are listed in the task report).
+      if (s.length > 72) expect(rest.slice(0, 65), `${d.id}: ${s}`).not.toContain(',');
     }
   });
   it('every row with a worldwide figure has a source to name', () => {

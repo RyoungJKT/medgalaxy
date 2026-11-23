@@ -197,8 +197,45 @@ export function plainName(disease) {
   return (p && p.name) || disease.label;
 }
 
+// Whole-word swaps from the data's source abbreviations to names a general
+// reader can take in. Order matters: the longer forms go first.
+const SOURCE_WORDS = [
+  [/\bIHME Global Burden of Disease\b/g, 'Global Burden of Disease study'],
+  [/\bIHME GBD\b/g, 'Global Burden of Disease study'],
+  [/\bGBD\b/g, 'Global Burden of Disease study'],
+  [/\bIARC GLOBOCAN\b/g, 'Global Cancer Observatory'],
+  [/\bJ Glob Health\b/g, 'Journal of Global Health'],
+  [/\bPLOS NTD\b/g, 'PLOS Neglected Tropical Diseases'],
+];
+const SOURCE_MAX = 64;
+
+// The short, plain name of a death-figure source: the raw string up to its
+// first note (" (", ";" or ":"), abbreviations spelled out, and cut at a comma
+// when still long. Never empty for a non-empty input.
+export function sourceName(raw) {
+  if (raw == null) return '';
+  const input = String(raw).trim();
+  if (!input) return '';
+  let s = input;
+  const cuts = [' (', ';', ':'].map((m) => s.indexOf(m)).filter((i) => i >= 0);
+  if (cuts.length) s = s.slice(0, Math.min(...cuts));
+  s = s.trim().replace(/[,.]+$/, '').trim();
+  // "WHO-cited" after a comma says who quotes the study, not who made it.
+  s = s.replace(/,\s*WHO-cited(?=\s*(,|$))/g, '').trim();
+  for (const [re, word] of SOURCE_WORDS) s = s.replace(re, word);
+  if (s.length > SOURCE_MAX) {
+    const at = s.lastIndexOf(',', SOURCE_MAX);
+    if (at > 0) s = s.slice(0, at).trim();
+  }
+  return s || input;
+}
+
+// A row counted as worldwide whose own source line says no global figure is
+// published (it starts "No ", as the data writes it).
+export const NO_PUBLISHED_COUNT = 'Deaths: an estimate. No worldwide count is published.';
+
 export function plainSource(disease) {
-  return ringGroup(disease) === GROUP.GLOBAL
-    ? 'Deaths: ' + disease.mortalitySource
-    : 'No worldwide death count.';
+  if (ringGroup(disease) !== GROUP.GLOBAL) return 'No worldwide death count.';
+  const name = sourceName(disease.mortalitySource);
+  return name.startsWith('No ') ? NO_PUBLISHED_COUNT : 'Deaths: ' + name;
 }
