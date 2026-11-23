@@ -41,6 +41,13 @@ export default function AdaptiveDpr() {
   const sinceChange = useRef(0);
   const sinceStats = useRef(0);
   const sentLevelRef = useRef(0);    // the last level written to the store
+  const evidenceRef = useRef(null);  // countsAsEvidence's argument, reused every frame
+  if (evidenceRef.current === null) {
+    evidenceRef.current = {
+      visible: true, introStarted: false, sinceMountSec: 0, sinceChangeSec: 0, deltaSec: 0,
+      hitchSec: GOVERNOR.hitchSec,
+    };
+  }
 
   useFrame((state, delta) => {
     const governor = governorRef.current;
@@ -66,21 +73,22 @@ export default function AdaptiveDpr() {
       level = FLAGS.level;
       load.locked = true;
     } else {
-      const valid = countsAsEvidence({
-        visible: typeof document === 'undefined' || document.visibilityState === 'visible',
-        introStarted: useStore.getState().introStarted,
-        sinceMountSec: sinceMount.current,
-        sinceChangeSec: sinceChange.current,
-        deltaSec: delta,
-        hitchSec: GOVERNOR.hitchSec,
-      });
+      // One evidence record per component, filled in place: no object per frame.
+      const ev = evidenceRef.current;
+      ev.visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+      ev.introStarted = useStore.getState().introStarted;
+      ev.sinceMountSec = sinceMount.current;
+      ev.sinceChangeSec = sinceChange.current;
+      ev.deltaSec = delta;
+      const valid = countsAsEvidence(ev);
       governor.sample(delta, valid);
-      const g = governor.state();
-      level = g.level;
+      // Scalar getters: the frame loop allocates nothing for the governor.
+      level = governor.level();
       // A display capped below the budget: the governor gave the quality back
-      // (level 0) and counts no more. The return is one more change of the
-      // applied ratio, handled below like any other.
-      load.capped = g.capped;
+      // (level 0), re-checks that once, then counts no more. The return (and
+      // a misjudged return undone) is one more change of the applied ratio,
+      // handled below like any other.
+      load.capped = governor.capped();
     }
     load.level = level;
     // The store hears of a level only when it changes; the first frame counts
@@ -137,13 +145,10 @@ export default function AdaptiveDpr() {
 
 // The governor's own state, mirrored onto the shared refs for the harness
 // (tools/verify-dpr.mjs prints it). The published record is mutated in place
-// so the harness holds one stable object.
+// (its meanAt array too, after the first frame) so the harness holds one
+// stable object and the frame loop allocates nothing.
 function publish(governor, dpr) {
-  const g = governor.state();
   const out = sceneRefs.dprState.governor;
   out.rest = dpr;
-  out.strikes = g.strikes;
-  out.lastMeanMs = g.lastMeanMs;
-  out.capped = g.capped;
-  out.meanAt = g.meanAt;
+  governor.publishInto(out);
 }

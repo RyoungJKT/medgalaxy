@@ -13,12 +13,17 @@
 //     over budget whatever the site draws, so giving up quality buys nothing.
 //     The governor keeps the mean frame time that caused each step
 //     (`meanAt[L]`), and once it reaches `maxLevel` it measures `strikes`
-//     more windows there. If that mean is still over budget and not shorter
-//     than `gain` times `meanAt[0]`, the level returns to 0, `capped` turns
-//     true and the governor never counts again this session. Otherwise the
-//     level stays at `maxLevel` for good. Either way the top level is decided
-//     once and then nothing is counted, so the return can happen at most once
-//     and the picture cannot hunt;
+//     more windows there. If that mean is over budget and more than `gain`
+//     times `meanAt[0]`, the level returns to 0 and `capped` turns true;
+//     otherwise the level stays at `maxLevel` for good. The return is checked
+//     once: `strikes` more windows at level 0 give `meanBack`, and if
+//     `meanBack * gain` is more than `meanAt[maxLevel]` (full quality is now
+//     clearly slower than the lowest level was, as when level 0 was first
+//     measured on a lighter scene), the level goes back to `maxLevel`,
+//     `capped` turns false, and the governor stops for good. Otherwise it
+//     stops for good at level 0 with `capped` true. So a session sees at most
+//     four changes of level, the fourth only when the return was misjudged,
+//     and after that nothing is counted, so the picture cannot hunt;
 //   - it only counts frames the caller marks valid (page visible, story
 //     begun, not just after a change, see countsAsEvidence), so the landing
 //     card, a hidden tab and the frame that reallocated the buffer are
@@ -29,6 +34,10 @@
 // A hitch (a tab switch, a long GC, a stalled main thread) is not evidence
 // about the cost of a frame, so a frame longer than `hitchSec` throws the
 // window it lands in away rather than counting it.
+//
+// The frame loop reads it through level(), capped() and publishInto(out),
+// which allocate nothing; state() builds a fresh record for tests and the
+// harness.
 export function createLoadGovernor({
   maxLevel = 2,
   budgetMs = 1000 / 55,
@@ -47,20 +56,23 @@ export function createLoadGovernor({
   // The mean frame time measured at each level: for L < maxLevel, the strike
   // windows that stepped it up; for maxLevel, the confirming windows.
   const meanAt = new Array(maxLevel + 1).fill(null);
+  let meanBack = null;   // level 0 again, measured after the return
   let capped = false;
-  // True once nothing is left to decide: the top level has been confirmed
-  // (kept, or given back as capped), or maxLevel is 0.
-  let done = maxLevel <= 0;
+  // 'climb' (raising on evidence), 'confirm' (measuring maxLevel), 'recheck'
+  // (measuring level 0 after the return), 'done' (nothing is counted again).
+  // With maxLevel 0 there is nothing to give up, so it is done from the start.
+  let phase = maxLevel <= 0 ? 'done' : 'climb';
 
   const discard = () => { accSec = 0; frames = 0; };
   const clearRun = () => { strikeCount = 0; strikeSumMs = 0; };
 
   return {
     // One frame. Returns the new level on the frame it changes (0 when a
-    // capped display gives its quality back), null otherwise.
+    // capped display gives its quality back, maxLevel when the re-check
+    // undoes a misjudged return), null otherwise.
     sample(deltaSec, valid) {
       // Decided: one comparison per frame from here on.
-      if (done) return null;
+      if (phase === 'done') return null;
       if (!valid || !(deltaSec > 0) || deltaSec > hitchSec) { discard(); return null; }
 
       accSec += deltaSec;
@@ -70,19 +82,32 @@ export function createLoadGovernor({
       lastMeanMs = (accSec * 1000) / frames;
       discard();
 
-      if (level >= maxLevel) {
-        // Confirming the top level: `strikes` valid windows, over budget or not.
+      if (phase === 'confirm' || phase === 'recheck') {
+        // `strikes` valid windows, over budget or not.
         strikeCount += 1;
         strikeSumMs += lastMeanMs;
         if (strikeCount < strikeLimit) return null;
         const mean = strikeSumMs / strikeCount;
-        meanAt[maxLevel] = mean;
         clearRun();
-        done = true;
-        if (mean > budgetMs && meanAt[0] != null && mean > gain * meanAt[0]) {
-          // Giving up quality did not shorten the frame: the display is capped.
-          capped = true;
-          level = 0;
+        if (phase === 'confirm') {
+          meanAt[maxLevel] = mean;
+          if (mean > budgetMs && meanAt[0] != null && mean > gain * meanAt[0]) {
+            // Giving up quality did not shorten the frame: the display is capped.
+            capped = true;
+            level = 0;
+            phase = 'recheck';
+            return level;
+          }
+          phase = 'done';
+          return null;
+        }
+        meanBack = mean;
+        phase = 'done';
+        if (meanBack * gain > meanAt[maxLevel]) {
+          // Full quality is clearly slower than the lowest level was: the
+          // return was misjudged, and giving up quality had helped after all.
+          capped = false;
+          level = maxLevel;
           return level;
         }
         return null;
@@ -95,6 +120,7 @@ export function createLoadGovernor({
           meanAt[level] = strikeSumMs / strikeCount;
           clearRun();
           level = Math.min(maxLevel, level + 1);
+          if (level >= maxLevel) phase = 'confirm';
           return level;
         }
         return null;
@@ -104,13 +130,29 @@ export function createLoadGovernor({
       return null;
     },
 
-    // Throws away the half-built window and the strikes (or the confirming
-    // windows), never the level, `meanAt` or `capped`. AdaptiveDpr calls this
-    // on every change of the applied ratio, so the switch frame (a buffer
-    // reallocation) never counts against the machine.
+    // Throws away the half-built window and the strikes (or the confirming or
+    // re-check windows), never the level, `meanAt`, `meanBack` or `capped`.
+    // AdaptiveDpr calls this on every change of the applied ratio, so the
+    // switch frame (a buffer reallocation) never counts against the machine.
     reset() { discard(); clearRun(); },
 
-    state() { return { level, strikes: strikeCount, lastMeanMs, capped, meanAt: meanAt.slice() }; },
+    // Frame-loop reads: scalars, no allocation.
+    level() { return level; },
+    capped() { return capped; },
+    // Writes the governor's record into a caller-owned object. `out.meanAt`
+    // is allocated once (when it is not yet an array of the right length) and
+    // copied into in place after that.
+    publishInto(out) {
+      out.strikes = strikeCount;
+      out.lastMeanMs = lastMeanMs;
+      out.capped = capped;
+      out.meanBack = meanBack;
+      if (!Array.isArray(out.meanAt) || out.meanAt.length !== meanAt.length) out.meanAt = meanAt.slice();
+      else for (let i = 0; i < meanAt.length; i++) out.meanAt[i] = meanAt[i];
+    },
+
+    // A fresh record, for tests and the harness (allocates).
+    state() { return { level, strikes: strikeCount, lastMeanMs, capped, meanAt: meanAt.slice(), meanBack }; },
   };
 }
 

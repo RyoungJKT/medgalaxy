@@ -59,7 +59,9 @@
 //      particles, the animated sphere surface, the pixel ratio and the effect
 //      chain's buffer are all back at their level 0 values. That return is a
 //      third ratio switch on that page; the "at most two" and "0 switches"
-//      bounds above are about un-capped runs and keep their values.
+//      bounds above are about un-capped runs and keep their values. Three
+//      windows plus 2 s after the return the one re-check of the return has
+//      run (meanBack printed) and the level is still 0, capped true.
 //   The un-capped blocks above also assert load.capped is never true.
 // Run through the server wrapper:
 //   node tools/with-server.mjs --port 5283 -- tools/verify-dpr.mjs [--headed] [--fps]
@@ -619,7 +621,7 @@ const lastFrame = () => page.evaluate(() => {
       drawn: sc.particles ? sc.particles.drawn : null, uAnimate: ua,
       canvas: cv ? [cv.width, cv.height] : null, composer: ib ? [ib.width, ib.height] : null,
       fps: sc.frame.fps, switches: sc.dprState.switches, store: window._store.getState().loadLevel,
-      meanAt: sc.dprState.governor.meanAt,
+      meanAt: sc.dprState.governor.meanAt, meanBack: sc.dprState.governor.meanBack,
     };
   });
   const at0 = await read(); // level 0, before the click
@@ -631,19 +633,19 @@ const lastFrame = () => page.evaluate(() => {
   let back = null;
   let reached2 = false;
   const seen = {};
-  const tStepFor = {};
-  let tStep = tClick;
+  let tStep = tClick; // when the latest step was seen
   while (Date.now() - tClick < 30000) {
     r = await read();
     const sec = (Date.now() - tClick) / 1000;
     if (r.level !== prev) {
       steps.push({ sec: +sec.toFixed(1), from: prev, to: r.level, fps: Math.round(r.fps), capped: r.capped });
       prev = r.level;
+      tStep = Date.now();
     }
-    // What each level gives up, read once it has settled (the buffer switch
-    // and the particle count follow the level on the next frames).
-    if (r.level !== 0 && !seen[r.level] && Date.now() - (steps.length ? tStep : tClick) > 600) seen[r.level] = r;
-    if (steps.length && steps[steps.length - 1].to === r.level && !tStepFor[r.level]) { tStepFor[r.level] = Date.now(); tStep = tStepFor[r.level]; }
+    // What each level gives up, read once it has settled 600 ms after its
+    // step (the buffer switch and the particle count follow the level on the
+    // next frames).
+    if (r.level !== 0 && !seen[r.level] && steps.length && Date.now() - tStep > 600) seen[r.level] = r;
     if (r.level === 2) reached2 = true;
     if (reached2 && r.level === 0) { back = { sec, r }; break; }
     await wait(100);
@@ -665,7 +667,16 @@ const lastFrame = () => page.evaluate(() => {
     const after = await read();
     console.log(`capped display, back at level 0: ${JSON.stringify(after)}`);
     if (!after.capped) fail.push('capped display: load.capped is not true after the return to 0');
-    await wait(10000);
+    // The re-check: `strikes` (3) more windows of 1 s at level 0, after the
+    // 0.5 s settle of the switch. Read 3 windows plus 2 s after the return,
+    // when it has run: a capped display stays at 0 with capped true.
+    await wait(4000);
+    const rechecked = await read();
+    console.log(`capped display, after the re-check (${((Date.now() - tClick) / 1000 - back.sec).toFixed(1)} s after the return): level ${rechecked.level}, capped ${rechecked.capped}, meanBack ${rechecked.meanBack == null ? 'null' : rechecked.meanBack.toFixed(2)} ms, meanAt ${JSON.stringify(rechecked.meanAt)}`);
+    if (rechecked.level !== 0) fail.push(`capped display: the re-check left level ${rechecked.level}, not 0 (meanBack ${rechecked.meanBack}, meanAt ${JSON.stringify(rechecked.meanAt)})`);
+    if (!rechecked.capped) fail.push('capped display: load.capped was not true after the re-check');
+    if (rechecked.meanBack == null) fail.push('capped display: the re-check had not run (meanBack null) 3 windows plus 2 s after the return');
+    await wait(6000);
     const later = await read();
     console.log(`capped display, ten seconds later: ${JSON.stringify(later)}`);
     if (later.level !== 0) fail.push(`capped display: the level was ${later.level} ten seconds after the return, not 0`);
@@ -677,6 +688,7 @@ const lastFrame = () => page.evaluate(() => {
     if (!later.canvas || later.canvas.join('x') !== at0.canvas.join('x')) fail.push(`capped display: canvas ${later.canvas}, not ${at0.canvas}`);
     if (!later.composer || !at0.composer || later.composer.join('x') !== at0.composer.join('x')) fail.push(`capped display: composer input buffer ${later.composer}, not ${at0.composer}`);
     if (later.switches > 3) fail.push(`capped display: ${later.switches} pixel ratio switches (expected at most 3: down, down, back)`);
+    if (later.meanBack !== rechecked.meanBack) fail.push(`capped display: meanBack changed after the re-check (${rechecked.meanBack} then ${later.meanBack})`);
   }
   await ctx.close();
 }

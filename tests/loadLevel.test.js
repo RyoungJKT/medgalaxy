@@ -5,7 +5,9 @@ import { createLoadGovernor, dprForLevel, countsAsEvidence } from '../src/utils/
 // One pixel ratio is applied in every phase (film, tour, rest), and the load
 // level is what lowers it. The governor watches real frame time on every
 // valid frame and raises the level when the machine cannot hold the budget.
-// It only ever raises, and only on sustained evidence. These cases carry over
+// It only raises, on sustained evidence, with one exception: a display capped
+// below the budget, where it gives the quality back once (see the capped
+// cases below) and re-checks that return once. These cases carry over
 // every property the old resting governor (dprGovernor) pinned, now in terms
 // of a level instead of a resting ratio.
 
@@ -28,7 +30,7 @@ const UNDER = 10; // 100 fps, comfortably under it
 describe('load governor', () => {
   it('starts at level 0 with a clean slate', () => {
     const g = createLoadGovernor();
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null], meanBack: null });
   });
 
   it('raises the level by one after three consecutive over-budget windows, not after two', () => {
@@ -68,13 +70,13 @@ describe('load governor', () => {
   it('counts nothing on frames marked invalid', () => {
     const g = createLoadGovernor();
     for (let i = 0; i < 5; i++) feedWindow(g, OVER, false);
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null], meanBack: null });
   });
 
   it('counts nothing on hitch frames, and a hitch discards the window it lands in', () => {
     const g = createLoadGovernor();
     for (let i = 0; i < 20; i++) g.sample(0.3, true); // 0.3 s: a tab switch, not a frame
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null], meanBack: null });
     // Half a window over budget, one hitch, then the other half: no window closes.
     for (let i = 0; i < 25; i++) g.sample(OVER / 1000, true);
     g.sample(0.4, true);
@@ -91,7 +93,7 @@ describe('load governor', () => {
     expect(r).toBe(1);
     const h = createLoadGovernor({ hitchSec: 0.25, windowSec: 1, strikes: 1, budgetMs: 100 });
     for (let i = 0; i < 8; i++) h.sample(0.2500001, true);
-    expect(h.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
+    expect(h.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null], meanBack: null });
   });
 
   it('a frame with valid = false discards the window it lands in', () => {
@@ -137,7 +139,7 @@ describe('load governor', () => {
     // With maxLevel 0 there is no step to measure and nothing to give back.
     const g = createLoadGovernor({ maxLevel: 0 });
     for (let i = 0; i < 6; i++) feedWindow(g, OVER);
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null] });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null], meanBack: null });
   });
 
   it('reset() discards a half-built window and the strikes with it, but never the level', () => {
@@ -215,13 +217,20 @@ describe('dprForLevel', () => {
 // A browser capped at 30 frames a second, or a 50 Hz panel, is over the
 // 1000/55 ms budget whatever the site draws. The governor keeps the mean frame
 // time that caused each step, measures the top level, and when giving up
-// quality did not shorten the frame it returns to level 0 once, for good.
+// quality did not shorten the frame it returns to level 0 once. It then
+// re-checks that return once: if full quality is clearly slower than the
+// lowest level was, it goes back to the lowest level for good.
 
 // Feeds `seconds` of frames. The frame length at each frame follows the
-// governor's own level: `ms` is an array indexed by level (or one number).
+// governor's own level: `ms` is an array indexed by level, one number, or a
+// function (level, returned) where `returned` is true once the governor has
+// given the quality back (it reported 0 after a step).
 // Returns every non-null value sample() reported, in order.
 const feed = (g, ms, seconds, { valid = true } = {}) => {
-  const at = (lv) => (Array.isArray(ms) ? ms[Math.min(lv, ms.length - 1)] : ms);
+  const at = (lv) => {
+    if (typeof ms === 'function') return ms(lv, g.state().capped || g.state().meanBack != null);
+    return Array.isArray(ms) ? ms[Math.min(lv, ms.length - 1)] : ms;
+  };
   const out = [];
   let t = 0;
   while (t < seconds) {
@@ -236,17 +245,96 @@ const feed = (g, ms, seconds, { valid = true } = {}) => {
 describe('load governor on a capped display', () => {
   it('capped at 30: steps to 1, to 2, then back to 0 once, and never counts again', () => {
     const g = createLoadGovernor();
-    const steps = feed(g, 33.3, 15);
+    const steps = feed(g, 33.3, 10);
     expect(steps).toEqual([1, 2, 0]);
     expect(g.state().level).toBe(0);
     expect(g.state().capped).toBe(true);
     expect(g.state().meanAt[0]).toBeCloseTo(33.3, 1);
     expect(g.state().meanAt[2]).toBeCloseTo(33.3, 1);
+    // The re-check: three more windows at level 0, still 33.3 ms.
+    expect(g.state().meanBack).toBe(null);
+    expect(feed(g, 33.3, 3.2)).toEqual([]);
+    expect(g.state().meanBack).toBeCloseTo(33.3, 1);
+    expect(g.state().level).toBe(0);
+    expect(g.state().capped).toBe(true);
     const later = feed(g, 33.3, 60);
     expect(later).toEqual([]);
     expect(g.state().level).toBe(0);
     expect(g.state().capped).toBe(true);
     expect([...steps, ...later].filter((r) => r === 0)).toHaveLength(1);
+    expect(steps.length + later.length).toBe(3);
+  });
+
+  it('a misjudged slow machine: the return is re-checked and goes back to level 2 for good', () => {
+    // 20 ms at level 0 on the light scene, 20 at 1, 19 at 2 (so the return
+    // happens: 19 is over budget and over 0.9 times 20), then 30 ms at full
+    // quality once the heavier scene is drawn after the return.
+    const ms = (lv, returned) => (returned ? [30, 30, 19][lv] : [20, 20, 19][lv]);
+    const g = createLoadGovernor();
+    const steps = feed(g, ms, 20);
+    expect(steps).toEqual([1, 2, 0, 2]);
+    expect(g.state().level).toBe(2);
+    expect(g.state().capped).toBe(false);
+    expect(g.state().meanBack).toBeCloseTo(30, 1);
+    expect(feed(g, ms, 60)).toEqual([]);
+    expect(g.state().level).toBe(2);
+    expect(g.state().capped).toBe(false);
+  });
+
+  it('a hitch or an invalid frame inside the re-check throws that window away, same outcome', () => {
+    const ms = (lv, returned) => (returned ? [30, 30, 19][lv] : [20, 20, 19][lv]);
+    for (const spoil of ['hitch', 'invalid']) {
+      const g = createLoadGovernor();
+      expect(feed(g, ms, 9.5)).toEqual([1, 2, 0]);
+      feed(g, ms, 0.5);
+      if (spoil === 'hitch') expect(g.sample(0.3, true)).toBe(null);
+      else expect(g.sample(0.03, false)).toBe(null);
+      expect(feed(g, ms, 2.05)).toEqual([]);
+      expect(g.state().level).toBe(0);
+      expect(g.state().meanBack).toBe(null);
+      expect(feed(g, ms, 2)).toEqual([2]);
+      expect(g.state().capped).toBe(false);
+    }
+  });
+
+  it('reset() during the re-check keeps meanAt and the outcome', () => {
+    const ms = (lv, returned) => (returned ? [30, 30, 19][lv] : [20, 20, 19][lv]);
+    const g = createLoadGovernor();
+    expect(feed(g, ms, 9.5)).toEqual([1, 2, 0]);
+    feed(g, ms, 1.5);
+    const before = g.state().meanAt;
+    g.reset();
+    expect(g.state().meanAt).toEqual(before);
+    expect(g.state().capped).toBe(true);
+    expect(g.state().meanBack).toBe(null);
+    expect(feed(g, ms, 4)).toEqual([2]);
+    expect(g.state().capped).toBe(false);
+    // The capped case through a reset in the re-check stays at 0.
+    const c = createLoadGovernor();
+    expect(feed(c, 33.3, 10)).toEqual([1, 2, 0]);
+    feed(c, 33.3, 1.5);
+    c.reset();
+    expect(feed(c, 33.3, 64)).toEqual([]);
+    expect(c.state().level).toBe(0);
+    expect(c.state().capped).toBe(true);
+    expect(c.state().meanBack).toBeCloseTo(33.3, 1);
+  });
+
+  it('frame-loop getters read the state without building it', () => {
+    const g = createLoadGovernor();
+    feed(g, 33.3, 15);
+    expect(g.level()).toBe(g.state().level);
+    expect(g.capped()).toBe(true);
+    const out = { rest: 1, strikes: 9, lastMeanMs: null, capped: false, meanAt: null, meanBack: null };
+    g.publishInto(out);
+    const arr = out.meanAt;
+    expect(arr).toEqual(g.state().meanAt);
+    expect(out.capped).toBe(true);
+    expect(out.strikes).toBe(g.state().strikes);
+    expect(out.lastMeanMs).toBe(g.state().lastMeanMs);
+    expect(out.meanBack).toBe(g.state().meanBack);
+    g.publishInto(out);
+    expect(out.meanAt).toBe(arr); // the same array, copied into in place
   });
 
   it('a 50 Hz panel: 20 ms throughout comes back to 0, capped', () => {
