@@ -3,7 +3,7 @@ import { useThree, useFrame } from '@react-three/fiber';
 import useStore from '../store';
 import { CFG } from '../utils/tiers';
 import { sceneRefs } from '../sceneRefs';
-import { createLoadGovernor, dprForLevel } from '../utils/loadLevel';
+import { createLoadGovernor, dprForLevel, countsAsEvidence } from '../utils/loadLevel';
 import { createFrameStats } from '../utils/frameStats';
 import { FLAGS } from '../utils/urlFlags';
 
@@ -21,8 +21,6 @@ import { FLAGS } from '../utils/urlFlags';
 // The start ratio is the display's own, capped by the tier, read again every
 // frame, so a move between a Retina panel and a 1x monitor is followed.
 const GOVERNOR = { hitchSec: 0.25 };
-const MOUNT_SETTLE_SEC = 1;   // no evidence in the first second after mount
-const CHANGE_SETTLE_SEC = 0.5; // nor in the half second after a change
 const STATS_EVERY_SEC = 1;
 
 const readStart = () => Math.min(
@@ -68,13 +66,21 @@ export default function AdaptiveDpr() {
       level = FLAGS.level;
       load.locked = true;
     } else {
-      const valid = (typeof document === 'undefined' || document.visibilityState === 'visible')
-        && useStore.getState().introStarted
-        && sinceMount.current >= MOUNT_SETTLE_SEC
-        && sinceChange.current >= CHANGE_SETTLE_SEC
-        && delta <= GOVERNOR.hitchSec;
+      const valid = countsAsEvidence({
+        visible: typeof document === 'undefined' || document.visibilityState === 'visible',
+        introStarted: useStore.getState().introStarted,
+        sinceMountSec: sinceMount.current,
+        sinceChangeSec: sinceChange.current,
+        deltaSec: delta,
+        hitchSec: GOVERNOR.hitchSec,
+      });
       governor.sample(delta, valid);
-      level = governor.state().level;
+      const g = governor.state();
+      level = g.level;
+      // A display capped below the budget: the governor gave the quality back
+      // (level 0) and counts no more. The return is one more change of the
+      // applied ratio, handled below like any other.
+      load.capped = g.capped;
     }
     load.level = level;
     // The store hears of a level only when it changes; the first frame counts
@@ -138,4 +144,6 @@ function publish(governor, dpr) {
   out.rest = dpr;
   out.strikes = g.strikes;
   out.lastMeanMs = g.lastMeanMs;
+  out.capped = g.capped;
+  out.meanAt = g.meanAt;
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createLoadGovernor, dprForLevel } from '../src/utils/loadLevel';
+import { createLoadGovernor, dprForLevel, countsAsEvidence } from '../src/utils/loadLevel';
 
 // ─── The load level is measured, not assumed ────────────────────────────────
 // One pixel ratio is applied in every phase (film, tour, rest), and the load
@@ -28,7 +28,7 @@ const UNDER = 10; // 100 fps, comfortably under it
 describe('load governor', () => {
   it('starts at level 0 with a clean slate', () => {
     const g = createLoadGovernor();
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
   });
 
   it('raises the level by one after three consecutive over-budget windows, not after two', () => {
@@ -68,13 +68,13 @@ describe('load governor', () => {
   it('counts nothing on frames marked invalid', () => {
     const g = createLoadGovernor();
     for (let i = 0; i < 5; i++) feedWindow(g, OVER, false);
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
   });
 
   it('counts nothing on hitch frames, and a hitch discards the window it lands in', () => {
     const g = createLoadGovernor();
     for (let i = 0; i < 20; i++) g.sample(0.3, true); // 0.3 s: a tab switch, not a frame
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
     // Half a window over budget, one hitch, then the other half: no window closes.
     for (let i = 0; i < 25; i++) g.sample(OVER / 1000, true);
     g.sample(0.4, true);
@@ -91,7 +91,7 @@ describe('load governor', () => {
     expect(r).toBe(1);
     const h = createLoadGovernor({ hitchSec: 0.25, windowSec: 1, strikes: 1, budgetMs: 100 });
     for (let i = 0; i < 8; i++) h.sample(0.2500001, true);
-    expect(h.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null });
+    expect(h.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null, null, null] });
   });
 
   it('a frame with valid = false discards the window it lands in', () => {
@@ -104,12 +104,16 @@ describe('load governor', () => {
   });
 
   it('never passes maxLevel', () => {
+    // The same frame time at every level is the capped case (it returns to 0
+    // after the confirming windows), so the bound is read on every window.
     const g = createLoadGovernor();
-    for (let i = 0; i < 12; i++) feedWindow(g, OVER);
-    expect(g.state().level).toBe(2);
+    let top = 0;
+    for (let i = 0; i < 12; i++) { feedWindow(g, OVER); top = Math.max(top, g.state().level); }
+    expect(top).toBe(2);
     const one = createLoadGovernor({ maxLevel: 1 });
-    for (let i = 0; i < 12; i++) feedWindow(one, OVER);
-    expect(one.state().level).toBe(1);
+    top = 0;
+    for (let i = 0; i < 12; i++) { feedWindow(one, OVER); top = Math.max(top, one.state().level); }
+    expect(top).toBe(1);
   });
 
   it('steps one level at a time, three windows apart', () => {
@@ -130,9 +134,10 @@ describe('load governor', () => {
   });
 
   it('is inert once it sits on maxLevel', () => {
+    // With maxLevel 0 there is no step to measure and nothing to give back.
     const g = createLoadGovernor({ maxLevel: 0 });
     for (let i = 0; i < 6; i++) feedWindow(g, OVER);
-    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null });
+    expect(g.state()).toEqual({ level: 0, strikes: 0, lastMeanMs: null, capped: false, meanAt: [null] });
   });
 
   it('reset() discards a half-built window and the strikes with it, but never the level', () => {
@@ -163,8 +168,11 @@ describe('load governor', () => {
     let r = null;
     for (let i = 0; i < 52; i++) r = g.sample(UNDER / 1000, true) ?? r;
     expect(r).toBe(1);
+    // maxLevel, and the frame did not shorten (10 ms at both levels, over 8):
+    // one confirming window returns the level to 0, for good.
     for (let i = 0; i < 4; i++) feedWindow(g, UNDER);
-    expect(g.state().level).toBe(1); // maxLevel, and inert from here
+    expect(g.state().level).toBe(0);
+    expect(g.state().capped).toBe(true);
   });
 
   // Review Focus 3: the start of the visit (the landing card, a hidden tab,
@@ -200,5 +208,141 @@ describe('dprForLevel', () => {
     for (let i = 0; i < 6; i++) feedWindow(g, OVER);
     expect(g.state().level).toBe(2);
     expect(dprForLevel(1, g.state().level)).toBe(1);
+  });
+});
+
+// ─── A capped display must not cost quality ─────────────────────────────────
+// A browser capped at 30 frames a second, or a 50 Hz panel, is over the
+// 1000/55 ms budget whatever the site draws. The governor keeps the mean frame
+// time that caused each step, measures the top level, and when giving up
+// quality did not shorten the frame it returns to level 0 once, for good.
+
+// Feeds `seconds` of frames. The frame length at each frame follows the
+// governor's own level: `ms` is an array indexed by level (or one number).
+// Returns every non-null value sample() reported, in order.
+const feed = (g, ms, seconds, { valid = true } = {}) => {
+  const at = (lv) => (Array.isArray(ms) ? ms[Math.min(lv, ms.length - 1)] : ms);
+  const out = [];
+  let t = 0;
+  while (t < seconds) {
+    const d = at(g.state().level);
+    const r = g.sample(d / 1000, valid);
+    if (r != null) out.push(r);
+    t += d / 1000;
+  }
+  return out;
+};
+
+describe('load governor on a capped display', () => {
+  it('capped at 30: steps to 1, to 2, then back to 0 once, and never counts again', () => {
+    const g = createLoadGovernor();
+    const steps = feed(g, 33.3, 15);
+    expect(steps).toEqual([1, 2, 0]);
+    expect(g.state().level).toBe(0);
+    expect(g.state().capped).toBe(true);
+    expect(g.state().meanAt[0]).toBeCloseTo(33.3, 1);
+    expect(g.state().meanAt[2]).toBeCloseTo(33.3, 1);
+    const later = feed(g, 33.3, 60);
+    expect(later).toEqual([]);
+    expect(g.state().level).toBe(0);
+    expect(g.state().capped).toBe(true);
+    expect([...steps, ...later].filter((r) => r === 0)).toHaveLength(1);
+  });
+
+  it('a 50 Hz panel: 20 ms throughout comes back to 0, capped', () => {
+    const g = createLoadGovernor();
+    const steps = feed(g, 20, 15);
+    expect(steps).toEqual([1, 2, 0]);
+    expect(g.state().capped).toBe(true);
+    expect(feed(g, 20, 60)).toEqual([]);
+    expect(g.state().level).toBe(0);
+  });
+
+  it('a slow machine (25, 21, 17 ms) ends at level 2, not capped', () => {
+    const g = createLoadGovernor();
+    expect(feed(g, [25, 21, 17], 15)).toEqual([1, 2]);
+    expect(g.state().level).toBe(2);
+    expect(g.state().capped).toBe(false);
+    expect(g.state().meanAt[0]).toBeCloseTo(25, 1);
+    expect(g.state().meanAt[1]).toBeCloseTo(21, 1);
+    expect(g.state().meanAt[2]).toBeCloseTo(17, 1);
+    expect(feed(g, [25, 21, 17], 60)).toEqual([]);
+    expect(g.state().level).toBe(2);
+  });
+
+  it('slow and still over budget but shorter (40, 37, 34 ms) ends at level 2, not capped', () => {
+    const g = createLoadGovernor();
+    expect(feed(g, [40, 37, 34], 20)).toEqual([1, 2]);
+    expect(g.state().level).toBe(2);
+    expect(g.state().capped).toBe(false);
+    // 34 is over the budget but under 0.9 times 40.
+    expect(g.state().meanAt[2]).toBeCloseTo(34, 1);
+    expect(feed(g, [40, 37, 34], 60)).toEqual([]);
+    expect(g.state().level).toBe(2);
+  });
+
+  it('locked to every second refresh (33.3, 33.3, then 16.7 ms) ends at level 2, not capped', () => {
+    const g = createLoadGovernor();
+    expect(feed(g, [33.3, 33.3, 16.7], 20)).toEqual([1, 2]);
+    expect(g.state().level).toBe(2);
+    expect(g.state().capped).toBe(false);
+    expect(feed(g, [33.3, 33.3, 16.7], 60)).toEqual([]);
+  });
+
+  it('settles at level 1 (19, then 17 ms): stays at 1 and never measures level 2', () => {
+    const g = createLoadGovernor();
+    expect(feed(g, [19, 17], 30)).toEqual([1]);
+    expect(g.state().level).toBe(1);
+    expect(g.state().capped).toBe(false);
+    expect(g.state().meanAt[2]).toBe(null);
+  });
+
+  it('a hitch or an invalid frame inside the confirming windows throws that window away, same outcome', () => {
+    for (const spoil of ['hitch', 'invalid']) {
+      const g = createLoadGovernor();
+      expect(feed(g, 33.3, 6.5)).toEqual([1, 2]);
+      // Half a confirming window, then the spoiled frame: that window is gone.
+      feed(g, 33.3, 0.5);
+      if (spoil === 'hitch') expect(g.sample(0.3, true)).toBe(null);
+      else expect(g.sample(0.0333, false)).toBe(null);
+      // Two full windows are not yet three confirming windows.
+      expect(feed(g, 33.3, 2.05)).toEqual([]);
+      expect(g.state().level).toBe(2);
+      expect(g.state().meanAt[2]).toBe(null);
+      expect(feed(g, 33.3, 2)).toEqual([0]);
+      expect(g.state().capped).toBe(true);
+    }
+  });
+
+  it('reset() between the second step and the confirmation keeps meanAt[0]; the capped case still returns to 0', () => {
+    const g = createLoadGovernor();
+    expect(feed(g, 33.3, 6.5)).toEqual([1, 2]);
+    const m0 = g.state().meanAt[0];
+    expect(m0).toBeCloseTo(33.3, 1);
+    g.reset();
+    expect(g.state().meanAt[0]).toBe(m0);
+    expect(g.state().capped).toBe(false);
+    expect(feed(g, 33.3, 5)).toEqual([0]);
+    expect(g.state().capped).toBe(true);
+    // reset() after the return drops neither capped nor meanAt.
+    g.reset();
+    expect(g.state().capped).toBe(true);
+    expect(g.state().meanAt[0]).toBe(m0);
+    expect(feed(g, 33.3, 10)).toEqual([]);
+  });
+});
+
+describe('countsAsEvidence', () => {
+  const ok = { visible: true, introStarted: true, sinceMountSec: 1, sinceChangeSec: 0.5, deltaSec: 1 / 60, hitchSec: 0.25 };
+  it('is true with all five conditions met', () => {
+    expect(countsAsEvidence(ok)).toBe(true);
+    expect(countsAsEvidence({ ...ok, deltaSec: 0.25 })).toBe(true);
+  });
+  it('is false with each one broken in turn', () => {
+    expect(countsAsEvidence({ ...ok, visible: false })).toBe(false);
+    expect(countsAsEvidence({ ...ok, introStarted: false })).toBe(false);
+    expect(countsAsEvidence({ ...ok, sinceMountSec: 0.99 })).toBe(false);
+    expect(countsAsEvidence({ ...ok, sinceChangeSec: 0.49 })).toBe(false);
+    expect(countsAsEvidence({ ...ok, deltaSec: 0.26 })).toBe(false);
   });
 });

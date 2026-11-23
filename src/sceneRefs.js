@@ -75,14 +75,19 @@ export const sceneRefs = {
   // pixel ratio AdaptiveDpr applies. Since Task 3 (2026-11-22 plan) there is
   // one ratio in every phase, so `current` and `rest` both hold it; `switches`
   // counts its changes this session; `governor` mirrors the load governor as
-  // `{ rest: applied ratio, strikes, lastMeanMs }` (src/utils/loadLevel.js).
-  dprState: { current: 1, rest: 1, switches: 0, governor: { rest: 1, strikes: 0, lastMeanMs: null } },
+  // `{ rest: applied ratio, strikes, lastMeanMs, capped, meanAt }`
+  // (src/utils/loadLevel.js).
+  dprState: { current: 1, rest: 1, switches: 0, governor: { rest: 1, strikes: 0, lastMeanMs: null, capped: false, meanAt: null } },
   // Read by the harness: the DepthOfField bokehScale PostFX applied this frame.
   postfx: { bokeh: 0 },
   // The load level (src/utils/loadLevel.js), published by AdaptiveDpr every
-  // frame: `level` 0..2 only ever rises within a session, `dpr` is the ratio
-  // it gives (dprForLevel), `locked` is true when ?level=N pinned it.
-  load: { level: 0, dpr: 1, locked: false },
+  // frame: `level` 0..2 only rises within a session, except once on a capped
+  // display, `dpr` is the ratio it gives (dprForLevel), `locked` is true when
+  // ?level=N pinned it. `capped` turns true when the governor found that
+  // giving up quality did not shorten the frame (a browser held to 30 frames
+  // a second, a 50 Hz panel) and returned to level 0 for the session; it
+  // stays false under ?level=N.
+  load: { level: 0, dpr: 1, locked: false, capped: false },
   // Trailing one-second frame statistics, written by AdaptiveDpr once a second.
   frame: { fps: 0, ms: 0, worstMs: 0 },
   // The postprocessing EffectComposer, published by PostFX and read by

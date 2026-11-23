@@ -7,10 +7,11 @@ import { TIER } from '../../utils/tiers';
 // in plain mutable objects, so the line re-reads them once a second.
 export function fpsLine() {
   const f = sceneRefs.frame || { fps: 0, ms: 0, worstMs: 0 };
-  const l = sceneRefs.load || { level: 0 };
+  const l = sceneRefs.load || { level: 0, capped: false };
+  const level = l.level === 0 && l.capped ? 'level 0 (display capped)' : `level ${l.level}`;
   const c = sceneRefs.canvasElement;
   const size = c ? `${c.width} x ${c.height}` : '0 x 0';
-  return `${Math.round(f.fps)} fps · ${f.ms.toFixed(1)} ms · worst ${f.worstMs.toFixed(1)} ms · level ${l.level} · ${size} · ${TIER}`;
+  return `${Math.round(f.fps)} fps · ${f.ms.toFixed(1)} ms · worst ${f.worstMs.toFixed(1)} ms · ${level} · ${size} · ${TIER}`;
 }
 
 export default function FpsMeter() {

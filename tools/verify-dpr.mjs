@@ -51,6 +51,16 @@
 // With --fps the "Beat 2" line is measured during the film (a seek to 6.0
 // right after the click); after the film a seek returns false, so the old
 // placement measured home.
+// Stage 5 (2026-11-23, a capped display must not cost quality):
+//   9. a page whose requestAnimationFrame runs no more often than every 33 ms
+//      (about 29 frames a second, a browser capped at 30), no ?level: after
+//      the click the level reaches 2, returns to 0 within 20 s of the click,
+//      load.capped is true, the level is still 0 ten seconds later, and the
+//      particles, the animated sphere surface, the pixel ratio and the effect
+//      chain's buffer are all back at their level 0 values. That return is a
+//      third ratio switch on that page; the "at most two" and "0 switches"
+//      bounds above are about un-capped runs and keep their values.
+//   The un-capped blocks above also assert load.capped is never true.
 // Run through the server wrapper:
 //   node tools/with-server.mjs --port 5283 -- tools/verify-dpr.mjs [--headed] [--fps]
 import puppeteer from 'puppeteer-core';
@@ -212,6 +222,7 @@ const fail = [];
     fail.push(`${run.composerOffCount} frames had a composer input buffer unlike the canvas (${run.composerOffSample.join('; ')})`);
   }
   if (run.switches !== 0) fail.push(`${run.switches} pixel ratio switches across the film and tour (expected 0; load ${JSON.stringify(run.load)})`);
+  if (run.load.capped) fail.push(`load.capped was true on the un-capped film and tour run (load ${JSON.stringify(run.load)})`);
 }
 
 const rest = await page.evaluate(() => ({
@@ -230,6 +241,7 @@ const rest = await page.evaluate(() => ({
 }));
 console.log('home rest:', JSON.stringify(rest));
 if (rest.dpr !== 1.5 || rest.buffer[0] !== 2160) fail.push(`rest DPR ${rest.dpr}, buffer ${rest.buffer}`);
+if (rest.load.capped) fail.push(`load.capped was true at home rest on the un-capped run (governor ${JSON.stringify(rest.governor)})`);
 
 // A real drag: the user-ownership path (onStart/onEnd, drag.quiet<30) that
 // no plain click reaches, fix round review finding.
@@ -436,8 +448,10 @@ if (bokeh <= 2.5) fail.push(`DOF never racked in (bokeh ${bokeh.toFixed(2)})`);
     restDpr: window.__scene.dprState.rest,
     switches: window.__scene.dprState.switches,
     governor: window.__scene.dprState.governor,
+    capped: window.__scene.load.capped,
   }));
   console.log('manual Time Machine at rest:', JSON.stringify(tmRest));
+  if (tmRest.capped) fail.push('load.capped was true in the manual Time Machine session on the un-capped run');
   if (tmRest.owner !== 'ambient') {
     fail.push(
       `a manual Time Machine session read cameraOwner '${tmRest.owner}', not 'ambient' `
@@ -544,11 +558,127 @@ const lastFrame = () => page.evaluate(() => {
   console.log(`?level=2 load: ${JSON.stringify(lv)} viewport ${r ? `${r[3]}x${r[4]}` : 'none'}`);
   if (lv.canvas[0] !== 1440 || lv.canvas[1] !== 900) fail.push(`?level=2 canvas ${lv.canvas.join('x')}, not 1440x900`);
   if (lv.load.level !== 2) fail.push(`?level=2 gave load.level ${lv.load.level}`);
+  // The pinned path never samples the governor, so it never reports a cap.
+  if (lv.load.capped) fail.push('?level=2 load reported load.capped true');
   if (r && (r[3] !== 1440 || r[4] !== 900)) fail.push(`?level=2 largest viewport ${r[3]}x${r[4]}, not 1440x900`);
   if (!lv.composer) fail.push('?level=2 load has no composer to read');
   else if (lv.composer[0] !== 1440 || lv.composer[1] !== 900) fail.push(`?level=2 composer input buffer ${lv.composer.join('x')}, not 1440x900`);
   if (!lv.withComposer) fail.push('?level=2 load: no probe frame carried a composer reading');
   if (lv.offCount) fail.push(`?level=2 load: ${lv.offCount} of ${lv.withComposer} frames had a composer input buffer unlike the canvas (${lv.offSample.join('; ')})`);
+}
+
+// 9. A capped display (stage 5, 2026-11-23). requestAnimationFrame is wrapped
+// before any page script so callbacks run no more often than every 33 ms:
+// every frame is over the 1000/55 ms budget whatever the site draws. The
+// governor steps to 1 and 2, sees the frame did not shorten, and returns to
+// level 0 once, with load.capped true. A fresh browser context, so the page
+// is a first-time visitor (title, click, film) with no ?level in the address.
+{
+  const CAP = `(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    const caf = window.cancelAnimationFrame.bind(window);
+    let queue = new Map();
+    let nextId = 1;
+    let last = -1e9;
+    let pending = 0;
+    const pump = (t) => {
+      if (t - last < 33) { pending = raf(pump); return; }
+      last = t;
+      pending = 0;
+      const q = queue;
+      queue = new Map();
+      for (const cb of q.values()) cb(t);
+    };
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      queue.set(id, cb);
+      if (!pending) pending = raf(pump);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      queue.delete(id);
+      if (!queue.size && pending) { caf(pending); pending = 0; }
+    };
+  })();`;
+  const ctx = await browser.createBrowserContext();
+  const cp = await ctx.newPage();
+  await cp.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+  await cp.evaluateOnNewDocument(CAP);
+  await cp.goto(URL, { waitUntil: 'networkidle2' });
+  await cp.waitForFunction('window._store !== undefined', { timeout: 15000 });
+  await cp.waitForFunction(() => !!document.querySelector('[data-title-root]'), { timeout: 15000 });
+  await wait(800);
+  const read = () => cp.evaluate(() => {
+    const sc = window.__scene;
+    const cv = sc.canvasElement;
+    const ib = sc.composer && sc.composer.inputBuffer;
+    const mat = sc.instancedMesh && sc.instancedMesh.material;
+    const ua = mat && mat.uniforms && mat.uniforms.uAnimate ? mat.uniforms.uAnimate.value : null;
+    return {
+      level: sc.load.level, capped: !!sc.load.capped, locked: sc.load.locked, dpr: sc.load.dpr,
+      drawn: sc.particles ? sc.particles.drawn : null, uAnimate: ua,
+      canvas: cv ? [cv.width, cv.height] : null, composer: ib ? [ib.width, ib.height] : null,
+      fps: sc.frame.fps, switches: sc.dprState.switches, store: window._store.getState().loadLevel,
+      meanAt: sc.dprState.governor.meanAt,
+    };
+  });
+  const at0 = await read(); // level 0, before the click
+  await cp.mouse.click(720, 450); // the title click: starts the film
+  const tClick = Date.now();
+  const steps = [];
+  let prev = at0.level;
+  let r = at0;
+  let back = null;
+  let reached2 = false;
+  const seen = {};
+  const tStepFor = {};
+  let tStep = tClick;
+  while (Date.now() - tClick < 30000) {
+    r = await read();
+    const sec = (Date.now() - tClick) / 1000;
+    if (r.level !== prev) {
+      steps.push({ sec: +sec.toFixed(1), from: prev, to: r.level, fps: Math.round(r.fps), capped: r.capped });
+      prev = r.level;
+    }
+    // What each level gives up, read once it has settled (the buffer switch
+    // and the particle count follow the level on the next frames).
+    if (r.level !== 0 && !seen[r.level] && Date.now() - (steps.length ? tStep : tClick) > 600) seen[r.level] = r;
+    if (steps.length && steps[steps.length - 1].to === r.level && !tStepFor[r.level]) { tStepFor[r.level] = Date.now(); tStep = tStepFor[r.level]; }
+    if (r.level === 2) reached2 = true;
+    if (reached2 && r.level === 0) { back = { sec, r }; break; }
+    await wait(100);
+  }
+  console.log(`capped display, level 0 before the click: ${JSON.stringify(at0)}`);
+  console.log(`capped display, level steps (seconds after the click): ${steps.map((x) => `${x.from}->${x.to} at ${x.sec} s (${x.fps} fps${x.capped ? ', capped' : ''})`).join(', ') || 'none'}`);
+  for (const lv of [1, 2]) if (seen[lv]) console.log(`capped display, at level ${lv}: ${JSON.stringify(seen[lv])}`);
+  // Level 2 gives up the particles, the animated surface and half the ratio:
+  // the return has something to bring back.
+  if (seen[2] && (seen[2].drawn !== 0 || seen[2].uAnimate !== 0 || seen[2].dpr !== 1)) {
+    fail.push(`capped display: level 2 did not give up its quality (${JSON.stringify(seen[2])})`);
+  }
+  if (!reached2) fail.push(`capped display: the level never reached 2 (steps ${JSON.stringify(steps)}, last ${JSON.stringify(r)})`);
+  if (!back) fail.push(`capped display: the level did not return to 0 within 30 s of the click (steps ${JSON.stringify(steps)}, last ${JSON.stringify(r)})`);
+  else {
+    if (back.sec > 20) fail.push(`capped display: the level returned to 0 only ${back.sec.toFixed(1)} s after the click (bound 20 s)`);
+    // The buffer switch and the particle count follow on the next frames.
+    await wait(1000);
+    const after = await read();
+    console.log(`capped display, back at level 0: ${JSON.stringify(after)}`);
+    if (!after.capped) fail.push('capped display: load.capped is not true after the return to 0');
+    await wait(10000);
+    const later = await read();
+    console.log(`capped display, ten seconds later: ${JSON.stringify(later)}`);
+    if (later.level !== 0) fail.push(`capped display: the level was ${later.level} ten seconds after the return, not 0`);
+    if (!later.capped) fail.push('capped display: load.capped was not true ten seconds after the return');
+    if (later.store !== 0) fail.push(`capped display: the store's loadLevel is ${later.store}, not 0`);
+    if (later.drawn !== at0.drawn) fail.push(`capped display: particles drawn ${later.drawn}, not the ${at0.drawn} drawn at level 0`);
+    if (later.uAnimate !== at0.uAnimate) fail.push(`capped display: uAnimate ${later.uAnimate}, not the ${at0.uAnimate} it had at level 0`);
+    if (later.dpr !== at0.dpr) fail.push(`capped display: pixel ratio ${later.dpr}, not the ${at0.dpr} of level 0`);
+    if (!later.canvas || later.canvas.join('x') !== at0.canvas.join('x')) fail.push(`capped display: canvas ${later.canvas}, not ${at0.canvas}`);
+    if (!later.composer || !at0.composer || later.composer.join('x') !== at0.composer.join('x')) fail.push(`capped display: composer input buffer ${later.composer}, not ${at0.composer}`);
+    if (later.switches > 3) fail.push(`capped display: ${later.switches} pixel ratio switches (expected at most 3: down, down, back)`);
+  }
+  await ctx.close();
 }
 
 await browser.close();
