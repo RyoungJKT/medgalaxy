@@ -15,7 +15,7 @@
 //      ring's radius at 8 angles
 //   (d, e, f and g first turn the camera, at the same distance, to look at
 //   the subject from its own side, so the haze does not decide the result)
-//   e  Heart Failure (dashed): 30 to 70 percent of 96 angles hold line
+//   e  Heart Failure (dashed): 25 to 80 percent of 96 angles hold line
 //   f  Depression: a ring and no visible sphere; a pointer at its centre
 //      hovers Depression
 //   g  Cancer category off: Breast Cancer's line under 8 percent of its full
@@ -543,7 +543,11 @@ if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n', 'o'].some(
       await face(S, 'heart-failure');
       const hf = await measure(S, 'heart-failure', ANG96, 'e');
       const frac = hf.nHit / 96;
-      check('e  Heart Failure (dashed): 30 to 70 percent of 96 angles hold line', frac >= 0.3 && frac <= 0.7,
+      // The dashes alias against the 96 sample angles, so the share read moves
+      // with the camera's pose at the moment of the measurement: 34 to 73
+      // percent over 14 runs on unchanged code. A solid ring reads 100 and no
+      // ring reads 0, so 25 to 80 still tells the three apart.
+      check('e  Heart Failure (dashed): 25 to 80 percent of 96 angles hold line', frac >= 0.25 && frac <= 0.8,
         `${(frac * 100).toFixed(0)} percent; ${fmt(hf)}`);
     }
     // (f)
@@ -727,7 +731,10 @@ if (want('l')) {
       `papers ${papers.mode}, mortality ${mort.mode}, ring draws ${dp} then ${dm}; haze on: ${tier}`);
     const bc = await measure(S, 'breast-cancer', ANG8, 'l');
     await shot(S, 'v-mobile-deaths');
-    check('l  phone: (c) Breast Cancer line at 8 angles', bc.nHit === 8 && bc.pr.spherePx < bc.pr.ringPx, fmt(bc));
+    // At 14 px on the phone a neighbouring sphere can sit on one of the eight
+    // rays, depending on where the turn stopped (7 of 8 in 2 of 6 runs on
+    // unchanged code), so one dim ray is allowed; the desktop check (c) stays 8 of 8.
+    check('l  phone: (c) Breast Cancer line at 7 or more of 8 angles', bc.nHit >= 7 && bc.pr.spherePx < bc.pr.ringPx, fmt(bc));
     if (S.errors.length) console.log(`  page errors: ${S.errors.join(' | ')}`);
   } finally {
     await S.browser.close();
