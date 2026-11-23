@@ -66,7 +66,7 @@
 import puppeteer from 'puppeteer-core';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { FILM, FILM_SKIP, PULSE, everyLine } from '../src/utils/filmTimeline.js';
+import { FILM, FILM_SKIP, PULSE, everyLine, FILM_HERO_ID } from '../src/utils/filmTimeline.js';
 import { HERO_BAND, FOV_DEG } from '../src/utils/filmCamera.js';
 import { fmtWord } from '../src/utils/captions.js';
 
@@ -86,6 +86,7 @@ for (let i = 0; i < argv.length; i++) {
   }
   console.error(`unknown option: ${argv[i]}\n${usage}`); process.exit(2);
 }
+if (ONLY && !ONLY.size) { console.error(`--only names no check\n${usage}\nchecks: ${ALL.join(', ')}`); process.exit(2); }
 if (!BASE) { console.error('verify-film: run through tools/with-server.mjs (MG_URL is not set)'); process.exit(2); }
 const MOBILE = argv.includes('--mobile');
 const want = (k) => !ONLY || ONLY.has(k);
@@ -105,7 +106,9 @@ if (!SEEN_KEY || !restM) { console.error('verify-film: FILM_SEEN_KEY or SEAT.res
 const REST = { m: Number(restM[1]), el: Number(restM[3]) };
 const DISEASES = JSON.parse(SRC('data/diseases.json'));
 const N = DISEASES.length;
-const HERO = DISEASES.find((d) => d.id === 'sepsis');
+// The film's hero, by the film's own constant (src/utils/filmTimeline.js).
+const HERO = DISEASES.find((d) => d.id === FILM_HERO_ID);
+if (!HERO) { console.error(`verify-film: the film's hero "${FILM_HERO_ID}" is not in data/diseases.json`); process.exit(2); }
 // The film's strings, rebuilt by the rule of filmCaptions(nDiseases, hero) in
 // src/components/OvertureSequence.jsx (a JSX file, so not importable here):
 // the literal words are parsed from that function's source, the numbers come
@@ -415,10 +418,10 @@ function restSeat(fr, camDist) {
   return { ok, text: `distance ${f(dist, 1)} (rest ${f(camDist * REST.m, 1)}), elevation ${f(el, 2)} deg (rest ${REST.el}), orbit centre ${f(tgt, 3)} from the origin, controls ${fr.en ? 'on' : 'off'}` };
 }
 
-// Sepsis (or any node) projected into CSS px, from the node frame (the radius
-// drawn this frame) and the live camera.
-async function project(page, which = 'sepsis') {
-  return page.evaluate((which) => {
+// The film's hero (FILM_HERO_ID), and with 'all' every node, projected into
+// CSS px, from the node frame (the radius drawn this frame) and the live camera.
+async function project(page, which = 'hero') {
+  return page.evaluate((which, heroId) => {
     const st = window._store.getState(); const sc = window.__scene; const cam = sc.camera; const nf = sc.nodeFrame;
     const rc = sc.canvasElement.getBoundingClientRect();
     const V = cam.position.constructor;
@@ -432,12 +435,12 @@ async function project(page, which = 'sepsis') {
       const frac = r < d ? Math.tan(Math.asin(r / d)) / tan : Infinity;
       return { i, sx: rc.left + (p.x * 0.5 + 0.5) * rc.width, sy: rc.top + (-p.y * 0.5 + 0.5) * rc.height, R: (frac * rc.height) / 2, frac, depth: -view.z, d, r };
     };
-    const hi = st.idMap.sepsis;
-    if (which === 'sepsis') return { hero: one(hi), W: window.innerWidth, H: window.innerHeight };
+    const hi = st.idMap[heroId];
+    if (which === 'hero') return { hero: one(hi), W: window.innerWidth, H: window.innerHeight };
     const all = [];
     for (let i = 0; i < st.diseases.length; i++) all.push(one(i));
     return { hero: one(hi), all, W: window.innerWidth, H: window.innerHeight };
-  }, which);
+  }, which, FILM_HERO_ID);
 }
 
 // Hide every DOM element that is not the canvas or one of its ancestors.
@@ -496,12 +499,12 @@ async function runFull() {
     await page.waitForFunction('window._store.getState().introPhase >= 5', { timeout: 40000, polling: 16 });
     const landedAt = await page.evaluate(() => performance.now());
     const ASM = await page.evaluate(async () => { const m = await import('/src/utils/assembly.js'); return { total: m.ASM.total }; });
-    const heroWords = await page.evaluate(async () => {
+    const heroWords = await page.evaluate(async (heroId) => {
       const m = await import('/src/content/plainWords.js');
       const s = window._store.getState();
-      const d = s.diseases[s.idMap.sepsis];
+      const d = s.diseases[s.idMap[heroId]];
       return { name: m.plainName(d), gloss: m.glossOf(d) };
-    });
+    }, FILM_HERO_ID);
     await wait(6500);
     const clickW = await clickTitle(page);
     await waitDone(page, 60000);
@@ -1140,4 +1143,7 @@ for (const fn of [checkGroupFull, checkClickMid, checkDouble, checkHeld, checkPu
 if (want('replay') && MOBILE) console.log('  (replay is a desktop check: the phone legend has no replay button)');
 writeFileSync(`${OUT}/${DEV}-results.json`, JSON.stringify(results, null, 1));
 console.log(`${failures ? 'FAIL' : 'PASS'}: ${results.length - failures} of ${results.length} passed (${DEV}, ${f((Date.now() - t0) / 1000, 0)} s)`);
+// A selection that checked nothing (on a phone, --only replay) is a usage
+// error, never a pass.
+if (!results.length) { console.error(`verify-film: no check ran\n${usage}`); process.exit(2); }
 process.exit(failures ? 1 : 0);

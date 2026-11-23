@@ -128,6 +128,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--inject' && argv[i + 1]) { INJECT = readFileSync(argv[++i], 'utf8'); continue; }
   console.error(`unknown option: ${argv[i]}\n${usage}`); process.exit(2);
 }
+if (ONLY && !ONLY.size) { console.error(`--only names no check\n${usage}\nchecks: ${ALL.join(', ')}`); process.exit(2); }
 if (ONLY && ONLY.has('phone') && !argv.includes('--mobile')) { console.error(`the phone check runs only with --mobile\n${usage}`); process.exit(2); }
 if (!BASE) { console.error('verify-minute: run through tools/with-server.mjs (MG_URL is not set)'); process.exit(2); }
 const MOBILE = argv.includes('--mobile');
@@ -352,8 +353,8 @@ async function play(page) {
   }));
   if (!r.started) { check('play: the story started after the press', false, 'useMinute.active never went true within 10 s'); return; }
   const END = vm.MINUTE.END;
-  check('play length: start to end is MINUTE.END within 0.2 s', r.ms != null && Math.abs(r.ms / 1000 - END) <= 0.2,
-    `${r.ms == null ? 'never ended' : `${(r.ms / 1000).toFixed(3)} s`} (MINUTE.END ${END}); ${r.frames} frames; story time ${r.sawStateT ? 'from __minute.state().t' : 'from the page clock (state().t missing)'}`);
+  check('play length: start to end is MINUTE.END within 0.2 s, with the story time from __minute.state().t', r.ms != null && Math.abs(r.ms / 1000 - END) <= 0.2 && r.sawStateT,
+    `${r.ms == null ? 'never ended' : `${(r.ms / 1000).toFixed(3)} s`} (MINUTE.END ${END}); ${r.frames} frames; story time ${r.sawStateT ? 'from __minute.state().t' : 'MISSING: __minute.state().t was not a number on some frame (the page clock stood in)'}`);
 
   // The prologue.
   const capOf = (id) => vm.caps.find((c) => c.id === id);
@@ -379,8 +380,10 @@ async function play(page) {
     if (!exp.length || exp[exp.length - 1][1] !== cj) exp.push([c.t, cj]);
   }
   const got = r.caps.filter((c, k) => !(k === 0 && c[1] === 'null'));
-  // A trailing clear at the end of the story is the release, not a cue.
-  const gotCut = got.length > exp.length && got[got.length - 1][1] === 'null' ? got.slice(0, exp.length) : got;
+  // A trailing clear at the end of the story is the release, not a cue. Only
+  // that one clear is dropped: any other state beyond the last expected
+  // caption stays in and fails the count.
+  const gotCut = got.length === exp.length + 1 && got[got.length - 1][1] === 'null' ? got.slice(0, -1) : got;
   let capBad = null;
   if (gotCut.length !== exp.length) capBad = `${gotCut.length} caption changes, expected ${exp.length}`;
   else for (let k = 0; k < exp.length; k++) {
@@ -583,7 +586,7 @@ async function prologue(page) {
     w = await waitRest(page, base, {});
     const labels = await page.evaluate(() => window.__scene.storyLabels);
     check('prologue: Escape at 12 s, everything at rest and no story names', w.ok && labels === null, w.ok ? `${w.ms} ms; storyLabels ${JSON.stringify(labels)}` : w.bad.join('; '));
-  }
+  } else check('prologue: Escape at 12 s, everything at rest and no story names', false, 'the "Play one minute" button did not come back on home');
   // A story chip in the prologue: the minute ends and the story plays.
   await settleHome(page);
   if (await startMinute(page)) {
@@ -595,7 +598,7 @@ async function prologue(page) {
     check('prologue: a story chip at 8 s ends the minute at once and its story plays', took && !r.on && r.labels === null, JSON.stringify(r));
     await key(page, 'Escape');
     await settleHome(page);
-  }
+  } else check('prologue: a story chip at 8 s ends the minute at once and its story plays', false, 'the "Play one minute" button did not come back on home');
 }
 
 // ── bloom ──
@@ -673,7 +676,7 @@ async function exits(page, browser) {
         `before: ${up == null ? 'not shown' : `"${up}"`}; after: ${gone ? 'gone' : 'still on screen'}`);
       const w = await waitRest(page, base, {});
       check(`exits Escape at ${tp} s (paper line up): everything at rest`, w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
-    }
+    } else check(`exits paper line: Escape at ${tp} s while it shows, gone within 0.5 s`, false, 'the "Play one minute" button did not come back on home');
   }
   // Portrait: the window turns tall mid-story; Escape. The home seat is the
   // portrait one, so the distance is not compared (orbit centre and owner are).
@@ -973,7 +976,7 @@ async function reducedCheck() {
     await key(page, 'Escape');
     const w = await waitRest(page, base, {});
     check('reduced: Escape, then everything at rest', w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
-  }
+  } else check('reduced: Escape, then everything at rest', false, 'the "Play one minute" button did not come back on home');
 }
 
 // ── phone ──
@@ -1008,4 +1011,6 @@ try {
   for (const b of browsers) await b.close();
 }
 console.log(`${pass} of ${pass + fail} checks passed`);
+// A selection that checked nothing is a usage error, never a pass.
+if (!code && pass + fail === 0) { console.error(`verify-minute: no check ran\n${usage}`); process.exit(2); }
 process.exit(code || (fail ? 1 : 0));

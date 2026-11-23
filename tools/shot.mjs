@@ -47,7 +47,8 @@
 //
 // Prints window.__scene.load.level when there is one.
 // Exits 3 when the page navigated again after its first load (the still would
-// not show the state that was set up). The first load is the real page: the
+// not show the state that was set up), and 1 (after saving the still) when a
+// moment from home found the camera never at rest within 15 s. The first load is the real page: the
 // blank start page's reload that puppeteer's setViewport does when --mobile
 // turns on isMobile and hasTouch is not counted, because the listener is
 // attached after setViewport.
@@ -139,6 +140,8 @@ const browser = await puppeteer.launch({
   args: [`--window-size=${VIEW.width},${VIEW.height}`, '--use-gl=angle'],
 });
 let code = 0;
+// Set when the camera never came to rest before a still from home.
+let unrested = null;
 let navigations = 0;
 try {
   const [page] = await browser.pages();
@@ -243,7 +246,10 @@ try {
       };
       requestAnimationFrame(tick);
     }));
-    if (!rest.ok) console.log(`camera not at rest after 15 s (${rest.frames} frames); the still is taken anyway`);
+    if (!rest.ok) {
+      unrested = rest.frames;
+      console.log(`camera not at rest after 15 s (${rest.frames} frames); the still is taken anyway, and the run exits 1`);
+    }
     await wait(2000);
     if (at === 'deaths' || deathsFirst) {
       await page.evaluate(() => window._store.getState().setSizeMode('mortality'));
@@ -308,6 +314,9 @@ try {
   if (navigations > 1) {
     console.error(`RUN INVALID: the page navigated ${navigations - 1} time(s) after the first load`);
     code = 3;
+  } else if (unrested != null) {
+    console.error(`FAIL: the camera never came to rest (15 s, ${unrested} frames), so the still is not of home at rest; it is saved for reading`);
+    code = 1;
   }
 } catch (e) {
   console.error(`shot: ${e.message}`);

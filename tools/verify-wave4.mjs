@@ -14,6 +14,7 @@
 // FILM.END and starts no tour; a task that needs a tour starts one.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -23,8 +24,17 @@ const only = args.find((a) => !a.startsWith('--')) || 'breathe';
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced');
 const headed = args.includes('--headed');
-const OUT = '/Users/darwin/Documents/Claude/medgalaxy-next/docs/verify';
+// Stills go to docs/verify in this checkout, found from this file's own place.
+const OUT = fileURLToPath(new globalThis.URL('../docs/verify', import.meta.url));
 const P = mobile ? 'w4m' : 'w4';
+
+// The task functions are declarations further down (hoisted), so the name is
+// checked before a browser starts. An unknown name is a usage error, exit 2.
+const TASKS = { breathe, stars, hiv, microbreathe, shimmer, fps };
+if (!TASKS[only]) {
+  console.log(`unknown task ${only}; try: ${Object.keys(TASKS).join(', ')}`);
+  process.exit(2);
+}
 
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: headed ? false : 'new',
@@ -343,7 +353,7 @@ async function stars() {
   }
   const worst = Math.max(...cfg.shells.map((s) => s.rMax)) + cfg.camR0;
   log(`  ${ok(worst < cfg.far)} furthest star is ${worst.toFixed(2)} R0 from the rest camera, inside the ${cfg.far.toFixed(2)} R0 far plane`);
-  log(`  ${ok(Math.abs(cfg.camR0 - 1) < 0.001)} camera at camDist from the centre`);
+  log(`  ${ok(Math.abs(cfg.camR0 - REST_SEAT.m) < 0.001)} camera at the rest seat's distance (${REST_SEAT.m} camDist) from the centre`);
 
   // Depth from motion: orbit the camera by a fixed angle and measure how far
   // each shell's sample point travels across the screen. Nearer shells must
@@ -476,6 +486,7 @@ async function hiv() {
   await shot(`${P}-hiv-1996-at-pause-framing`);
   log(`  at the 1996 pause framing: 1990 ${a.px.toFixed(1)}px -> 1996 ${b.px.toFixed(1)}px ` +
       `(+${(b.px - a.px).toFixed(1)}px, ${(b.px / a.px).toFixed(2)}x)`);
+  log(`  ${ok(b.px > a.px)} HIV is larger in 1996 than in 1990 at the pause's own framing`);
 }
 
 // ── section 4 item 4: the resting galaxy micro-breathe ───────────────────────
@@ -612,9 +623,7 @@ async function fps() {
   log(`  ${ok(film >= gate && rest >= gate && tour >= gate)} all three >= ${gate}`);
 }
 
-const TASKS = { breathe, stars, hiv, microbreathe, shimmer, fps };
-if (!TASKS[only]) { log(`unknown task ${only}; try: ${Object.keys(TASKS).join(', ')}`); failures++; }
-else await TASKS[only]();
+await TASKS[only]();
 await browser.close();
 log(failures ? `verify-wave4 ${only}: ${failures} FAIL` : `verify-wave4 ${only}: all pass`);
 process.exitCode = failures ? 1 : 0;

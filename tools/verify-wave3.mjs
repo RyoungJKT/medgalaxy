@@ -24,6 +24,7 @@
 //                  off-diagonal entry is zero
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { FILM } from '../src/utils/filmTimeline.js';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -33,8 +34,17 @@ const only = args.find((a) => !a.startsWith('--')) || 'seeks';
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced');
 const headed = args.includes('--headed');
-const OUT = '/Users/darwin/Documents/Claude/medgalaxy-next/docs/verify';
+// Stills go to docs/verify in this checkout, found from this file's own place.
+const OUT = fileURLToPath(new globalThis.URL('../docs/verify', import.meta.url));
 const P = mobile ? 'w3m' : 'w3';
+
+// The task functions are declarations further down (hoisted), so the name is
+// checked before a browser starts. An unknown name is a usage error, exit 2.
+const TASKS = { seeks, firstFrame, skip, fps, reduced: reducedCheck, film, delta1 };
+if (!TASKS[only]) {
+  console.log(`unknown task ${only}; try: ${Object.keys(TASKS).join(', ')}`);
+  process.exit(2);
+}
 
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: headed ? false : 'new',
@@ -82,7 +92,10 @@ const shot = async (name) => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(...a);
-const ok = (b) => (b ? 'PASS' : 'FAIL');
+// Every FAIL printed is counted, and the script exits 1 when there was one, so
+// a runner that reads only the exit code (tools/gate.mjs) sees it.
+let failures = 0;
+const ok = (b) => { if (!b) failures++; return b ? 'PASS' : 'FAIL'; };
 
 // One read of the whole instanced mesh, decomposed by hand.
 const SCAN = `(() => {
@@ -122,7 +135,7 @@ const SCAN = `(() => {
   }
   const asm = window.__assembly ? window.__assembly.state() : null;
   return {
-    n, present, insideR0, nonIdentity, stretched,
+    n, total: window._store.getState().diseases.length, present, insideR0, nonIdentity, stretched,
     maxAniso: +maxAniso.toFixed(3),
     minD: +minD.toFixed(0), maxD: +maxD.toFixed(0), R0: +R0.toFixed(0),
     dR0: [+(minD/R0).toFixed(2), +(maxD/R0).toFixed(2)],
@@ -162,12 +175,12 @@ async function seeks() {
   log('\n  acceptance:');
   const first = rows.find((r) => r[0] === 0.0);
   if (first) {
-    log(`   first frame: ${ok(first[1].present === 153)} 153 present, ` +
+    log(`   first frame: ${ok(first[1].present === first[1].total)} ${first[1].total} present (every disease), ` +
         `${ok(first[1].insideR0 === 0)} 0 inside 2.0 R0, ` +
         `${ok(first[1].nonIdentity === 0)} 0 non-identity quaternions`);
-  }
+  } else log(`   first frame: ${ok(false)} the seek to 0.0 s was refused, nothing was read`);
   const mid = rows.filter((r) => r[0] === 1.6 || r[0] === 3.2).map((r) => r[1]);
-  log(`   mid-flight streams: ${ok(mid.every((s) => s.filaments > 40 && s.stretched > 40))} ` +
+  log(`   mid-flight streams: ${ok(mid.length === 2 && mid.every((s) => s.filaments > 40 && s.stretched > 40))} ` +
       `filament segments ${mid.map((s) => s.filaments).join(' / ')}, ` +
       `stretched instances ${mid.map((s) => s.stretched).join(' / ')}`);
   const late = rows.find((r) => r[0] === 5.0);
@@ -175,6 +188,7 @@ async function seeks() {
   const end = rows.find((r) => r[0] === 5.2);
   if (end) log(`   beat 0 ends clean: ${ok(end[1].nonIdentity === 0 && end[1].maxAniso < 1.001 && end[1].filaments === 0)} ` +
       `quats ${end[1].nonIdentity}, max anisotropy ${end[1].maxAniso}, filaments ${end[1].filaments}`);
+  else log(`   beat 0 ends clean: ${ok(false)} the seek to 5.2 s was refused, nothing was read`);
 }
 
 // ── first-frame integrity, played rather than seeked ─────────────────────────
@@ -187,7 +201,7 @@ async function firstFrame() {
   const s = await page.evaluate(SCAN);
   log(`  present ${s.present}/${s.n}  inside 2.0 R0 ${s.insideR0}  non-identity quaternions ${s.nonIdentity}`);
   log(`  spawn shell ${s.dR0[0]}..${s.dR0[1]} R0 (R0 = ${s.R0}), camera ${s.camR0} R0, desat ${s.desat}`);
-  log(`  ${ok(s.present === 153 && s.insideR0 === 0 && s.nonIdentity === 0)} (153 present, 0 inside 2.0 R0, 0 rotated)`);
+  log(`  ${ok(s.present === s.total && s.insideR0 === 0 && s.nonIdentity === 0)} (${s.total} present, 0 inside 2.0 R0, 0 rotated)`);
   await shot(`${P}-assembly-firstpaint`);
 }
 
@@ -318,7 +332,7 @@ async function delta1() {
   await shot(`${P}-home-after-60s`);
 }
 
-const TASKS = { seeks, firstFrame, skip, fps, reduced: reducedCheck, film, delta1 };
-if (!TASKS[only]) { log(`unknown task ${only}; try: ${Object.keys(TASKS).join(', ')}`); }
-else await TASKS[only]();
+await TASKS[only]();
 await browser.close();
+log(failures ? `verify-wave3 ${only}: ${failures} FAIL` : `verify-wave3 ${only}: all pass`);
+process.exitCode = failures ? 1 : 0;

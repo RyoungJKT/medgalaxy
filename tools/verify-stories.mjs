@@ -48,6 +48,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--inject' && argv[i + 1]) { INJECT = readFileSync(argv[++i], 'utf8'); continue; }
   console.error(`unknown option: ${argv[i]}\n${usage}`); process.exit(2);
 }
+if (ONLY && !ONLY.size) { console.error(`--only names no check\n${usage}\nchecks: ${ALL.join(', ')}`); process.exit(2); }
 if (!BASE) { console.error('verify-stories: run through tools/with-server.mjs (MG_URL is not set)'); process.exit(2); }
 const MOBILE = argv.includes('--mobile');
 const want = (k) => !ONLY || ONLY.has(k);
@@ -203,4 +204,6 @@ try {
   await browser.close();
 }
 console.log(`${pass} of ${pass + fail} checks passed`);
+// A selection that checked nothing is a usage error, never a pass.
+if (!code && pass + fail === 0) { console.error(`verify-stories: no check ran\n${usage}`); process.exit(2); }
 process.exit(code || (fail ? 1 : 0));

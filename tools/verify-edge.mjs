@@ -121,6 +121,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--inject' && argv[i + 1]) { INJECT = readFileSync(argv[++i], 'utf8'); continue; }
   console.error(`unknown option: ${argv[i]}\n${usage}`); process.exit(2);
 }
+if (ONLY && !ONLY.size) { console.error(`--only names no check\n${usage}\nchecks: ${ALL.join(', ')}`); process.exit(2); }
 if (ONLY && ONLY.has('phone') && !argv.includes('--mobile')) { console.error(`the phone check runs only with --mobile\n${usage}`); process.exit(2); }
 if (!BASE) { console.error('verify-edge: run through tools/with-server.mjs (MG_URL is not set)'); process.exit(2); }
 const MOBILE = argv.includes('--mobile');
@@ -368,8 +369,8 @@ async function play(page) {
   if (!r.started) { check('play: the story started after the press', false, 'useMinute.active never went true within 10 s'); return; }
   const T = ve.T;
   check('play length: start to end is the story\'s end within 0.2 s, and the story is "edge" all through',
-    r.ms != null && Math.abs(r.ms / 1000 - T.end) <= 0.2 && r.end != null && Math.abs(r.end - T.end) < 1e-6 && !r.kindBad,
-    `${r.ms == null ? 'never ended' : `${(r.ms / 1000).toFixed(3)} s`} (T.end ${T.end.toFixed(3)} recomputed, state().end ${r.end == null ? '-' : r.end.toFixed(3)}); ${r.frames} frames; ${r.kindBad || 'kind edge throughout'}; story time ${r.sawT ? 'from __minute.state().t' : 'from the page clock'}`);
+    r.ms != null && Math.abs(r.ms / 1000 - T.end) <= 0.2 && r.end != null && Math.abs(r.end - T.end) < 1e-6 && !r.kindBad && r.sawT,
+    `${r.ms == null ? 'never ended' : `${(r.ms / 1000).toFixed(3)} s`} (T.end ${T.end.toFixed(3)} recomputed, state().end ${r.end == null ? '-' : r.end.toFixed(3)}); ${r.frames} frames; ${r.kindBad || 'kind edge throughout'}; story time ${r.sawT ? 'from __minute.state().t' : 'MISSING: __minute.state().t was not a number on some frame (the page clock stood in)'}`);
 
   // Captions: the expected cue sequence (consecutive equal captions merged).
   const exp = [];
@@ -378,7 +379,9 @@ async function play(page) {
     if (!exp.length || exp[exp.length - 1][1] !== cj) exp.push([c.t, cj]);
   }
   const got = r.caps.filter((c, k) => !(k === 0 && c[1] === 'null'));
-  const gotCut = got.length > exp.length && got[got.length - 1][1] === 'null' ? got.slice(0, exp.length) : got;
+  // Only the one clear at the story's end may follow the last expected
+  // caption; any other state beyond it stays in and fails the count.
+  const gotCut = got.length === exp.length + 1 && got[got.length - 1][1] === 'null' ? got.slice(0, -1) : got;
   let capBad = null;
   if (!exp.length || !gotCut.length) capBad = `${exp.length} captions expected, ${gotCut.length} seen`;
   else if (gotCut.length !== exp.length) capBad = `${gotCut.length} caption changes, expected ${exp.length}`;
@@ -784,7 +787,7 @@ async function reducedCheck() {
     await key(page, 'Escape');
     const w = await waitRest(page, base, {});
     check('reduced: Escape, then everything at rest', w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
-  }
+  } else check('reduced: Escape, then everything at rest', false, 'the "Fly to the edge" button did not come back on home');
 }
 
 // ── phone ──
@@ -816,6 +819,10 @@ async function home(page) {
     for (const c of r.chips) if (meets(b.box, c.box)) bad.push(`${b.k} meets the hint "${c.text}"`);
     if (r.legend && meets(b.box, r.legend)) bad.push(`${b.k} meets the legend`);
   }
+  // On the desktop both are on home, so a clearance test against neither
+  // would prove nothing.
+  if (!MOBILE && !r.chips.length) bad.push('no hint chip found on screen ([data-hint-chips])');
+  if (!MOBILE && !r.legend) bad.push('no legend found on screen ([data-legend])');
   check('home: the three buttons on screen, in frame, clear of the hint chips and the legend', !bad.length,
     bad.join('; ') || `${r.buttons.map((b) => `"${b.text}"`).join(', ')}; ${r.chips.length} hint chip texts; legend ${r.legend ? 'on screen' : 'not on screen'}`);
 }
@@ -840,4 +847,7 @@ try {
   for (const b of browsers) await b.close();
 }
 console.log(`${pass} of ${pass + fail} checks passed`);
+// A selection that checked nothing (on the desktop, --only phone cannot reach
+// here) is a usage error, never a pass.
+if (!code && pass + fail === 0) { console.error(`verify-edge: no check ran\n${usage}`); process.exit(2); }
 process.exit(code || (fail ? 1 : 0));

@@ -13,6 +13,7 @@
 // only exists for a smoke pass.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const URL = process.env.MG_URL || 'http://localhost:5280';
@@ -20,7 +21,16 @@ const args = process.argv.slice(2);
 const only = args.find((a) => !a.startsWith('--')) || 'all';
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced');
-const OUT = '/Users/darwin/Documents/Claude/medgalaxy-next/docs/verify';
+// Stills go to docs/verify in this checkout, found from this file's own place.
+const OUT = fileURLToPath(new globalThis.URL('../docs/verify', import.meta.url));
+
+// The task functions are declarations further down (hoisted), so the name is
+// checked before a browser starts. An unknown name is a usage error, exit 2.
+const tasks = { hivRatio, panelAndFlick, microAndSettle, reducedCheck, ghostCloseup, covid2020, ghosts, stairAndSweep, tourTiming, delta1 };
+if (only !== 'all' && !tasks[only]) {
+  console.log(`unknown task ${only}; try: ${Object.keys(tasks).join(', ')}`);
+  process.exit(2);
+}
 
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
@@ -43,6 +53,10 @@ const shot = async (name) => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(...a);
+// Every FAIL printed is counted, and the script exits 1 when there was one, so
+// a runner that reads only the exit code (tools/gate.mjs) sees it.
+let failures = 0;
+const ok = (b) => { if (!b) failures++; return b ? 'PASS' : 'FAIL'; };
 
 // Screen-space diameter of one node, in CSS pixels, from the live camera and
 // the live radiusAt — i.e. the size actually being drawn this frame.
@@ -104,7 +118,7 @@ async function hivRatio() {
   log(`  1990: r=${a.r.toFixed(3)} -> ${a.px.toFixed(1)}px   2014: r=${b.r.toFixed(3)} -> ${b.px.toFixed(1)}px`);
   log(`  radius ratio ${(b.r/a.r).toFixed(3)}, on-screen diameter ratio ${(b.px/a.px).toFixed(3)}`);
   log(`  camera drift between the two shots: ${drift.toFixed(4)} units`);
-  log(`  ${b.px/a.px >= 2.50 ? 'PASS' : 'FAIL'} (>= 2.50)`);
+  log(`  ${ok(b.px/a.px >= 2.50)} (>= 2.50)`);
 }
 
 // ── 11: COVID is the largest silhouette in 2020 ──
@@ -131,8 +145,8 @@ async function covid2020() {
   log(`  year ${res.year}`);
   log(`  by radius:    ${res.topR.map(r=>`${r.id} ${r.r.toFixed(2)}`).join(' | ')}`);
   log(`  by silhouette: ${res.topPx.map(r=>`${r.id} ${r.px.toFixed(1)}px`).join(' | ')}`);
-  const ok = res.topR[0].id === 'covid-19' && res.topPx[0].id === 'covid-19';
-  log(`  ${ok ? 'PASS' : 'FAIL'} (largest by both)`);
+  const largest = res.topR[0].id === 'covid-19' && res.topPx[0].id === 'covid-19';
+  log(`  ${ok(largest)} (largest by both)`);
   await shot(mobile ? 'w2-2020-covid-mobile' : 'w2-2020-covid');
 }
 
@@ -184,6 +198,8 @@ async function ghosts() {
     const r = await probe(a, b);
     log(`  ${label}: ${r.peak} shells at rate ${r.rate && r.rate.toFixed(2)} yr/s, crossing at +${Math.round(r.crossAt)} ms`);
     log(`    +200ms: ${JSON.stringify(r.at200)}   +600ms: ${r.at600} live`);
+    // The heading's acceptance: shells lit at the crossing + 200 ms, none left at + 600 ms.
+    log(`    ${ok(r.at200 !== null && r.at200.n > 0 && r.at600 === 0)} lit at +200 ms, gone by +600 ms`);
   }
 
   // The two frames, on the tour's own detonation step: COVID's shell is held at
@@ -238,6 +254,7 @@ async function ghosts() {
   await shot('w2-ghosts-gone');
   const after = await page.evaluate(() => (window.__ghosts ? window.__ghosts().length : -1));
   log(`  w2-ghosts-gone: ${after} live`);
+  log(`  ${ok(held.n > 0 && after === 0)} the held frame has shells and the one after it none`);
 }
 
 // ── the staircase and the sweep, on the real tour clock ──
@@ -304,6 +321,12 @@ async function stairAndSweep() {
     requestAnimationFrame(tick);
   }));
   log(`  measured dwells: ${JSON.stringify(dwells)}`);
+  // The numeral's two states as the header names them: blurred and dimmed on
+  // the sweep, crisp again at the first stair.
+  const blurred = (n) => !!n.filter && n.filter.indexOf('blur') >= 0;
+  log(`  ${ok(sawSweep && blurred(midSweep))} the sweep is reached and the numeral is blurred on it`);
+  log(`  ${ok(sawStair && !blurred(inStair))} the first stair is reached and the numeral is crisp on it`);
+  log(`  ${ok(dwells.length > 0)} the staircase holds still years`);
 }
 
 // ── natural tour timing ──
@@ -355,7 +378,7 @@ async function tourTiming() {
   const gate = played.end + MARGIN;
   if (r.exitAt == null) log('  the exit never opened within 45 s (did the tour start?)');
   else log(`  tour ran ${(r.exitAt / 1000).toFixed(2)} s before the exit opened (played tour ${played.end.toFixed(2)}, boarded ${played.base.toFixed(2)}, gate ${gate.toFixed(2)})`);
-  log(`  ${r.exitAt != null && r.exitAt / 1000 <= gate ? 'PASS' : 'FAIL'}`);
+  log(`  ${ok(r.exitAt != null && r.exitAt / 1000 <= gate)}`);
 }
 
 // ── wave-1 regression: 60 s untouched ──
@@ -402,11 +425,11 @@ async function delta1() {
   const sec = (v) => (v === null ? 'never' : `${(v / 1000).toFixed(1)} s`);
   log(`  film done ${sec(marks.doneAt)}, home ${sec(marks.homeAt)}, a tour opened: ${sec(marks.tourAt)}`);
   log(`  ${JSON.stringify(state)}`);
-  const ok = marks.tourAt === null && marks.homeAt !== null && state.tmPhase === 'idle' && state.tmFocusIdx === -1 && state.tmCaption === null
+  const home = marks.tourAt === null && marks.homeAt !== null && state.tmPhase === 'idle' && state.tmFocusIdx === -1 && state.tmCaption === null
     && state.sizeMode === 'papers' && state.uiRevealed && state.hintsShown && state.storyVisible
     && state.autoRotate === true && Math.abs(state.speed - 0.3) < 1e-6
     && state.tmActive === false && state.ghosts === 0 && state.settles === 0;
-  log(`  ${ok ? 'PASS' : 'FAIL'}`);
+  log(`  ${ok(home)}`);
   await shot('w2-home-after-60s');
 }
 
@@ -448,7 +471,7 @@ async function ghostCloseup() {
     return { ghost: px(11.41), node: px(18.83) };
   });
   log(`  pneumonia on screen: ghost ${geom.ghost.toFixed(0)}px, node ${geom.node.toFixed(0)}px`);
-  await page.evaluate(() => new Promise((res) => {
+  const crossed = await page.evaluate(() => new Promise((res) => {
     const t0 = performance.now();
     window.__tm.targetYear = 30;
     let crossAt = null;
@@ -465,6 +488,7 @@ async function ghostCloseup() {
   await page.screenshot({ path: `${OUT}/w2-ghost-closeup.png`, clip: { x: 470, y: 200, width: 500, height: 500 } });
   const age = await page.evaluate(() => (window.__ghosts ? window.__ghosts().map((g) => Math.round(g.age)) : []));
   log(`  shot w2-ghost-closeup.png, shell ages ${JSON.stringify(age)}`);
+  log(`  ${ok(crossed && age.length > 0)} a shell is live in the close still`);
 }
 
 // Reduced motion: the shells become a single 300 ms dissolve and the rings,
@@ -508,7 +532,7 @@ async function reducedCheck() {
   log(`  shells lit ${r.peak}; at +200ms ${r.at200} live, at +320ms ${r.at320} live (300 ms dissolve), at +700ms ${r.gone}`);
   log(`  settles ever live: ${r.maxSettles} (rings and settles and micro-labels all dropped by the same branch)`);
   log(`  micro-label: ${r.label}`);
-  log(`  ${r.maxSettles === 0 && r.label === 'none' && r.at320 === 0 && r.peak > 0 ? 'PASS' : 'FAIL'}`);
+  log(`  ${ok(r.maxSettles === 0 && r.label === 'none' && r.at320 === 0 && r.peak > 0)}`);
 }
 
 // Accents 3, 4 and 5: the settle returns to exactly the mapping, the numeral
@@ -573,6 +597,9 @@ async function microAndSettle() {
   log(`  settles still live at +0.95 s: ${r.settlesLeft}`);
   log(`  numeral pip frames: ${JSON.stringify([...new Set(r.pip)])} x${r.pip.length}, of which blur ${r.blurFrames}`);
   log(`  micro-label: ${JSON.stringify(r.label)}`);
+  log(`  ${ok(r.peakMul > 1 && Math.abs(r.endMul - 1) < 1e-9 && r.settlesLeft === 0)} the settle fires and returns to exactly the mapping`);
+  log(`  ${ok(r.pip.length > 0 && r.blurFrames === 0)} the numeral pips on the ring step, without blur`);
+  log(`  ${ok(r.label !== null)} the micro-label shows`);
   await shot('w2-mover-label');
 }
 
@@ -627,9 +654,13 @@ async function panelAndFlick() {
   log(`  flick across 34 years: peak rate ${flick.maxRate.toFixed(1)} yr/s, blurred ${flick.blur} frames, crisp ${flick.crisp}`);
   log(`  accents during the flick: ${flick.ghosts} ghosts, ${flick.settles} settles`);
   log(`  after it settles: rate ${flick.endRate && flick.endRate.toFixed(3)}, filter ${JSON.stringify(flick.endFilter)}`);
+  log(`  ${ok(sect !== null)} the methodology panel has the Time Machine subsection`);
+  log(`  ${ok(flick.blur > 0 && flick.ghosts === 0 && flick.settles === 0)} the flick dims the numeral and fires no accent`);
+  log(`  ${ok(!flick.endFilter || flick.endFilter === 'none')} the numeral is crisp again once the flick settles`);
 }
 
-const tasks = { hivRatio, panelAndFlick, microAndSettle, reducedCheck, ghostCloseup, covid2020, ghosts, stairAndSweep, tourTiming, delta1 };
 if (only === 'all') { for (const k of Object.keys(tasks)) await tasks[k](); }
 else await tasks[only]();
 await browser.close();
+log(failures ? `verify-wave2 ${only}: ${failures} FAIL` : `verify-wave2 ${only}: all pass`);
+process.exitCode = failures ? 1 : 0;
