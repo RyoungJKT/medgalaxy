@@ -7,7 +7,7 @@ import { neglectColor, nR, matchesSearch } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { igniteWeights } from '../utils/igniteWeights';
-import { igniteColor, flashColor } from '../utils/igniteColor';
+import { igniteColor, flashColor, storyRestore } from '../utils/igniteColor';
 import { GROUP, ringGroup } from '../utils/lookState';
 
 const _color = new THREE.Color();
@@ -27,10 +27,6 @@ const _s = new THREE.Vector3();
 // estimate is drawn at this fraction of its colour. The shader tiers dim it
 // in the shader instead (aDim, DiseaseNodes).
 const NOT_GLOBAL_LOW_DIM = 0.4;
-// LOW tier: the colours the highlight pass last painted (linear), the base
-// the story's per-frame flash and lit are applied over and what is put back
-// when the story stops. null until the first paint.
-let painted = null;
 const maxChannel = (c) => (c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b));
 
 /**
@@ -75,6 +71,22 @@ export default function HighlightSystem() {
 
   // The ring group of each disease, for the LOW-tier Mortality dim below.
   const groups = useMemo(() => diseases.map(ringGroup), [diseases]);
+
+  // LOW tier: the colours the highlight pass last painted (linear), the base
+  // the story's per-frame flash and lit are applied over and what is put back
+  // when the story stops. null until the first paint; the category colours
+  // (catLinear) stand in for it until then.
+  const paintedRef = useRef(null);
+  const catLinear = useMemo(() => {
+    if (TIER !== 'LOW') return null;
+    const a = new Float32Array(diseases.length * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < diseases.length; i++) {
+      c.set(CC[diseases[i].category]);
+      a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b;
+    }
+    return a;
+  }, [diseases]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -250,8 +262,8 @@ export default function HighlightSystem() {
       iMesh.instanceMatrix.needsUpdate = true;
       if (TIER === 'LOW') {
         const a = iMesh.instanceColor.array;
-        if (!painted || painted.length !== a.length) painted = new Float32Array(a.length);
-        painted.set(a);
+        if (!paintedRef.current || paintedRef.current.length !== a.length) paintedRef.current = new Float32Array(a.length);
+        paintedRef.current.set(a);
       }
 
       // ── Edge highlighting (ribbon geometry) ──
@@ -375,7 +387,9 @@ export default function HighlightSystem() {
     // red at 0.84. When the story stops the painted colours go back, once.
     const story = sceneRefs.story;
     const arr = iMesh.instanceColor.array;
-    const base = painted && painted.length === arr.length ? painted : null;
+    const painted = paintedRef.current;
+    const base = painted && painted.length === arr.length ? painted
+      : catLinear && catLinear.length === arr.length ? catLinear : null;
     if (story.on) {
       const lit = story.lit, flash = story.flash;
       for (let i = 0; i < diseases.length; i++) {
@@ -394,7 +408,10 @@ export default function HighlightSystem() {
       storyWasOn.current = true;
     } else if (storyWasOn.current) {
       storyWasOn.current = false;
-      if (base) arr.set(base);
+      // The painted snapshot, or the category colours when the highlight pass
+      // has not painted yet (it bailed before the mesh existed): never left
+      // flashed, lit or drained until the next highlight change.
+      storyRestore(arr, painted, catLinear);
       iMesh.instanceColor.needsUpdate = true;
     }
   });

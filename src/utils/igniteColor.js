@@ -80,6 +80,16 @@ export function igniteColor(c, weight, ignite, pulse, out = { r: 0, g: 0, b: 0 }
   return out;
 }
 
+// The phone tier's hand-back when the story stops: the colours the highlight
+// pass last painted when there is a snapshot of the right length, else the
+// category colours (`fallback`, linear, the same length), so no sphere is
+// left flashed, lit or drained. Writes `arr` in place and returns it.
+export function storyRestore(arr, painted, fallback) {
+  const src = painted && painted.length === arr.length ? painted : fallback;
+  if (src && src.length === arr.length) arr.set(src);
+  return arr;
+}
+
 // The flash on a flat instance colour: c toward FLASH_RED by `flash` (0..1).
 export function flashColor(c, flash, out = { r: 0, g: 0, b: 0 }) {
   const f = unit(flash);

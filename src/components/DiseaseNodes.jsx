@@ -648,7 +648,9 @@ export default function DiseaseNodes() {
       }
       // sceneRefs.nodeOffset: a per-sphere shift written by another owner
       // (the Time Machine's 2020 moment), added before the matrix and the node
-      // frame so rings, motes and labels follow. null costs one test a frame.
+      // frame so the rings and the motes follow (both read the node frame).
+      // The labels follow because NodeLabels.jsx adds the same offset to
+      // curPos itself. null costs one test a frame.
       if (offOk) {
         _v3.x += nodeOff[i * 3];
         _v3.y += nodeOff[i * 3 + 1];

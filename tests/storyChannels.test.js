@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { sceneRefs } from '../src/sceneRefs';
 import { createNodeFrame, packStory, clearStory, readNode, NODE_ROWS } from '../src/utils/nodeFrame';
-import { igniteColor, flashColor, FLASH_RED, HERO_W } from '../src/utils/igniteColor';
+import { igniteColor, flashColor, storyRestore, FLASH_RED, HERO_W } from '../src/utils/igniteColor';
 import { bloomWanted } from '../src/utils/postfxGate';
 
 // The story's three per-disease channels (flash = one death, spark = one new
@@ -108,6 +108,31 @@ describe('phone tier colour: lit and flash', () => {
   });
 });
 
+describe('phone tier hand-back when the story stops (storyRestore)', () => {
+  it('puts back the painted snapshot', () => {
+    const arr = new Float32Array([0.9, 0.1, 0.1, 0.9, 0.1, 0.1]);
+    const painted = new Float32Array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
+    const cat = new Float32Array([1, 1, 1, 1, 1, 1]);
+    expect(Array.from(storyRestore(arr, painted, cat))).toEqual(Array.from(painted));
+  });
+  it('with no snapshot (the highlight pass never painted) repaints the category colours', () => {
+    const arr = new Float32Array([0.9, 0.1, 0.1, 0.9, 0.1, 0.1]);
+    const cat = new Float32Array([0.25, 0.5, 0.75, 0.125, 0.25, 0.375]);
+    expect(Array.from(storyRestore(arr, null, cat))).toEqual(Array.from(cat));
+  });
+  it('a snapshot of the wrong length is not used', () => {
+    const arr = new Float32Array(6).fill(0.9);
+    const cat = new Float32Array(6).fill(0.5);
+    expect(Array.from(storyRestore(arr, new Float32Array(3), cat))).toEqual(Array.from(cat));
+  });
+  it('HighlightSystem keeps the snapshot in a ref and restores through storyRestore', () => {
+    const hs = srcFile('src/components/HighlightSystem.jsx');
+    expect(hs).toMatch(/const\s+paintedRef\s*=\s*useRef\(\s*null\s*\)/);
+    expect(hs).not.toMatch(/^let\s+painted\b/m);
+    expect(hs).toMatch(/storyRestore\(\s*arr\s*,\s*painted\s*,\s*catLinear\s*\)/);
+  });
+});
+
 describe('sphere shaders carry flash and lit', () => {
   for (const [vert, frag] of [['plasma.vert.glsl', 'plasma.frag.glsl'], ['pulse.vert.glsl', 'pulse.frag.glsl']]) {
     describe(frag, () => {
@@ -182,10 +207,29 @@ describe('particles and rings read row 3', () => {
 
 describe('scene loop guards', () => {
   const dn = srcFile('src/components/DiseaseNodes.jsx');
-  it('DiseaseNodes uploads the story attribute only while the story is on', () => {
-    expect(dn).toMatch(/sceneRefs\.story/);
-    expect(dn).toMatch(/packStory\(/);
-    expect(dn).toMatch(/clearStory\(/);
+  it('DiseaseNodes uploads the story attribute only in the on branch and once in the was-on branch', () => {
+    // The guard, as structure: `if (storyOn) { packStory ... needsUpdate }
+    // else if (storyWasOn.current) { clearStory ... needsUpdate }`, and no
+    // other write of the attribute's needsUpdate anywhere in the file.
+    const m = dn.match(/if\s*\(\s*storyOn\s*\)\s*\{([^{}]*)\}\s*else\s+if\s*\(\s*storyWasOn\.current\s*\)\s*\{([^{}]*)\}/);
+    expect(m, 'the on / was-on branches').toBeTruthy();
+    const [whole, onB, wasB] = m;
+    const upd = /storyAttr\.needsUpdate\s*=\s*true/;
+    expect(onB).toMatch(/story\.litMax\s*=\s*packStory\(/);
+    expect(onB).toMatch(upd);
+    expect(onB).toMatch(/storyWasOn\.current\s*=\s*true/);
+    expect(wasB).toMatch(/clearStory\(/);
+    expect(wasB).toMatch(upd);
+    expect(wasB).toMatch(/story\.litMax\s*=\s*0/);
+    expect(wasB).toMatch(/storyWasOn\.current\s*=\s*false/);
+    // Exactly those two writes in the whole file.
+    expect((dn.match(/storyAttr\.needsUpdate\s*=\s*true/g) || []).length).toBe(2);
+    expect((whole.match(/storyAttr\.needsUpdate\s*=\s*true/g) || []).length).toBe(2);
+    // packStory and clearStory are called nowhere else.
+    expect((dn.match(/packStory\(/g) || []).length).toBe(1);
+    expect((dn.match(/clearStory\(/g) || []).length).toBe(1);
+    // storyOn is the story's own flag.
+    expect(dn).toMatch(/const\s+storyOn\s*=\s*!!\s*story\.on\s*;/);
     expect(dn).toMatch(/sceneRefs\.nodeOffset/);
   });
   it('the particle film gate does not hold embers off during the story', () => {
