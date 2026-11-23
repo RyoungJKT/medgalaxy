@@ -14,8 +14,8 @@ function TooltipBox({ disease, connCount, style }) {
 
   return (
     <div style={style}>
-      <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 3 }}>{disease.label}</div>
-      <span style={{ fontSize: 9, padding: '1px 6px', borderRadius: 4, background: c + '22', color: c }}>
+      <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 3 }}>{disease.label}</div>
+      <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: c + '22', color: c }}>
         {CL[disease.category]}
       </span>
       <div style={{ color: '#94a3b8', marginTop: 4 }}>
@@ -89,9 +89,9 @@ export default function Tooltip() {
   const baseStyle = {
     pointerEvents: 'none', zIndex: 100,
     background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)',
-    maxWidth: 240, border: '1px solid rgba(255,255,255,0.08)',
+    maxWidth: 276, border: '1px solid rgba(255,255,255,0.08)',
     borderRadius: 8, padding: '8px 12px',
-    fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: '#e2e8f0',
+    fontFamily: 'IBM Plex Mono,monospace', fontSize: 12, color: '#e2e8f0',
   };
 
   // Task 3 (2026-09-10 plan): on desktop the sidebar and the compare card

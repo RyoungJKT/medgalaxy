@@ -10,13 +10,13 @@ import { sceneRefs } from '../../sceneRefs';
 
 const pv = new THREE.Vector3();
 
-const CARD_W = 320;
+const CARD_W = 372;
 // Edge clearances for the vertical clamp: the header's two rows end ~76px
 // down, the story-chip band starts at innerHeight-84. Both plus a margin.
 const TOP_CLEAR = 84;
 const BOTTOM_CLEAR = 92;
 // Estimated card height for the one render before the ref can be measured.
-const H_ESTIMATE = 166;
+const H_ESTIMATE = 200;
 
 export default function CompareCards() {
   const selectedNode = useStore(s => s.selectedNode);
@@ -118,7 +118,7 @@ export default function CompareCards() {
       return best;
     };
 
-    // Block 1: Gets More Attention — similar mortality, way more papers
+    // Block 1: Gets More Research: similar mortality, way more papers
     if (disease.mortality > 0) {
       const selM = disease.mortality, selP = disease.papers;
       const i1 = pick((d) => {
@@ -131,7 +131,7 @@ export default function CompareCards() {
       if (i1 !== null) {
         const d1 = diseases[i1];
         out.push({
-          kicker: 'Gets more attention', unit: 'PubMed papers',
+          kicker: 'Gets more research', unit: 'research papers',
           rows: [
             { d: disease, value: disease.papers, max: d1.papers, sel: true, click: null },
             { d: d1, value: d1.papers, max: d1.papers, sel: false, click: i1 },
@@ -140,7 +140,7 @@ export default function CompareCards() {
       }
     }
 
-    // Block 2: Higher Mortality — similar papers, way more deaths. A disease
+    // Block 2: Kills More People: similar papers, way more deaths. A disease
     // whose source says no global estimate exists never anchors a deaths
     // comparison, and a selected disease without a citable global figure
     // never has a number invented for it: no-estimate rows say so, and
@@ -162,7 +162,7 @@ export default function CompareCards() {
       if (i2 !== null) {
         const d2 = diseases[i2];
         out.push({
-          kicker: 'Higher mortality', unit: 'deaths/yr',
+          kicker: 'Kills more people', unit: 'deaths a year',
           rows: [
             {
               d: disease, value: selNoNum ? null : selM, max: d2.mortality, sel: true, click: null,
@@ -174,9 +174,9 @@ export default function CompareCards() {
       }
     }
 
-    // Block 3: Strongest Research Links — top shared publications
-    // A pair whose one search term contains the other is never called a
-    // strongest link: its count is the smaller term's whole count, not a
+    // Block 3: Studied Together Most, the two diseases with the most papers on both
+    // A pair whose one search term contains the other is never shown as
+    // studied together most: its count is the smaller term's whole count, not a
     // measured overlap (processData, src/utils/helpers.js).
     const conns = displayEdges
       .filter(e => !e.termOverlap)
@@ -189,8 +189,8 @@ export default function CompareCards() {
       conns.forEach(cn => used.add(cn.oi));
       const max = conns[0].sp;
       out.push({
-        kicker: conns.length > 1 ? 'Strongest research links' : 'Strongest research link',
-        unit: 'shared papers',
+        kicker: 'Studied together most',
+        unit: 'papers on both',
         rows: conns.map(cn => ({ d: diseases[cn.oi], value: cn.sp, max, sel: false, click: cn.oi })),
       });
     }
@@ -247,8 +247,8 @@ export default function CompareCards() {
       {blocks.map((block, bi) => (
         <div key={block.kicker} style={bi > 0 ? { marginTop: 13, paddingTop: 11, borderTop: '1px solid rgba(255,255,255,0.07)' } : undefined}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 3 }}>
-            <span style={{ fontSize: 8, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 2, color: '#64748b' }}>{block.kicker}</span>
-            <span style={{ fontSize: 9, color: '#64748b' }}>{block.unit}</span>
+            <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1.2, color: '#94a3b8' }}>{block.kicker}</span>
+            <span style={{ fontSize: 11, color: '#64748b' }}>{block.unit}</span>
           </div>
           {block.rows.map((row, ri) => {
             const delay = CARD_BARS.base + (rowSeq++) * CARD_BARS.step;
@@ -261,21 +261,21 @@ export default function CompareCards() {
                 onMouseLeave={row.click !== null ? (e => { e.currentTarget.style.background = 'transparent'; }) : undefined}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: row.noNum ? '104px 1fr' : '104px 1fr 72px',
+                  gridTemplateColumns: row.noNum ? '142px 1fr' : '142px 1fr 84px',
                   gap: 10, alignItems: 'center',
-                  padding: '4px 4px', margin: '0 -4px', borderRadius: 5,
+                  padding: '5px 4px', margin: '0 -4px', borderRadius: 5,
                   cursor: row.click !== null ? 'pointer' : 'default',
                 }}
               >
                 <span title={row.d.label} style={{
-                  fontSize: 10, color: row.sel ? '#e2e8f0' : '#94a3b8',
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  fontSize: 12, color: row.sel ? '#e2e8f0' : '#94a3b8',
+                  lineHeight: 1.3, overflowWrap: 'break-word',
                 }}>{row.d.label}</span>
                 {row.noNum ? (
-                  <span style={{ fontSize: 9, color: '#64748b', textAlign: 'right' }}>{row.noText}</span>
+                  <span style={{ fontSize: 11, color: '#64748b', textAlign: 'right' }}>{row.noText}</span>
                 ) : (
                   <>
-                    <div style={{ height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.06)', position: 'relative', overflow: 'hidden' }}>
+                    <div style={{ height: 6, borderRadius: 3, background: 'rgba(255,255,255,0.06)', position: 'relative', overflow: 'hidden' }}>
                       <div style={{
                         position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3,
                         background: CC[row.d.category],
@@ -285,7 +285,7 @@ export default function CompareCards() {
                           : 'none',
                       }} />
                     </div>
-                    <span style={{ fontSize: 10, color: '#94a3b8', textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtFull(row.value)}</span>
+                    <span style={{ fontSize: 12, color: '#94a3b8', textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtFull(row.value)}</span>
                   </>
                 )}
               </div>
