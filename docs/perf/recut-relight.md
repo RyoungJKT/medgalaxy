@@ -285,3 +285,46 @@ view 87.8 (89.2). The film added no cost at rest. The entry file is 515.66 kB
 (486 kB before the film; the cap is 921 kB).
 
 Raw results: `docs/verify/recut/s3-standin.json` and `s3-normal.json`.
+
+## After stage 4, home, stories and "One minute" (code and build of 1396384)
+
+Same machine, same tool, frame limiter on (the display caps the reading at
+144), pixel ratio 1.5 held in every phase (load level 0, no level step in
+either run). Stage 4 added the home band, self-playing stories, the push and
+burst at 2020 in the Time Machine tour, and a new self-playing story, "One
+minute" (60 seconds in real time: a red flash for each death, a white spark
+for each new paper). One phase is new: "One minute", the whole story from the
+press to its return to home (65 seconds). The tour was started by the tool 3
+seconds after the film ended, as in stage 3.
+
+| Phase | Normal window | Stand-in (3055 by 1909 at pixel ratio 2) | Draw calls |
+|---|---|---|---|
+| Assembly (the fly-in) | 143.8 | 133.3 | 10 |
+| Title | 143.7 | 118.0 | 11 |
+| Beat 1, attention | 143.8 | 112.1 | 11 |
+| Beat 2, the travel | 144.0 | 128.2 | 10 |
+| Hold, the ignition | 144.0 | 115.5 | 38 |
+| Beat 3, release | 143.8 | 116.1 | 10 |
+| Time Machine tour | 144.0 | 123.7 | 10 |
+| Home at rest | 144.0 | 81.8 | 10 |
+| One disease selected, Sepsis | 144.0 | 65.3 | 61 |
+| Mortality view at rest | 144.0 | 87.7 | 11 |
+| One minute | 144.0 | 126.8 | 10 |
+
+Every phase is above 60 frames per second on the stand-in. Against stage 3 on
+the stand-in: the fly-in 133.3 (134.0), the hold 115.5 (119.9), the tour 123.7
+(106.7), home at rest 81.8 (80.8), Sepsis selected 65.3 (66.1), the Mortality
+view 87.7 (87.8). "One minute" costs nothing extra: it draws the same 10 calls
+as home, and its median frame is 7.0 ms on the stand-in. The lowest phase is
+still one disease selected (61 draw calls), as before this stage.
+
+The seat searches for "One minute" are worked out ahead of the press, in
+slices of at most 4 ms, starting 1.5 seconds after home comes to rest. In
+headless Chrome no slice ran over 4.3 ms and no frame ran over 16.8 ms in the
+2 seconds after the film hands over or the 4 seconds after a returning
+visitor's home appears (24 runs, desktop and phone emulation). This was not
+measured in Safari.
+
+The entry file is 584.82 kB (515.66 kB after stage 3; the cap is 921 kB).
+
+Raw results: `docs/verify/recut/s4-standin.json` and `s4-normal.json`.
