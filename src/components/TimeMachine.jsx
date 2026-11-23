@@ -18,6 +18,8 @@ import { CC } from '../utils/constants';
 import { fireGhosts, clearGhosts } from './GhostShells';
 import { showMoverLabel, hideMoverLabel, syncMoverLabel } from './ui/MoverLabel';
 import { morphRadiusAt, computeLagFactors } from './DiseaseNodes';
+import TourBurst from './TourBurst';
+import { DET, FLASH, detonationPush, flashAt, flashColor, burstCount } from '../utils/detonation';
 // The exit's camera glide is the film's release glide, literally: same seat,
 // same easeGlide, same residual, same arming window and decay. "The second
 // handover must be indistinguishable from the first" (ADDENDUM 1 section 1) is
@@ -33,11 +35,35 @@ import {
 // damped spring with a 120ms time constant").
 const TAU = DUR.tick / 1000;
 
-// The 2020 detonation's white-core flash (DIRECTION section 3, pause 3):
-// exactly 12 rendered frames, the same literal-frame-count technique the
-// rail's own detent pip uses (TimeRail.jsx `pipFrames`).
-const FLASH_FRAMES = 12;
-const FLASH_COLOR = 0xfff3e0; // black-body white-hot core, DIRECTION section 1
+// The 2020 detonation's white-core flash (DIRECTION section 3, pause 3), stage
+// 4: twice its old size, 200 ms on the clock rather than 12 rendered frames
+// (83 ms at 144 Hz), and drawn with normal blending at a colour of luminance
+// 0.80 so the frame stays under the bloom threshold (src/utils/detonation.js).
+// A soft ball: full strength facing the lens, falling to nothing at its rim.
+const FLASH_VERT = `
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const FLASH_FRAG = `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  float ndv = max(dot(normalize(vN), normalize(vV)), 0.0);
+  vec4 diffuseColor = vec4(uColor, uOpacity * ndv * ndv);
+  vec3 outgoingLight = diffuseColor.rgb;
+  #include <opaque_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+// Drawn after every other transparent layer (halos -2, rings 1, particles 2).
+const FLASH_ORDER = 10;
 
 // Exit blend duration: how long `tm.exit` takes to ramp 0->1 after the machine
 // closes, mixing the last Time Machine radius toward the normal
@@ -429,6 +455,37 @@ export function buildTourTimeline(data, startYearIdx, reduced = false) {
   return { segs, cues, pauses, pauseAt, end: t };
 }
 
+// The disease each pause is about, which the tour's labels always keep (stage
+// 4): the rules card has none, the finale is COVID-19's cooling until the
+// flatline hands the frame to rheumatic heart disease.
+const PAUSE_SUBJECT = {
+  rules: null,
+  hivSurge: 'hiv-aids',
+  hivFade: 'hiv-aids',
+  detonation: 'covid-19',
+  peak: 'covid-19',
+  finale: 'covid-19',
+};
+
+/**
+ * The current pause's subject at tour time `t`: the latest pause reached, kept
+ * across the leg that follows it. Pure, and allocation-free (it runs per frame).
+ * @param {object} tl a timeline from buildTourTimeline
+ * @param {number} t tour seconds
+ * @returns {string|null} a disease id
+ */
+export function tourSubjectAt(tl, t) {
+  if (!tl || !tl.pauses.length) return null;
+  let k = -1;
+  for (let i = 0; i < tl.pauseAt.length; i++) {
+    if (t >= tl.pauseAt[i]) k = i; else break;
+  }
+  if (k < 0) return null;
+  const kind = tl.pauses[k].kind;
+  if (kind === 'finale' && t >= tl.pauseAt[k] + FINALE_SPLIT) return 'rheumatic-heart-disease';
+  return PAUSE_SUBJECT[kind] || null;
+}
+
 // How far ahead of the field the scrubber's target may sit and still count as a
 // deliberate step rather than a drag or a flick. One year plus half a detent:
 // an arrow key snaps to the neighbouring year, so its target is never more than
@@ -646,9 +703,14 @@ export default function TimeMachine({ camDist = 900 }) {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }, []);
   // Carry-over D (direction, deferred from Task 13): the 2020 detonation's
-  // white-core flash. `frames` counts down once per rendered frame, the same
-  // literal-frame technique TimeRail's own detent pip uses.
-  const flashRef = useRef({ idx: -1, frames: 0 });
+  // white-core flash. `t0` is the clock (seconds) the cue fired at, -1 when
+  // none is live; its age in milliseconds drives flashAt().
+  const flashRef = useRef({ idx: -1, t0: -1 });
+  // The burst of motes (TourBurst): the same clock stamp, read by its own
+  // frame callback. -1 when none is live.
+  const burstRef = useRef({ idx: -1, t0: -1 });
+  // This frame's clock in seconds, for cues that stamp a start time.
+  const nowRef = useRef(0);
   const flashMeshRef = useRef(null);
   // Fix (review): the flash fires once per tour (occasionally replayed by the
   // verify harness's seek), not every frame, so its geometry/material are
@@ -656,18 +718,27 @@ export default function TimeMachine({ camDist = 900 }) {
   // component's whole lifetime — allocFlash/disposeFlash below own that,
   // instead of a permanent useMemo pair that was never disposed.
   const flashResRef = useRef(null);
-  const allocFlash = () => ({
-    geo: new THREE.SphereGeometry(1, 12, 12),
-    mat: new THREE.MeshBasicMaterial({
-      color: FLASH_COLOR, transparent: true, opacity: 1,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-      // depthTest off is a deliberate overdraw tradeoff: the flash must read
-      // through the galaxy for its 12 frames regardless of which nodes are
-      // nearer the camera, and at 12 frames of one additive sphere the cost
-      // is invisible next to the payoff of the core never getting occluded.
-      depthTest: false,
-    }),
-  });
+  const allocFlash = () => {
+    const c = flashColor();
+    return {
+      geo: new THREE.SphereGeometry(1, 32, 24),
+      mat: new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Vector3(c[0], c[1], c[2]) },
+          uOpacity: { value: 0 },
+        },
+        vertexShader: FLASH_VERT,
+        fragmentShader: FLASH_FRAG,
+        transparent: true,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        // depthTest off is a deliberate overdraw tradeoff: the flash must read
+        // through the galaxy for its 200 ms regardless of which nodes are
+        // nearer the camera; one sphere for 200 ms costs nothing measurable.
+        depthTest: false,
+      }),
+    };
+  };
   const disposeFlash = () => {
     // Read by PostFX: bloom stays awake while the white-core flash draws.
     sceneRefs.postfx.flash = false;
@@ -774,6 +845,19 @@ export default function TimeMachine({ camDist = 900 }) {
       return normalR + (tmR - normalR) * e;
     };
 
+    // The 2020 push (stage 4): written into this one array while it lives and
+    // published as sceneRefs.nodeOffset, null the rest of the time.
+    tm.pushOut = new Float32Array(count * 3);
+    // The current pause's subject, -1 outside the tour; NodeLabels keeps it.
+    tm.subjectIdx = -1;
+    // The burst's mote count: one per PAPERS_PER_MOTE COVID-19 papers in 2020.
+    {
+      const ci = diseases.findIndex((d) => d.id === 'covid-19');
+      const d = ci >= 0 ? diseases[ci] : null;
+      const y = d && d.yearlyPapers ? 2020 - (d.yearStart != null ? d.yearStart : data.yearStart) : -1;
+      tm.burstN = d && y >= 0 && y < d.yearlyPapers.length ? burstCount(d.yearlyPapers[y]) : 0;
+    }
+
     tmRef.current = tm;
     sceneRefs.tm = tm;
     if (typeof window !== 'undefined') window.__tm = tm;
@@ -781,7 +865,26 @@ export default function TimeMachine({ camDist = 900 }) {
 
   // Unmount: clear the published exit flag. With no frame loop left to refresh
   // it, a stale tmExitLive would hold the camera in 'tween' forever.
-  useEffect(() => () => { sceneRefs.tmExitLive = false; }, []);
+  useEffect(() => () => {
+    sceneRefs.tmExitLive = false;
+    if (tmRef.current && sceneRefs.nodeOffset === tmRef.current.pushOut) sceneRefs.nodeOffset = null;
+  }, []);
+
+  // The push's two writers: live (offsets into the array, published) and off
+  // (exact zeros and null). Off on any skip, scrub, exit or seek frame.
+  const clearPush = () => {
+    const tm = tmRef.current;
+    if (sceneRefs.nodeOffset === tm.pushOut) {
+      tm.pushOut.fill(0);
+      sceneRefs.nodeOffset = null;
+    }
+  };
+  const stepPush = (detT, curPos, covidIdx) => {
+    const tm = tmRef.current;
+    if (reducedRef.current || !(detT >= 0) || detT >= DET.end || covidIdx < 0) { clearPush(); return; }
+    detonationPush(curPos, covidIdx, detT, tm.pushOut);
+    sceneRefs.nodeOffset = tm.pushOut;
+  };
 
   // ── Any input during the tour hands the scrubber over, at the year on screen ──
   // The same guard also covers the finale's held frame: the tour can end
@@ -954,8 +1057,15 @@ export default function TimeMachine({ camDist = 900 }) {
           flashResRef.current = allocFlash();
           const mesh = flashMeshRef.current;
           if (mesh) { mesh.geometry = flashResRef.current.geo; mesh.material = flashResRef.current.mat; }
-          flashRef.current = { idx, frames: FLASH_FRAMES };
+          flashRef.current.idx = idx;
+          flashRef.current.t0 = nowRef.current;
           sceneRefs.postfx.flash = true;
+          // The burst of motes: not on the phone tier (no particles there) and
+          // not under reduced motion (held frames).
+          if (TIER !== 'LOW' && !reduced) {
+            burstRef.current.idx = idx;
+            burstRef.current.t0 = nowRef.current;
+          }
         }
         // The muffled 2020 boom (DIRECTION section 5, moment 4): smaller than
         // the thesis ignition, history rhymes but does not shout.
@@ -1390,26 +1500,41 @@ export default function TimeMachine({ camDist = 900 }) {
     const nowMs = state.clock.getElapsedTime() * 1000;
     tm.clockMs = nowMs;
 
-    // Carry-over D: count the flash down one rendered frame at a time,
-    // independent of tour phase/pause, so a harness seek that lands mid-flash
-    // still tears it down cleanly.
+    nowRef.current = state.clock.getElapsedTime();
+
+    // Outside the tour the 2020 moment owns nothing: no push, no subject, and
+    // a live flash or burst (a skip, a scrub, an exit mid-moment) ends now.
+    if (tmPhase !== 'tour') {
+      clearPush();
+      tm.subjectIdx = -1;
+      burstRef.current.t0 = -1;
+      if (flashRef.current.t0 >= 0) flashRef.current.t0 = nowRef.current - 1;
+    }
+
+    // Carry-over D, stage 4: the flash runs 200 ms on the clock, independent
+    // of the tour's pause, so a held frame still lets it play out and end.
     const fl = flashRef.current;
-    if (fl.frames > 0) {
-      fl.frames -= 1;
-      sceneRefs.postfx.flash = fl.frames > 0;
-      const p = store.curPos[fl.idx];
+    if (fl.t0 >= 0) {
+      const ms = (nowRef.current - fl.t0) * 1000;
       const mesh = flashMeshRef.current;
-      if (mesh && p) {
-        mesh.visible = true;
-        mesh.position.set(p[0], p[1], p[2]);
-        const r0 = tm.radiusAt ? tm.radiusAt(fl.idx) : 2;
-        mesh.scale.setScalar(Math.max(2, r0 * 1.4));
-      }
-      // Countdown just ended: the flash has no further use for its geometry
-      // and material until the next shockwave cue allocates a fresh pair.
-      if (fl.frames === 0) {
+      if (ms >= FLASH.ms) {
+        // Over: the flash has no further use for its geometry and material
+        // until the next shockwave cue allocates a fresh pair.
+        fl.t0 = -1;
         if (mesh) mesh.visible = false;
         disposeFlash();
+      } else {
+        sceneRefs.postfx.flash = true;
+        const p = store.curPos[fl.idx];
+        const res = flashResRef.current;
+        if (mesh && p && res) {
+          mesh.visible = true;
+          mesh.renderOrder = FLASH_ORDER;
+          mesh.position.set(p[0], p[1], p[2]);
+          const r0 = tm.radiusAt ? tm.radiusAt(fl.idx) : 2;
+          mesh.scale.setScalar(Math.max(FLASH.minScale, r0 * FLASH.radii));
+          res.mat.uniforms.uOpacity.value = flashAt(ms);
+        }
       }
     } else if (flashMeshRef.current && flashMeshRef.current.visible) {
       flashMeshRef.current.visible = false;
@@ -1500,6 +1625,12 @@ export default function TimeMachine({ camDist = 900 }) {
         // hold may be under FINALE_SPLIT + FINALE_HOLD, still exits rather than
         // running past its last frame.
         r.exitAt = finaleExitAt(r.tl);
+        // The 2020 moment's own clock origin: the shockwave cue.
+        r.detAt = -1;
+        for (let k = 0; k < r.tl.cues.length; k++) {
+          if (r.tl.cues[k].kind === 'shockwave') { r.detAt = r.tl.cues[k].t; break; }
+        }
+        r.covidIdx = store.idMap['covid-19'] !== undefined ? store.idMap['covid-19'] : -1;
         // The tour opens on a rewind: nothing was "just left", and the first
         // detent the engine sees must not read as a crossing.
         clearAccents(tm);
@@ -1544,6 +1675,9 @@ export default function TimeMachine({ camDist = 900 }) {
         clearAccents(tm);
         accentRef.current.detent = Math.round(tm.yearFloat);
         accentRef.current.crossedAt = nowMs;
+        // A seek is a jump: the push starts over from the seeked clock on the
+        // next frame.
+        clearPush();
         return;
       }
 
@@ -1563,10 +1697,22 @@ export default function TimeMachine({ camDist = 900 }) {
       // the exit it just requested.
       if (store.tmSkipRequested) {
         tm.targetYear = Math.round(tm.yearFloat);
+        clearPush();
+        tm.subjectIdx = -1;
+        burstRef.current.t0 = -1;
         beginExit(clock);
         useStore.getState().tmExitSkip();
         return;
       }
+
+      // The pause subject for the labels, and the 2020 push, both pure
+      // functions of the tour clock, so a held (seeked) frame holds them too.
+      {
+        const sid = tourSubjectAt(r.tl, t);
+        const si = sid ? store.idMap[sid] : undefined;
+        tm.subjectIdx = si !== undefined ? si : -1;
+      }
+      stepPush(r.detAt >= 0 ? t - r.detAt : -1, store.curPos, r.covidIdx != null ? r.covidIdx : -1);
 
       if (r.paused != null) { tm.rate = 0; return; }
 
@@ -1591,6 +1737,7 @@ export default function TimeMachine({ camDist = 900 }) {
       // handover, which drops r.exitAt and leaves the rail with the viewer.
       if (r.exitAt != null && t >= r.exitAt) {
         tm.targetYear = Math.round(tm.yearFloat);
+        clearPush();
         beginExit(clock);
       }
     } else if (tm.active) {
@@ -1632,5 +1779,12 @@ export default function TimeMachine({ camDist = 900 }) {
   // scene (no shared uniform, no ignite amount), so it cannot bloom anything
   // but itself. It carries no geometry/material of its own here — allocFlash/
   // disposeFlash wire those in only while a flash is actually live.
-  return <mesh ref={flashMeshRef} visible={false} frustumCulled={false} />;
+  // The burst of motes is its own small Points object (TourBurst), drawn only
+  // while it flies.
+  return (
+    <>
+      <mesh ref={flashMeshRef} visible={false} frustumCulled={false} renderOrder={FLASH_ORDER} />
+      <TourBurst burstRef={burstRef} count={tmRef.current.burstN} />
+    </>
+  );
 }

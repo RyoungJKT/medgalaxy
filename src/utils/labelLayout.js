@@ -109,4 +109,104 @@ export function cullOverlaps(cands, limit = Infinity, collide = true) {
   return kept;
 }
 
+// ── The Time Machine tour's labels (stage 4) ─────────────────────────────────
+// The tour's argument is a handful of nodes changing size, so it draws at most
+// 12 names whatever the frame's width, and the current pause's subject is
+// always one of them. Nothing else may sit on the subject's disc (the frame is
+// about that sphere) or on the caption card. The scrubber and home keep
+// labelCap / restCap above.
+export const TOUR_LABEL_CAP = 12;
+
+/**
+ * Does a label rect (centre-anchored in x, top-anchored in y) touch a disc?
+ * @param {{x:number, top:number, w:number, h:number}} r
+ * @param {{x:number, y:number, r:number}} d
+ */
+export function rectHitsDisc(r, d) {
+  const left = r.x - r.w / 2, right = r.x + r.w / 2;
+  const cx = d.x < left ? left : d.x > right ? right : d.x;
+  const cy = d.y < r.top ? r.top : d.y > r.top + r.h ? r.top + r.h : d.y;
+  const dx = d.x - cx, dy = d.y - cy;
+  return dx * dx + dy * dy < d.r * d.r;
+}
+
+// The caption card's box (TimeRail.jsx TimeCaption): bottom 178 (150 on a
+// phone), padding 16 x 28 (12 x 18), the hero line at clamp(16, 2.4vw, 26) and
+// the others at clamp(13, 1.7vw, 18), line height 1.3, the data line at 11 px
+// 8 below, the micro-line (tall frames only) at 10 px 6 below and up to 620 px
+// wide, the card at most 76vw (90vw) wide. Text widths use the monospace
+// advance, so this is the card's size to within a few pixels, then a margin.
+const CAP_MARGIN = 8;
+const clampN = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+/**
+ * The caption card's rect for the label cull, or null when no caption is up.
+ * @param {{lines?:string[], data?:string, micro?:string}|null} caption
+ * @param {number} vw viewport width
+ * @param {number} vh viewport height
+ * @param {boolean} mob phone layout
+ * @param {boolean} tall the micro-line is shown (viewport height >= 700)
+ */
+export function tourCaptionRect(caption, vw, vh, mob, tall) {
+  if (!caption) return null;
+  const lines = caption.lines || [];
+  const bottom = vh - (mob ? 150 : 178);
+  const padX = mob ? 18 : 28, padY = mob ? 12 : 16;
+  const maxW = (mob ? 0.9 : 0.76) * vw;
+  const avail = maxW - 2 * padX;
+  let textW = 0;
+  let h = 2 * padY + 2;
+  for (let i = 0; i < lines.length; i++) {
+    const fs = i === 0 ? clampN(0.024 * vw, 16, 26) : clampN(0.017 * vw, 13, 18);
+    const w = labelWidth(lines[i].length, fs);
+    // Desktop lines never wrap; a phone's wrap onto as many rows as they need.
+    const rows = mob ? Math.max(1, Math.ceil(w / avail)) : 1;
+    textW = Math.max(textW, mob ? Math.min(w, avail) : w);
+    h += rows * fs * 1.3;
+  }
+  if (caption.data) {
+    textW = Math.max(textW, Math.min(labelWidth(caption.data.length, 11), avail));
+    h += 8 + 11 * LINE_H * Math.max(1, Math.ceil(labelWidth(caption.data.length, 11) / avail));
+  }
+  if (caption.micro && tall) {
+    const mw = Math.min(mob ? 0.8 * vw : 620, avail);
+    h += 6 + 10 * LINE_H * Math.max(1, Math.ceil(labelWidth(caption.micro.length, 10) / mw));
+    textW = Math.max(textW, Math.min(labelWidth(caption.micro.length, 10), mw));
+  }
+  const w = Math.min(maxW, textW + 2 * padX + 2) + 2 * CAP_MARGIN;
+  h += CAP_MARGIN;
+  return { x: vw / 2, top: bottom - h, w, h };
+}
+
+/**
+ * The tour's cull: at most `cap` labels in all, hover and selection counted in
+ * it, the pause subject always kept (pinned), and no other label on the
+ * subject's disc, on the caption card, or on another label.
+ * @param {Array<{i:number, x:number, top:number, w:number, h:number, pinned?:boolean}>} cands
+ *   sorted by priority, biggest first; mutated (pinned) for the subject
+ * @param {number} cap
+ * @param {number} subjectIdx -1 for none
+ * @param {{x:number, y:number, r:number}|null} disc the subject's projected disc
+ * @param {{x:number, top:number, w:number, h:number}|null} band the caption card
+ * @returns {number[]}
+ */
+export function cullTourLabels(cands, cap, subjectIdx, disc, band) {
+  let pinned = 0;
+  let w = 0;
+  for (let k = 0; k < cands.length; k++) {
+    const c = cands[k];
+    if (c.i === subjectIdx) c.pinned = true;
+    if (!c.pinned) {
+      if (disc && rectHitsDisc(c, disc)) continue;
+      if (band && rectsOverlap(c, band)) continue;
+    } else {
+      pinned += 1;
+    }
+    cands[w++] = c;
+  }
+  cands.length = w;
+  const budget = cap - pinned;
+  return cullOverlaps(cands, budget > 0 ? budget : 0);
+}
+
 export default cullOverlaps;

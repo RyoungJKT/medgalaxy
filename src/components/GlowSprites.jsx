@@ -191,6 +191,10 @@ export default function GlowSprites() {
     // Row 1 `deaths` of the node frame: this sphere's papers-to-deaths progress.
     const frame = sceneRefs.nodeFrame;
     const fd = frame && frame.count === count ? frame.data : null;
+    // The Time Machine's 2020 push (sceneRefs.nodeOffset, null otherwise): a
+    // halo rides with its pushed sphere rather than staying at the old seat.
+    const off = sceneRefs.nodeOffset;
+    const offOk = !flying && !!(off && off.length >= count * 3);
     for (let k = 0; k < glowIndices.length; k++) {
       const idx = glowIndices[k];
       if (flying) {
@@ -198,6 +202,9 @@ export default function GlowSprites() {
       } else {
         const p = curPos[idx];
         cArr[k * 3] = p[0]; cArr[k * 3 + 1] = p[1]; cArr[k * 3 + 2] = p[2];
+        if (offOk) {
+          cArr[k * 3] += off[idx * 3]; cArr[k * 3 + 1] += off[idx * 3 + 1]; cArr[k * 3 + 2] += off[idx * 3 + 2];
+        }
       }
       _args.bright = flying ? asm.bright[idx] : 1;
       _args.boost = k === boostSlot ? boostValue : 0;

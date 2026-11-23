@@ -4,7 +4,10 @@ import useStore from '../store';
 import { CC } from '../utils/constants';
 import { nR, isMob, neglectColor } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
-import { labelCap, restCap, labelWidth, labelHeight, cullOverlaps } from '../utils/labelLayout';
+import {
+  labelCap, restCap, labelWidth, labelHeight, cullOverlaps,
+  TOUR_LABEL_CAP, tourCaptionRect, cullTourLabels, rectsOverlap,
+} from '../utils/labelLayout';
 import { railBandHeight } from './ui/TimeRail';
 
 const pv = new THREE.Vector3();
@@ -67,6 +70,14 @@ export default function NodeLabels() {
     const rA = new Float32Array(n);
     const fsA = new Float32Array(n);
     const showA = new Uint8Array(n);
+    // The unclamped screen centre, for the tour subject's disc.
+    const sxRawA = new Float32Array(n);
+    const syA = new Float32Array(n);
+    // The tour's exclusions (stage 4): the subject's projected disc, reused,
+    // and the caption card's rect, rebuilt only when the caption or the frame
+    // size changes.
+    const disc = { x: 0, y: 0, r: 0 };
+    const band = { caption: undefined, w: 0, h: 0, rect: null };
     // Candidate rects for the budget/collision pass, allocated once and
     // refilled in place: the pass runs every frame and must not allocate.
     const nameLen = diseases.map((d) => (d.label ? d.label.length : 0));
@@ -150,6 +161,22 @@ export default function NodeLabels() {
         ? rc.height - railBandHeight(mob) - RAIL_MARGIN
         : rc.height;
       const narrow = rc.width < NARROW;
+      // The tour (not the scrubber, not home) caps its labels at 12 and always
+      // names the current pause's subject (stage 4).
+      const tour = storeState.tmPhase === 'tour';
+      const subjIdx = tour && tm && tm.subjectIdx != null ? tm.subjectIdx : -1;
+      if (tour) {
+        const cap = storeState.tmCaption;
+        if (cap !== band.caption || rc.width !== band.w || rc.height !== band.h) {
+          band.caption = cap;
+          band.w = rc.width;
+          band.h = rc.height;
+          band.rect = tourCaptionRect(cap, rc.width, rc.height, mob, rc.height >= 700);
+        }
+      }
+      // The 2020 push (sceneRefs.nodeOffset): labels ride with their spheres.
+      const nodeOff = sceneRefs.nodeOffset;
+      const offOk = !!(nodeOff && nodeOff.length >= n * 3);
 
       const tanHalfFov = Math.tan(Math.PI / 6); // fov=60 → half=30°
 
@@ -169,6 +196,11 @@ export default function NodeLabels() {
         if (!kids[i]) continue;
 
         pv.set(curPos[i][0], curPos[i][1], curPos[i][2]);
+        if (offOk) {
+          pv.x += nodeOff[i * 3];
+          pv.y += nodeOff[i * 3 + 1];
+          pv.z += nodeOff[i * 3 + 2];
+        }
 
         // Distance from camera to this specific node
         const nodeDist = pv.distanceTo(camera.position);
@@ -180,6 +212,8 @@ export default function NodeLabels() {
 
         let sx = (pv.x * 0.5 + 0.5) * rc.width;
         const sy = (-pv.y * 0.5 + 0.5) * rc.height;
+        sxRawA[i] = sx;
+        syA[i] = sy;
 
         // Clamp so labels don't get cut off at screen edges
         sx = Math.max(40, Math.min(rc.width - 40, sx));
@@ -203,7 +237,7 @@ export default function NodeLabels() {
         // Hide very tiny labels when zoomed out. The finale's isolated node is
         // exempt: it is small precisely because it never surged, and the whole
         // closing shot is about reading its name.
-        if (screenR < 0.3 && i !== hovIdx && i !== focusIdx) continue;
+        if (screenR < 0.3 && i !== hovIdx && i !== focusIdx && i !== subjIdx) continue;
 
         // Header/search exclusion zone: a label that would ride up into the
         // chrome is pushed back down to the line, and one whose node is itself
@@ -221,6 +255,16 @@ export default function NodeLabels() {
         if (top + h > bottomLimit) {
           if (sy > bottomLimit) continue;
           top = bottomLimit - h;
+        }
+        // The tour subject's name never sits on the caption card: it rides up
+        // above the card. Everyone else is culled off the card below.
+        if (i === subjIdx && band.rect) {
+          const c = pool[i];
+          c.x = sx; c.top = top; c.w = labelWidth(nameLen[i], fs); c.h = h;
+          if (rectsOverlap(c, band.rect)) {
+            const up = band.rect.top - h;
+            if (up >= topLimit) top = up;
+          }
         }
 
         sxA[i] = sx;
@@ -242,7 +286,9 @@ export default function NodeLabels() {
       // of names; narrow keeps labelCap either way, its own 12-40 floor
       // already tight enough that a separate rest number would be the same
       // number.
-      const cap = narrow ? labelCap(rc.width) : (tmActive ? labelCap(rc.width) : restCap(rc.width));
+      const cap = tour
+        ? TOUR_LABEL_CAP
+        : narrow ? labelCap(rc.width) : (tmActive ? labelCap(rc.width) : restCap(rc.width));
       cands.length = 0;
       for (let i = 0; i < diseases.length; i++) {
         if (!showA[i]) continue;
@@ -257,7 +303,19 @@ export default function NodeLabels() {
         cands.push(c);
       }
       cands.sort(byPriority);
-      const keep = cullOverlaps(cands, cap);
+      let keep;
+      if (tour) {
+        let d = null;
+        if (subjIdx >= 0 && showA[subjIdx]) {
+          disc.x = sxRawA[subjIdx];
+          disc.y = syA[subjIdx];
+          disc.r = rA[subjIdx];
+          d = disc;
+        }
+        keep = cullTourLabels(cands, cap, subjIdx, d, band.rect);
+      } else {
+        keep = cullOverlaps(cands, cap);
+      }
       for (let i = 0; i < diseases.length; i++) if (showA[i]) showA[i] = 0;
       for (let k = 0; k < keep.length; k++) showA[keep[k]] = 1;
 

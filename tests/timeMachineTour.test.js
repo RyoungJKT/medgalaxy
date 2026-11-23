@@ -16,6 +16,8 @@ import {
   HIV_FADE_SEAT,
   DETONATION_SEAT,
   layoutRadius,
+  tourSubjectAt,
+  FINALE_SPLIT,
 } from '../src/components/TimeMachine';
 import { ACCENT_MAX_RATE } from '../src/utils/timeMachineData';
 import { captionNames } from '../src/utils/captions';
@@ -669,8 +671,9 @@ describe('no automatic tour', () => {
   });
 
   it('only a visitor handler, the dev hook and the store name startTimeMachine(true) or startTimeMachine(!', () => {
-    // TimeRail.jsx is the rail's replay button (a visitor's click).
-    const allowed = new Set(['Header.jsx', 'HintChips.jsx', 'TimeMachine.jsx', 'TimeRail.jsx', 'store.js']);
+    // TimeRail.jsx is the rail's replay button, HomeBand.jsx the home band's
+    // primary button (both a visitor's click).
+    const allowed = new Set(['Header.jsx', 'HomeBand.jsx', 'TimeMachine.jsx', 'TimeRail.jsx', 'store.js']);
     const found = walk(SRC)
       .filter((f) => /startTimeMachine\((true|!)/.test(readFileSync(f, 'utf8')))
       .map((f) => basename(f))
@@ -697,5 +700,39 @@ describe('midSentence', () => {
     expect(midSentence('HIV/AIDS')).toBe('HIV/AIDS');
     expect(midSentence('COVID-19')).toBe('COVID-19');
     expect(midSentence('COPD')).toBe('COPD');
+  });
+});
+
+describe('tourSubjectAt: the pause subject the tour labels always keep', () => {
+  const tl = buildTourTimeline(data, data.nYears - 1);
+  const at = (k, frac = 0.5) => tl.pauseAt[k] + frac * tl.pauses[k].hold;
+  const idx = (kind) => tl.pauses.findIndex((p) => p.kind === kind);
+
+  it('has no subject before the first pause and at the rules card', () => {
+    expect(tourSubjectAt(tl, 0)).toBe(null);
+    expect(tourSubjectAt(tl, at(idx('rules')))).toBe(null);
+  });
+
+  it('names the disease each pause is about', () => {
+    expect(tourSubjectAt(tl, at(idx('hivSurge')))).toBe('hiv-aids');
+    expect(tourSubjectAt(tl, at(idx('hivFade')))).toBe('hiv-aids');
+    expect(tourSubjectAt(tl, at(idx('detonation')))).toBe('covid-19');
+    expect(tourSubjectAt(tl, at(idx('peak')))).toBe('covid-19');
+    const f = idx('finale');
+    expect(tourSubjectAt(tl, tl.pauseAt[f] + 0.1)).toBe('covid-19');
+    expect(tourSubjectAt(tl, tl.pauseAt[f] + FINALE_SPLIT + 0.01)).toBe('rheumatic-heart-disease');
+  });
+
+  it('keeps the last pause subject across the leg that follows it', () => {
+    const k = idx('hivSurge');
+    const legMid = (tl.pauseAt[k] + tl.pauses[k].hold + tl.pauseAt[k + 1]) / 2;
+    expect(tourSubjectAt(tl, legMid)).toBe('hiv-aids');
+  });
+
+  it('every subject it names is a disease in the data', () => {
+    for (let t = 0; t <= tl.end; t += 0.25) {
+      const id = tourSubjectAt(tl, t);
+      if (id) expect(idMap[id]).toBeGreaterThanOrEqual(0);
+    }
   });
 });
