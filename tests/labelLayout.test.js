@@ -16,6 +16,7 @@ import {
   cullTourLabels,
   labelHeight,
   labelBlockHeight,
+  captionHasGloss,
 } from '../src/utils/labelLayout';
 
 // A label rect at a given center-x/top, sized like a real disease name.
@@ -243,5 +244,19 @@ describe('a name with its plain description under it', () => {
   it('stacks the gloss line box under the name line box', () => {
     expect(labelBlockHeight(16, 12)).toBe(labelHeight(16) + labelHeight(12));
     expect(labelBlockHeight(15, 11)).toBe(labelHeight(15) + labelHeight(11));
+  });
+});
+
+describe('does a tour card already hold the subject\'s plain description (whole review I1)', () => {
+  const g = 'a virus that weakens the body\'s defences';
+  it('in any of its lines, its small line or its micro line, whatever the first letter\'s case', () => {
+    expect(captionHasGloss({ lines: ['x'], micro: 'HIV/AIDS: a virus that weakens the body\'s defences.' }, g)).toBe(true);
+    expect(captionHasGloss({ lines: ['x'], data: 'A virus that weakens the body\'s defences.' }, g)).toBe(true);
+    expect(captionHasGloss({ lines: ['x', `It is ${g}.`] }, g)).toBe(true);
+  });
+  it('not when no line has it, nor with no card or no description', () => {
+    expect(captionHasGloss({ lines: ['Rheumatic heart disease never surged at all.'], data: 'Its best year: 3 papers.' }, g)).toBe(false);
+    expect(captionHasGloss(null, g)).toBe(false);
+    expect(captionHasGloss({ lines: ['x'] }, '')).toBe(false);
   });
 });

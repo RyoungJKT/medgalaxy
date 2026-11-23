@@ -24,6 +24,7 @@ import { READ_PER_CHAR_MS } from '../src/utils/storyTiming';
 import { ACCENT_MAX_RATE } from '../src/utils/timeMachineData';
 import { captionNames } from '../src/utils/captions';
 import { glossOf, plainName } from '../src/content/plainWords';
+import { captionHasGloss } from '../src/utils/labelLayout';
 
 const idMap = Object.fromEntries(diseases.map((d, i) => [d.id, i]));
 const data = buildTimeMachineData(diseases);
@@ -543,7 +544,12 @@ describe('buildTourTimeline reduced motion', () => {
 
 describe('buildTourCaptions', () => {
   it('derives the rules pause from the span of the file', () => {
-    expect(caps.rules.lines[0]).toBe('35 years of attention, year by year.');
+    expect(caps.rules.lines[0]).toBe(`${data.nYears} years of research, year by year.`);
+  });
+
+  it('says research, as "To the edge" does, where the card is about research in general', () => {
+    expect(caps.peak.lines[0]).toBe('Research can move this fast.');
+    for (const k of ['rules', 'peak']) expect(caps[k].lines.join(' ')).not.toMatch(/attention/i);
   });
 
   it('says what a sphere is and "research papers" at the first use in the tour', () => {
@@ -777,5 +783,52 @@ describe('tourSubjectAt: the pause subject the tour labels always keep', () => {
       const id = tourSubjectAt(tl, t);
       if (id) expect(idMap[id]).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe('the tour harness and the film\'s names', () => {
+  it('__tour.seek ending the film clears the film\'s own names object', () => {
+    const src = readFileSync(new URL('../src/components/TimeMachine.jsx', import.meta.url), 'utf8');
+    const seek = src.slice(src.indexOf('seek: (pauseIndex'), src.indexOf('resume: () =>', src.indexOf('seek: (pauseIndex')));
+    expect(seek).toMatch(/finishOverture\(\);[\s\S]*filmLabelsOff\(\);/);
+    expect(src).toMatch(/import \{ filmLabelsOff \} from '\.\/OvertureSequence';/);
+  });
+});
+
+describe('the plain description of each pause subject is on screen (whole review I1)', () => {
+  // The card each subject is seen under, and whether the name layer adds the
+  // description under the name: by the rule, when the card does not print it.
+  const tl = buildTourTimeline(data, data.nYears - 1, false, tourExtraHolds(caps));
+  const cardAt = (k, t) => {
+    const kind = tl.pauses[k].kind;
+    if (kind === 'finale') return t >= tl.pauseAt[k] + FINALE_SPLIT ? caps.flatline : caps.cooling;
+    return caps[kind];
+  };
+  it('every pause with a subject: on the card, or drawn under the name', () => {
+    let added = 0, onCard = 0;
+    for (let k = 0; k < tl.pauses.length; k++) {
+      const times = tl.pauses[k].kind === 'finale' ? [tl.pauseAt[k] + 0.1, tl.pauseAt[k] + FINALE_SPLIT + 0.1] : [tl.pauseAt[k] + 0.1];
+      for (const t of times) {
+        const id = tourSubjectAt(tl, t);
+        if (!id) continue;
+        const d = diseases[idMap[id]];
+        const card = cardAt(k, t);
+        if (captionHasGloss(card, glossOf(d))) onCard++; else added++;
+      }
+    }
+    expect(onCard).toBeGreaterThan(0);
+    expect(added).toBeGreaterThan(0);
+  });
+  it('the closing subject\'s card does not print it, so the name layer does', () => {
+    const rhd = diseases[idMap['rheumatic-heart-disease']];
+    expect(captionHasGloss(caps.flatline, glossOf(rhd))).toBe(false);
+    // The two pauses that print it as their small line.
+    expect(captionHasGloss(caps.hivSurge, glossOf(diseases[idMap['hiv-aids']]))).toBe(true);
+    expect(captionHasGloss(caps.detonation, glossOf(diseases[idMap['covid-19']]))).toBe(true);
+  });
+  it('the name layer reads the rule from the card, not from an id', () => {
+    const src = readFileSync(new URL('../src/components/NodeLabels.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/captionHasGloss\(/);
+    expect(src).not.toMatch(/rheumatic-heart-disease/);
   });
 });

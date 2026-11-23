@@ -15,7 +15,7 @@ import {
   REDUCED_PLACES, storyFx, reducedMinuteFx, settleMinute, createMinuteEngine, easeHermite, FX_REST,
   behindCount, releaseTime, exampleSeat, wideBand,
   storyBand, captionBlockPx, clockBlockPx, captionStates, CAPTION_CSS, CLOCK_CSS, frameOf,
-  edgePlan, edgePlanSteps, drainSteps, heldPose, followDrift, EDGE_CAM, seatSearch,
+  edgePlan, edgePlanSteps, drainSteps, heldPose, followDrift, EDGE_CAM, seatSearch, lookCaptions,
 } from '../src/components/MinuteStory';
 import { edgeStops, edgeTimeline, EDGE_WORDS, edgeLabelPlan } from '../src/utils/edgeStory';
 import { readFileSync } from 'node:fs';
@@ -283,6 +283,54 @@ describe('the camera plan', () => {
     for (const c of REDUCED_PLACES) {
       expect(reducedDip(c)).toBe(1);
       expect(reducedDip(c + 0.31)).toBe(0);
+    }
+  });
+});
+
+describe('the prologue example from a zoomed-in camera', () => {
+  // Twelve directions spread over the sphere (a golden spiral), at the
+  // camera distances the whole review measured the search failing from.
+  const DIRS = [];
+  for (let k = 0; k < 12; k++) {
+    const y = 1 - (2 * (k + 0.5)) / 12;
+    const rr = Math.sqrt(1 - y * y);
+    const th = k * Math.PI * (3 - Math.sqrt(5));
+    DIRS.push([rr * Math.cos(th), y, rr * Math.sin(th)]);
+  }
+  const DISTS = [700, 500, 400, 300, 120, 60];
+  const cases = (ds) => {
+    const subj = minuteSubjects(ds);
+    const st = useStore.getState();
+    const f = minuteField(ds, ds === diseases ? st.catPos : ds.map((d) => st.catPos[diseases.indexOf(d)]), MINUTE_CAM.DRIFT);
+    const misses = [];
+    for (const dist of DISTS) {
+      for (const dir of DIRS) {
+        const from = dir.map((v) => v * dist);
+        for (const portrait of [false, true]) {
+          const pick = exampleSeat({ diseases: ds, subjects: subj, field: f, from, fromTarget: [0, 0, 0], turn0: 0, portrait });
+          if (!pick) { misses.push(`${dist} ${dir.map((v) => v.toFixed(2)).join(',')} ${portrait ? 'portrait' : 'wide'}`); continue; }
+          // The pick is a ring example, and the ring is drawn round it.
+          expect(ringExampleOrder(ds, subj)).toContain(pick.i);
+        }
+      }
+    }
+    return misses;
+  };
+
+  it('finds an example from every one of them on today\'s data', () => {
+    expect(cases(diseases)).toEqual([]);
+  });
+
+  it('finds one with the first choice removed from the data', () => {
+    const first = ringExampleOrder(diseases, subjects)[0];
+    const ds = diseases.filter((_, i) => i !== first);
+    expect(cases(ds)).toEqual([]);
+  });
+
+  it('the home seat still gets the first choice, pushed in', () => {
+    for (const sh of SHAPES) {
+      const pick = exampleFor(sh);
+      expect(pick.push).toBe(true);
     }
   });
 });
@@ -863,6 +911,66 @@ describe('the engine', () => {
     // The example stays named until the open line, after the minute starts.
     expect(engine.state().labels).toEqual({ subject: i, pinned: [], cap: 6, capPhone: 2 });
   });
+
+  it('reads the phone layout at the press only, never in the frame loop', () => {
+    let reads = 0, shapes = 0;
+    makeEngine({ shape: () => { shapes++; return { portrait: false, aspect: 1.6 }; }, readMob: () => { reads++; } });
+    useMinute.getState().start();
+    run(0, P + 10);
+    expect(shapes).toBeGreaterThan(FPS);
+    expect(reads).toBe(1);
+  });
+
+  it('a names object the engine did not set is left alone by its exits', () => {
+    const other = { subject: -1, pinned: [], cap: 1 };
+    for (const exit of [
+      () => engine.claim('tour'),
+      () => { useMinute.getState().stop(); run(P + 12 + 1 / FPS, P + 14); },
+    ]) {
+      makeEngine();
+      useMinute.getState().start();
+      run(0, P + 12);
+      expect(sceneRefs.storyLabels).not.toBe(null);
+      sceneRefs.storyLabels = other;
+      exit();
+      expect(sceneRefs.storyLabels).toBe(other);
+      sceneRefs.storyLabels = null;
+      if (useMinute.getState().active) useMinute.getState().stop();
+      engine.claim();
+    }
+  });
+
+  it('unmount settles the story and clears its own names', () => {
+    useMinute.getState().start();
+    run(0, P + 12);
+    expect(sceneRefs.story.on).toBe(true);
+    expect(sceneRefs.storyLabels).not.toBe(null);
+    engine.unmount();
+    atRest();
+    expect(sceneRefs.storyLabels).toBe(null);
+    // Not its own: kept.
+    const other = { subject: -1, pinned: [], cap: 1 };
+    makeEngine();
+    sceneRefs.storyLabels = other;
+    engine.unmount();
+    expect(sceneRefs.storyLabels).toBe(other);
+    sceneRefs.storyLabels = null;
+  });
+
+  it('a harness seek for the other story kind does nothing and says false', () => {
+    useMinute.getState().start('minute');
+    run(0, 2);
+    expect(engine.harnessSeek(20, 'edge')).toBe(false);
+    expect(engine.r.pendingSeek).toBe(null);
+    expect(useMinute.getState().kind).toBe('minute');
+    expect(engine.harnessSeek(20, 'minute')).toBe(true);
+    expect(engine.r.pendingSeek).toBe(20);
+    useMinute.getState().stop();
+    engine.claim();
+    // Nothing playing: it starts the kind asked for.
+    expect(engine.harnessSeek(5, 'edge')).toBe(true);
+    expect(useMinute.getState().kind).toBe('edge');
+  });
 });
 
 // ─── The band between the clock and the caption ──────────────────────────────
@@ -883,7 +991,8 @@ describe('the band between the clock and the caption', () => {
     expect(cap).toContain(`maxWidth: mob ? '${Math.round(C.width.mobile * 100)}vw' : '${Math.round(C.width.desktop * 100)}vw'`);
     expect(clk).toContain(`top: mob ? ${K.top.mobile} : ${K.top.desktop}`);
     expect(clk).toContain(`fontSize: mob ? ${K.clock.mobile} : ${K.clock.desktop}, lineHeight: ${K.clock.lineHeight}`);
-    expect(clk).toContain(`fontSize: mob ? ${K.tally.mobile} : ${K.tally.desktop}, marginTop: ${K.tally.gap}`);
+    expect(cap).toContain(`fontSize: DATA_SIZE, lineHeight: ${C.dataLineHeight},`);
+    expect(clk).toContain(`fontSize: mob ? ${K.tally.mobile} : ${K.tally.desktop}, marginTop: ${K.tally.gap}, lineHeight: ${K.tally.lineHeight},`);
     expect(clk).toContain(`fontSize: mob ? ${K.paper.mobile} : ${K.paper.desktop}, lineHeight: ${K.paper.lineHeight}`);
   });
 
@@ -962,12 +1071,29 @@ const edgeFieldOf = () => minuteField(diseases, st0.catPos, MINUTE_CAM.DRIFT, 'p
 const eField = edgeFieldOf();
 const eStops = edgeStops(diseases);
 const { captions: eCaps, T: ET } = edgeTimeline(diseases, eStops);
-const eLook = eCaps.filter((c) => c.id === 'far' || c.id === 'deaths');
+const eLook = lookCaptions(eCaps, ET);
 function edgePlanFor(sh, extra = {}) {
   const rest = seatPos(sh.camDist, SEAT.rest);
   return edgePlan({ from: rest, field: eField, stops: eStops, T: ET, rest, portrait: sh.portrait, aspect: sh.aspect, camDist: sh.camDist, captions: eLook, ...extra });
 }
 const frac0 = (s) => s.rShown / Math.sin(Math.atan(MINUTE_CAM.HOLD_FRAC * TAN_HALF));
+
+describe('To the edge: the look back\'s band', () => {
+  it('holds every caption shown from the look back\'s seat to the pull back', () => {
+    const want = eCaps.filter((c) => c.t >= ET.lookSeat && c.t < ET.pull0);
+    expect(eLook).toEqual(want);
+    expect(eLook.length).toBeGreaterThanOrEqual(2);
+  });
+  for (const [w, h, mob] of [[1440, 900, false], [1280, 720, false], [390, 844, true]]) {
+    it(`at ${w} by ${h} the band covers the tallest of them`, () => {
+      const b = storyBand({ width: w, height: h, mob, clock: false, captions: captionStates(eLook) });
+      let tallest = 0;
+      for (const st of captionStates(eLook)) tallest = Math.max(tallest, captionBlockPx(st, w, mob));
+      const bottom = mob ? CAPTION_CSS.bottom.mobile : CAPTION_CSS.bottom.desktop;
+      expect(b.bottomPx).toBeGreaterThanOrEqual(bottom + tallest);
+    });
+  }
+});
 
 describe('To the edge: the camera plan', () => {
   for (const sh of SHAPES) {
@@ -1391,19 +1517,21 @@ describe('To the edge: the engine', () => {
     sceneRefs.camera = null;
   });
 
-  it('unmount mid-story: restoreControls puts the nearest distance back', () => {
+  it('unmount mid-story: the nearest distance back, the story settled', () => {
     const target = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
     sceneRefs.controls = { target, autoRotate: false, autoRotateSpeed: 0, minDistance: 50 };
     sceneRefs.camera = { position: { x: 0, y: 0, z: 1120 }, lookAt() {} };
     useMinute.getState().start('edge');
     run(0, ET.seats[0] + 1);
     expect(sceneRefs.controls.minDistance).toBeLessThanOrEqual(1);
-    engine.restoreControls();
+    engine.unmount();
     expect(sceneRefs.controls.minDistance).toBe(50);
+    expect(sceneRefs.story.on).toBe(false);
+    expect(useMinute.getState().active).toBe(false);
     // The component's cleanup calls it (read from the source).
     const src = readFileSync(new URL('../src/components/MinuteStory.jsx', import.meta.url), 'utf8');
     const cleanup = src.slice(src.indexOf('return () => {\n      unsubHover();'));
-    expect(cleanup.slice(0, cleanup.indexOf('};'))).toMatch(/eng\.restoreControls\(\)/);
+    expect(cleanup.slice(0, cleanup.indexOf('};'))).toMatch(/eng\.unmount\(\)/);
     sceneRefs.controls = null;
     sceneRefs.camera = null;
   });

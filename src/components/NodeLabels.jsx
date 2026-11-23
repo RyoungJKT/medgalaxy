@@ -10,8 +10,11 @@ import {
   labelCap, restCap, labelWidth, labelHeight, cullOverlaps,
   TOUR_LABEL_CAP, tourCaptionRect, cullTourLabels, rectsOverlap,
   labelBlockHeight, storyLabelPlan, storyKeepOut,
+  captionHasGloss, captionNextRect, subjectGate,
 } from '../utils/labelLayout';
 import { glossOf, plainName } from '../content/plainWords';
+import { isShortName } from '../content/shortNames';
+import { captionBlockPx, CAPTION_CSS } from './MinuteStory';
 import { ringGroup, ringDrawn } from '../utils/lookState';
 import { railBandHeight } from './ui/TimeRail';
 
@@ -76,15 +79,22 @@ const NARROW = 768;
 const TM_DIM = 0.25;
 // The selected disease's plain description, on a second line under its name
 // (plan 6): 11 px on desktop and phone, never on hover, never in the Time
-// Machine.
+// Machine, except under the tour's pause subject when its card does not
+// print that description (whole review I1), in the same style.
 const SEL_GLOSS = 11;
+// The finale reticle's radius in px (TimeRail.jsx: a 56 px ring centred on
+// the focus sphere).
+const RETICLE_R = 28;
 // A cinematic story's names (sceneRefs.storyLabels, plan 6). The subject: its
 // name at 16 px weight 700 and its plain description under it at 12 px
 // (phone 14 and 11); a pinned name 12 px (phone 10); any further name 11 px
 // (phone 10) at opacity 0.9.
+// A pinned name that is a bare abbreviation (isShortName) carries its plain
+// description under it at 11 px (phone 10) (whole review M10).
 const STORY_FS = {
   subject: { desk: 16, mob: 14 }, gloss: { desk: 12, mob: 11 },
   pinned: { desk: 12, mob: 10 }, rest: { desk: 11, mob: 10 },
+  pinGloss: { desk: 11, mob: 10 },
 };
 const STORY_REST_OP = 0.9;
 // The dark halo of a name and its description while the description shows,
@@ -151,7 +161,7 @@ export default function NodeLabels() {
     // and the caption card's rect, rebuilt only when the caption or the frame
     // size changes.
     const disc = { x: 0, y: 0, r: 0 };
-    const band = { caption: undefined, w: 0, h: 0, rect: null };
+    const band = { caption: undefined, w: 0, h: 0, rect: null, gCap: undefined, gSubj: -2, gIdx: -1 };
     // Candidate rects for the budget/collision pass, allocated once and
     // refilled in place: the pass runs every frame and must not allocate.
     const nameLen = diseases.map((d) => { const t = plainName(d); return t ? t.length : 0; });
@@ -167,7 +177,12 @@ export default function NodeLabels() {
       const o1 = (c + i) * 4, o3 = (c * 3 + i) * 4;
       return labelEdgeR(drawnR, papersRA[i], d[o1 + 1], d[o1 + 2], d[o1 + 3], d[o3 + 1], groupA[i]);
     };
-    const glossLen = diseases.map((d) => { const t = glossOf(d); return t ? t.length : 0; });
+    const glossText = diseases.map((d) => glossOf(d) || '');
+    const glossLen = glossText.map((t) => t.length);
+    // The names a story pins with their description under them.
+    const shortA = Uint8Array.from(diseases, (d) => (isShortName(d) ? 1 : 0));
+    // The subject waits for its sphere to enter the frame (subjectGate).
+    const gate = { key: null, subject: -1, seen: false };
     // The gloss line's font size this frame (0: hidden) and the size last
     // written to its element, so its style is written only when it changes.
     const gfsA = new Float32Array(n);
@@ -183,7 +198,7 @@ export default function NodeLabels() {
     const discPool = [];
     for (let i = 0; i < n; i++) discPool.push({ i, x: 0, y: 0, r: 0 });
     const discs = [];
-    const plan = { subject: -1, pinned: NO_PINS, cap: 0, live, radii: rA, boxes, keepOut: [], limits: { top: 0, bottom: 0 }, out: planOut, discs, frame: null };
+    const plan = { subject: -1, pinned: NO_PINS, cap: 0, live, radii: rA, boxes, keepOut: [], limits: { top: 0, bottom: 0 }, out: planOut, discs, frame: null, holdSubject: false };
     const pool = [];
     for (let i = 0; i < n; i++) pool.push({ i, x: 0, top: 0, w: 0, h: 0, pri: 0, pinned: false, ax: 0, ay: 0, below: 0 });
     const cands = [];
@@ -218,7 +233,10 @@ export default function NodeLabels() {
     // this layer's coordinates, measured when the caption's words change (once
     // they have settled), when the clock appears or its paper line changes,
     // and on a resize. Never per frame. `cap` undefined: not measured yet.
-    const keep = { cap: undefined, clock: undefined, rects: [], w: -1, h: -1, capTimer: 0, clockTimer: 0 };
+    // `next`: where a caption that changed will stand, kept clear (with the
+    // last caption measured) until it is measured; between captions the last
+    // rectangle stays kept (whole review M4).
+    const keep = { cap: undefined, next: null, clock: undefined, rects: [], w: -1, h: -1, capTimer: 0, clockTimer: 0 };
     const layerRect = (el) => {
       const r = el.getBoundingClientRect();
       const box = containerRef.current;
@@ -231,14 +249,17 @@ export default function NodeLabels() {
       const clock = keep.clock === undefined
         ? { left: 0, top: 0, width: rc.width, height: CLOCK_DEFAULT_H }
         : keep.clock;
-      keep.rects = storyKeepOut({ width: rc.width, height: rc.height, captionRect: keep.cap, clockRect: clock });
+      keep.rects = storyKeepOut({ width: rc.width, height: rc.height, captionRect: keep.cap, captionNext: keep.next, clockRect: clock });
       plan.keepOut = keep.rects;
     };
     const measureCaption = () => {
       keep.capTimer = 0;
       if (typeof document === 'undefined') return;
       const el = document.querySelector('[data-mg-overture-caption]');
-      keep.cap = el ? layerRect(el) : null;
+      // No caption on screen: the last one's rectangle (or the shade's band,
+      // before any) stays kept, so no name waits where the next one comes in.
+      if (el) keep.cap = layerRect(el);
+      keep.next = null;
       rebuildKeep();
     };
     const measureClock = () => {
@@ -258,6 +279,17 @@ export default function NodeLabels() {
       }
     };
     const captionKey = (c) => (c ? (c.lines || []).join('\n') + '\n' + (c.data || '') : '');
+    // A caption that changed, before it is measured: its place from its words
+    // (the band arithmetic MinuteStory frames its shots with).
+    const predictCaption = (c) => {
+      if (!c || !Array.isArray(c.lines) || !c.lines.length || !(rc.width > 0)) return null;
+      return captionNextRect({
+        width: rc.width, height: rc.height,
+        bottom: mob ? CAPTION_CSS.bottom.mobile : CAPTION_CSS.bottom.desktop,
+        blockH: captionBlockPx(c, rc.width, mob),
+        maxW: rc.width * (mob ? CAPTION_CSS.width.mobile : CAPTION_CSS.width.desktop),
+      });
+    };
     // The tally's width in digits: the clock block widens when a count gains
     // a digit, so it is measured again then (rare), not on every tick.
     const digits = (v) => { let d = 1; let x = Math.abs(Math.floor(Number(v) || 0)); while (x >= 10) { x = Math.floor(x / 10); d += 1; } return d; };
@@ -267,6 +299,7 @@ export default function NodeLabels() {
         // A new story: nothing measured yet, so the shade's band and the top
         // band are kept clear until the blocks are measured.
         keep.cap = undefined;
+        keep.next = null;
         keep.clock = undefined;
         rebuildKeep();
         if (st.active) { soon('cap'); soon('clock'); }
@@ -274,7 +307,11 @@ export default function NodeLabels() {
       if (!st.active) return;
       // Keys are built only when the caption object itself changed (the store
       // writes on every tally tick).
-      if (st.caption !== prev.caption && captionKey(st.caption) !== captionKey(prev.caption)) soon('cap');
+      if (st.caption !== prev.caption && captionKey(st.caption) !== captionKey(prev.caption)) {
+        keep.next = predictCaption(st.caption);
+        rebuildKeep();
+        soon('cap');
+      }
       const pk = st.paper ? st.paper.k : null;
       const ppk = prev.paper ? prev.paper.k : null;
       if (pk !== ppk) soon('clock');
@@ -419,6 +456,20 @@ export default function NodeLabels() {
           band.rect = tourCaptionRect(cap, rc.width, rc.height, mob, rc.height >= 700);
         }
       }
+      // The tour's pause subject carries its plain description under its name
+      // while its card is up and does not print it (whole review I1). Decided
+      // when the card or the subject changes, not per frame.
+      if (!tour) {
+        band.gIdx = -1;
+        band.gCap = undefined;
+        band.gSubj = -2;
+      } else if (band.caption !== band.gCap || subjIdx !== band.gSubj) {
+        band.gCap = band.caption;
+        band.gSubj = subjIdx;
+        const c = band.caption;
+        band.gIdx = subjIdx >= 0 && c && !c.handover && glossLen[subjIdx] > 0 && !captionHasGloss(c, glossText[subjIdx]) ? subjIdx : -1;
+      }
+      const tourGloss = band.gIdx;
       // The 2020 push (sceneRefs.nodeOffset): labels ride with their spheres.
       const nodeOff = sceneRefs.nodeOffset;
       const offOk = !!(nodeOff && nodeOff.length >= n * 3);
@@ -429,8 +480,8 @@ export default function NodeLabels() {
       // here because a label's width, and therefore whether it collides, is
       // its character count times this size.
       const fontFor = (i, screenR) =>
-        i === selIdx
-          ? (mob ? Math.max(10, Math.min(18, screenR * 1.2)) : 15)
+        i === selIdx || i === tourGloss
+          ? (mob ? Math.max(i === tourGloss ? 12 : 10, Math.min(18, screenR * 1.2)) : 15)
           : i === hovIdx
             ? (mob ? Math.max(9, Math.min(14, screenR * 1.0)) : 11)
             : (mob ? Math.max(5, Math.min(12, screenR * 0.8)) : 9);
@@ -489,9 +540,10 @@ export default function NodeLabels() {
         // inside the band stands down altogether — the header wins its strip.
         const fs = fontFor(i, screenR);
         // The selected name carries its plain description on a second line
-        // (not on hover, not in the Time Machine). The two-line block sits
-        // wholly above the sphere's edge.
-        const gfs = i === selIdx && !tmActive ? SEL_GLOSS : 0;
+        // (not on hover, not in the Time Machine, where only the tour's pause
+        // subject does, when its card does not print it). The two-line block
+        // sits wholly above the sphere's edge.
+        const gfs = (i === selIdx && !tmActive) || i === tourGloss ? SEL_GLOSS : 0;
         gfsA[i] = gfs;
         const h = labelBlockHeight(fs, gfs);
         // The two-line block sits above the sphere or its drawn ring,
@@ -499,9 +551,12 @@ export default function NodeLabels() {
         const edgeS = gfs > 0 && !tm
           ? edgeR(i, (fdHome ? fdHome[i * 4 + 3] : nodeR)) * rc.height / (2 * nodeDist * tanHalfFov)
           : screenR;
+        // The finale's focus wears TimeRail's reticle (a 28 px ring): its
+        // name sits above the ring, not on it.
+        const clearR = i === focusIdx ? RETICLE_R : 3;
         let top = gfs > 0
-          ? sy - Math.max(Math.max(screenR, edgeS) * 1.1, 3) - BLOCK_GAP - h
-          : sy - Math.max(screenR * 1.1, 3) - 10;
+          ? sy - Math.max(Math.max(screenR, edgeS) * 1.1, clearR) - BLOCK_GAP - h
+          : sy - Math.max(screenR * 1.1, clearR) - 10;
         if (top < topLimit) {
           if (sy < topLimit) continue;
           top = topLimit;
@@ -520,7 +575,8 @@ export default function NodeLabels() {
         // above the card. Everyone else is culled off the card below.
         if (i === subjIdx && band.rect) {
           const c = pool[i];
-          c.x = sx; c.top = top; c.w = labelWidth(nameLen[i], fs); c.h = h;
+          c.x = sx; c.top = top; c.h = h;
+          c.w = gfs > 0 ? Math.max(labelWidth(nameLen[i], fs), labelWidth(glossLen[i], gfs)) : labelWidth(nameLen[i], fs);
           if (rectsOverlap(c, band.rect)) {
             const up = band.rect.top - h;
             if (up >= topLimit) top = up;
@@ -598,7 +654,7 @@ export default function NodeLabels() {
         // lays out exactly where left: sx / top: top did.
         el.style.transform = 'translate(' + sxA[i] + 'px,' + topA[i] + 'px) translateX(-50%)';
 
-        let op = i === hovIdx || i === selIdx ? 1 : 0.75;
+        let op = i === hovIdx || i === selIdx || i === tourGloss ? 1 : 0.75;
         // Finale isolation: everything that is not the subject steps back.
         if (focusIdx >= 0) op = i === focusIdx ? 1 : op * TM_DIM;
         el.style.opacity = String(op);
@@ -607,7 +663,7 @@ export default function NodeLabels() {
         // the rect that cleared its neighbours is the rect that gets drawn.
         const nameEl = el.firstChild;
         nameEl.style.fontSize = fsA[i] + 'px';
-        if (i === selIdx) {
+        if (i === selIdx || i === tourGloss) {
           nameEl.style.fontWeight = '700';
           nameEl.style.color = '#f1f5f9';
         } else if (i === hovIdx) {
@@ -679,7 +735,7 @@ export default function NodeLabels() {
         if (screenR < 0.3 && role === 0) continue;
 
         const fs = role === 2 ? STORY_FS.subject[k] : role === 1 ? STORY_FS.pinned[k] : STORY_FS.rest[k];
-        const gfs = role === 2 ? STORY_FS.gloss[k] : 0;
+        const gfs = role === 2 ? STORY_FS.gloss[k] : role === 1 && shortA[i] ? STORY_FS.pinGloss[k] : 0;
         const w = gfs > 0
           ? Math.max(labelWidth(nameLen[i], fs), labelWidth(glossLen[i], gfs))
           : labelWidth(nameLen[i], fs);
@@ -717,6 +773,7 @@ export default function NodeLabels() {
       for (let p = 0; p < pinned.length; p++) if (pinned[p] >= 0 && pinned[p] < n) pinMark[pinned[p]] = 0;
 
       plan.subject = subject;
+      plan.holdSubject = subject >= 0 && !subjectGate(gate, sl, subject, boxes[subject], rc);
       plan.pinned = pinned;
       plan.cap = mob ? (sl.capPhone ?? sl.cap ?? 0) : (sl.cap ?? 0);
       plan.limits.top = topLimit;

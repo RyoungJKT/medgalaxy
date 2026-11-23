@@ -105,7 +105,7 @@ export default function StoryClock() {
       }}
     >
       <div style={{ fontSize: mob ? 22 : 28, lineHeight: 1.1, fontWeight: 500, color: '#f1f5f9', fontVariantNumeric: 'tabular-nums', letterSpacing: 1 }}>{formatClock(clock)}</div>
-      <div style={{ fontSize: mob ? 12 : 14, marginTop: 4, color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
+      <div style={{ fontSize: mob ? 12 : 14, marginTop: 4, lineHeight: 1.3, color: '#cbd5e1', fontVariantNumeric: 'tabular-nums' }}>
         <span style={{ color: EMBER_RED }}>deaths</span> {deaths} &middot;{' '}
         <span key={papers} className={papers > 0 ? 'mg-paper-pulse' : undefined} style={{ display: 'inline-block', color: '#ffffff' }}>new research papers {papers}</span>
       </div>

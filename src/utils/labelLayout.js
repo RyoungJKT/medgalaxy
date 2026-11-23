@@ -179,6 +179,24 @@ export function tourCaptionRect(caption, vw, vh, mob, tall) {
 }
 
 /**
+ * Does a tour card already print the subject's plain description (in a line,
+ * its small line or its micro line)? The name layer draws the description
+ * under the subject's name only when it does not (whole review I1). Compared
+ * without case, since a card may start the description with a capital.
+ * @param {{lines?:string[], data?:string, micro?:string}|null} caption
+ * @param {string} gloss the subject's plain description (glossOf)
+ */
+export function captionHasGloss(caption, gloss) {
+  if (!caption || !gloss) return false;
+  const g = gloss.toLowerCase();
+  const lines = caption.lines || [];
+  for (let k = 0; k < lines.length; k++) if (lines[k] && lines[k].toLowerCase().includes(g)) return true;
+  if (caption.data && caption.data.toLowerCase().includes(g)) return true;
+  if (caption.micro && caption.micro.toLowerCase().includes(g)) return true;
+  return false;
+}
+
+/**
  * The tour's cull: at most `cap` labels in all, hover and selection counted in
  * it, the pause subject always kept (pinned), and no other label on the
  * subject's disc, on the caption card, or on another label.
@@ -240,13 +258,16 @@ function grown(r, m) {
  * The rectangles a story's names stay clear of, each grown by 8 px.
  * @param {{width:number, height:number,
  *   captionRect?: {left:number, top:number, width?:number, height?:number, right?:number, bottom?:number}|null,
+ *   captionNext?: {left:number, top:number, width:number, height:number}|null,
  *   clockRect?: {left:number, top:number, width?:number, height?:number, right?:number, bottom?:number}|null}} p
  *   captionRect `undefined` means not measured yet (the shade's band is kept
- *   clear), `null` means no caption on screen; clockRect `null` or missing
- *   means no clock.
+ *   clear), `null` means no caption on screen; captionNext, when given, is
+ *   where a caption that changed but is not measured yet will stand
+ *   (captionNextRect), kept clear beside the last one measured; clockRect
+ *   `null` or missing means no clock.
  * @returns {Array<{x:number, top:number, w:number, h:number}>}
  */
-export function storyKeepOut({ width, height, captionRect, clockRect }) {
+export function storyKeepOut({ width, height, captionRect, captionNext = null, clockRect }) {
   const m = STORY_KEEP_MARGIN;
   const out = [];
   if (captionRect === undefined) {
@@ -255,8 +276,43 @@ export function storyKeepOut({ width, height, captionRect, clockRect }) {
   } else if (captionRect) {
     out.push(grown(captionRect, m));
   }
+  if (captionNext) out.push(grown(captionNext, m));
   if (clockRect) out.push(grown(clockRect, m));
   return out;
+}
+
+/**
+ * Where a caption will stand before it can be measured: its block (`blockH`,
+ * from its words) above the caption's fixed bottom edge (`bottom` px), centred,
+ * as wide as a line may run (`maxW`). null for an empty block.
+ */
+export function captionNextRect({ width, height, bottom, blockH, maxW }) {
+  if (!(blockH > 0)) return null;
+  const w = Math.min(width, maxW);
+  return { left: (width - w) / 2, top: height - bottom - blockH, width: w, height: blockH };
+}
+
+/**
+ * Whether a story's subject may be drawn yet (whole review M3): not until its
+ * sphere's centre (the box's ax, ay) has been inside the frame once for this
+ * names object and this subject; from then on it is drawn as before, also off
+ * the frame. `gate` is the caller's own object, reset when the names object
+ * or the subject changes. Allocation-free.
+ * @param {{key?:object, subject?:number, seen?:boolean}} gate
+ * @param {object} key the names object (sceneRefs.storyLabels)
+ * @param {number} subject -1 for none
+ * @param {{ax?:number, ay?:number}|null} box the subject's box this frame
+ * @param {{width:number, height:number}|null} frame
+ */
+export function subjectGate(gate, key, subject, box, frame) {
+  if (gate.key !== key || gate.subject !== subject) {
+    gate.key = key;
+    gate.subject = subject;
+    gate.seen = false;
+  }
+  if (subject < 0) return true;
+  if (!gate.seen && box && box.ax != null && box.ay != null && (!frame || !offFrame(box, frame))) gate.seen = true;
+  return gate.seen;
 }
 
 function hitsAny(box, rects) {
@@ -333,7 +389,9 @@ function placeClear(i, boxes, keepOut, res, discs, frame, pin, lo, hi) {
  *
  * Rules, in order:
  * - Any name but the subject's is dropped when its own sphere is outside the
- *   frame (`frame`, with the sphere's centre `ax, ay` on the box).
+ *   frame (`frame`, with the sphere's centre `ax, ay` on the box). The
+ *   subject is not drawn while `holdSubject` is true (the caller's
+ *   subjectGate: its sphere has not entered the frame yet).
  * - The subject's box, when it touches a keep-out rectangle (the caption or
  *   the clock), is moved to the nearest clear place above or below that
  *   rectangle inside `limits`, and dropped only if none is left.
@@ -362,12 +420,12 @@ function placeClear(i, boxes, keepOut, res, discs, frame, pin, lo, hi) {
  *   keepOut:Array<{x:number, top:number, w:number, h:number}>,
  *   limits?:{top:number, bottom:number}, out?:number[],
  *   discs?:Array<{i:number, x:number, y:number, r:number}>,
- *   frame?:{width:number, height:number}}} p
+ *   frame?:{width:number, height:number}, holdSubject?:boolean}} p
  *   boxes[i] null: index i has no name this frame (behind the camera, not shown).
  *   out: an array to fill in place (no allocation), returned.
  * @returns {number[]}
  */
-export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepOut, limits, out, discs, frame }) {
+export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepOut, limits, out, discs, frame, holdSubject = false }) {
   const res = out || [];
   res.length = 0;
   const n = boxes.length;
@@ -377,10 +435,11 @@ export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepO
   const hi = limits ? limits.bottom : Infinity;
 
   // The subject: moved off a keep-out rectangle to the nearest clear place.
+  // Held (subjectGate): not drawn yet, and not one of the rest either.
   if (subject >= 0 && subject < n) {
     const b = boxes[subject];
     seen[subject] = 1;
-    if (b) {
+    if (b && !holdSubject) {
       if (hitsAny(b, keepOut)) {
         const from = b.top;
         let best = NaN;

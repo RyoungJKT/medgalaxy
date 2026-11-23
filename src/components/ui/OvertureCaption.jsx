@@ -264,7 +264,7 @@ export default function OvertureCaption() {
           <div
             className="mg-overture-line"
             style={{
-              fontSize: DATA_SIZE, color: '#cbd5e1', marginTop: 10, textShadow: GLOW,
+              fontSize: DATA_SIZE, lineHeight: 1.3, color: '#cbd5e1', marginTop: 10, textShadow: GLOW,
               textWrap: 'balance', maxWidth: mob ? '85vw' : '92vw', marginLeft: 'auto', marginRight: 'auto',
               animation: visible ? `overtureLineIn ${IN_MS}ms ease ${lines.length * 90}ms both` : 'none',
             }}

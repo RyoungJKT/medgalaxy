@@ -139,15 +139,21 @@ export const sceneRefs = {
   //     it, and the phone tier (colour only) ignores it.
   story: { on: false, flash: new Float32Array(0), spark: new Float32Array(0), lit: new Float32Array(0), litMax: 0, litGain: 1 },
   // The names a cinematic story shows, set by the story and read by
-  // NodeLabels each frame while "One minute" (useMinute.active) plays:
-  // null at rest, and null during a story means no names at all. Else
+  // NodeLabels each frame while a cinematic story (useMinute.active) or the
+  // opening film plays. Each owner (the minute engine, the film) sets its own
+  // object and clears it only while that object is still the one here (an
+  // identity check), on its exits and its unmount; the tour harness ending
+  // the film clears the film's. null at rest, and null during a story means
+  // no names at all. Else
   // `{ subject, pinned, cap, capPhone }`: `subject` a disease index or -1,
   // drawn large with its plain description on a second line; `pinned` the
   // indices always named when they fit; `cap` (phone: `capPhone`) how many
   // further names may show, the spheres drawn largest this frame first. A
   // sphere whose flash or spark is above 0.2 is named beyond the cap. No name
   // touches the caption or the clock, and no name but the subject's shows
-  // when its sphere is outside the frame (labelLayout.js storyLabelPlan).
+  // when its sphere is outside the frame (labelLayout.js storyLabelPlan); the
+  // subject's waits until its sphere has entered the frame once (subjectGate).
+  // A pinned name that is a bare abbreviation carries its plain description.
   // The disc rule: a live or further name that would lie on another sphere
   // is dropped (it would read as that sphere's name). A pinned name is never
   // dropped for that: it moves below its own sphere when that place is clear,

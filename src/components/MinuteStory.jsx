@@ -503,6 +503,13 @@ export function captionStates(captions) {
   return out;
 }
 
+// The captions "To the edge" shows during its look back (from the look back's
+// seat to the pull back): its band holds the tallest of them. By time, not by
+// id, so a caption added to the look back is held too.
+export function lookCaptions(captions, T) {
+  return (captions || []).filter((c) => c.t >= T.lookSeat && c.t < T.pull0);
+}
+
 // The minute's wide band (the clock above it), for a frame and the captions
 // its wide and finale shots show.
 export function wideBand(portrait, frame, captions = null, clock = true) {
@@ -641,8 +648,12 @@ function openTurn(plan, t, out) {
 // worth of the frame), so
 // the ring reads as that ball's. Scalar arithmetic only: no allocation in
 // the loops.
+// `clear` false: the clearance from the spheres is not asked (the last pass of
+// exampleSeat, which does not move the camera closer: the opening's turn is
+// the same whatever the example, so a camera that starts too near a sphere
+// fails that test for every example alike).
 const _okPose = mkPose();
-function approachOk(plan, field, ringR = 0) {
+function approachOk(plan, field, ringR = 0, clear = true) {
   const ex = plan.ex;
   const P = _okPose;
   const sp = field.spheres;
@@ -651,9 +662,11 @@ function approachOk(plan, field, ringR = 0) {
   for (let t = MINUTE.APPROACH0; t <= MINUTE.A_TRAVEL0 + 1e-9; t += 0.1) {
     minutePose(plan, t, P);
     const px = P.pos[0], py = P.pos[1], pz = P.pos[2];
-    for (let j = 0; j < sp.length; j++) {
-      const o = sp[j];
-      if (Math.hypot(px - o.pos[0], py - o.pos[1], pz - o.pos[2]) - o.r < CLEAR_MIN + 5) return false;
+    if (clear) {
+      for (let j = 0; j < sp.length; j++) {
+        const o = sp[j];
+        if (Math.hypot(px - o.pos[0], py - o.pos[1], pz - o.pos[2]) - o.r < CLEAR_MIN + 5) return false;
+      }
     }
     if (t < MINUTE.APPROACH1) continue;
     const tx = ex.pos[0] - px, ty = ex.pos[1] - py, tz = ex.pos[2] - pz;
@@ -681,17 +694,19 @@ function approachOk(plan, field, ringR = 0) {
 // disease of ringExampleOrder whose approach keeps clear and in sight with
 // no other sphere inside its ring; then the first that keeps clear and in
 // sight; then the first the camera can turn to without moving closer (no
-// push); null if none.
+// push); last, from a camera zoomed in among the spheres, the first ring
+// example simply in sight (no other sphere across the line to it), the camera
+// turning where it is; null if none.
 export function exampleSeat({ diseases, subjects, field, from, fromTarget = [0, 0, 0], turn0 = 0, portrait = false }) {
   const order = ringExampleOrder(diseases, subjects);
   const base = openingPlan({ from, fromTarget, turn0 });
-  for (const pass of ['clear-ring', 'push', 'turn']) {
-    const push = pass !== 'turn';
+  for (const pass of ['clear-ring', 'push', 'turn', 'sight']) {
+    const push = pass === 'clear-ring' || pass === 'push';
     for (const i of order) {
       if (!field.spheres[i]) continue;
       base.ex = exampleApproach(base, field.spheres[i], i, portrait, push);
       if (!push) base.ex.want = Infinity;
-      if (approachOk(base, field, pass === 'clear-ring' ? nR(diseases[i].papers) : 0)) return { i, push };
+      if (approachOk(base, field, pass === 'clear-ring' ? nR(diseases[i].papers) : 0, pass !== 'sight')) return { i, push };
     }
   }
   return null;
@@ -1190,7 +1205,9 @@ function ensureLen(a, n) {
 // Plays the story useMinute.kind names ('minute' or 'edge') with that story's
 // script. No React in here, so the tests can run it on a fake clock. `env`:
 //   camDist, reduced (prefers-reduced-motion), low (the phone tier), shape()
-//   -> { portrait, aspect, width?, height?, mob? } (the window's shape and size now).
+//   -> { portrait, aspect, width?, height?, mob? } (the window's shape and size now),
+//   readMob() (optional: read the phone layout again; called at begin only, so
+//   shape() itself never runs a media query in the frame loop).
 export function createMinuteEngine(env = {}) {
   const r = {
     mode: 'idle',          // 'run' | 'release' | 'hand' | 'idle'
@@ -1329,7 +1346,7 @@ export function createMinuteEngine(env = {}) {
       r.cues = edgeCues(captions, T.end);
       r.T = { END: T.end, PULL1: T.pull1, TRAVEL0: T.open1, acts: T.acts, edge: T };
       r.names = edgeLabelPlan(stops, T, diseases);
-      const look = captions.filter((c) => c.id === 'far' || c.id === 'deaths');
+      const look = lookCaptions(captions, T);
       r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait };
       r.planGen = edgePlanSteps({ ...r.build, portrait, aspect });
       // The first step hands over the plan with its opening alone.
@@ -1531,6 +1548,7 @@ export function createMinuteEngine(env = {}) {
 
   function begin(clock) {
     const tBegin = now();
+    if (env.readMob) env.readMob();
     const st = useStore.getState();
     const { diseases, curPos, catPos } = st;
     const n = diseases.length;
@@ -1616,6 +1634,17 @@ export function createMinuteEngine(env = {}) {
     r.beginMs = typeof performance !== 'undefined' ? performance.now() - tBegin : 0;
   }
 
+  // The names object this engine set (sceneRefs.storyLabels): cleared only
+  // while it is still the one there, as the film clears only its own.
+  function setLabels(sl) {
+    r.labelsSet = sl;
+    sceneRefs.storyLabels = sl;
+  }
+  function clearOwnLabels() {
+    if (r.labelsSet != null && sceneRefs.storyLabels === r.labelsSet) sceneRefs.storyLabels = null;
+    r.labelsSet = null;
+  }
+
   function restoreControls() {
     const ctl = sceneRefs.controls;
     if (ctl && r.minDist != null) ctl.minDistance = r.minDist;
@@ -1626,7 +1655,7 @@ export function createMinuteEngine(env = {}) {
   function finishAll() {
     restoreControls();
     settleMinute();
-    sceneRefs.storyLabels = null;
+    clearOwnLabels();
     sceneRefs.minuteLive = false;
     const st = useStore.getState();
     if (!st.uiRevealed) st.setUiRevealed(true);
@@ -1697,7 +1726,7 @@ export function createMinuteEngine(env = {}) {
       rel.rest = rest;
     }
     r.rel = rel;
-    sceneRefs.storyLabels = null;
+    clearOwnLabels();
     r.mode = kind === 'hand' ? 'hand' : 'release';
     r.paused = null;
     r.pendingSeek = null;
@@ -1849,7 +1878,7 @@ export function createMinuteEngine(env = {}) {
     // The names follow the script's label plan: set only when they change,
     // never per frame.
     const nk = labelIndexAt(r.names, t);
-    if (nk !== r.nameK) { r.nameK = nk; sceneRefs.storyLabels = r.names.acts[nk]; }
+    if (nk !== r.nameK) { r.nameK = nk; setLabels(r.names.acts[nk]); }
     syncPins(t);
     r.script.readouts(t);
   }
@@ -2172,6 +2201,24 @@ export function createMinuteEngine(env = {}) {
     frame,
     claim,
     seek(t) { r.pendingSeek = t; },
+    // window.__minute.seek: starts story `kind` when nothing plays; false, and
+    // nothing done, when the other story is playing.
+    harnessSeek(t, kind = 'minute') {
+      const mm = useMinute.getState();
+      if (mm.active && mm.kind !== kind) return false;
+      if (!mm.active && r.mode === 'run' && r.kind !== kind) return false;
+      if (!mm.active && r.mode !== 'run') {
+        if (!mm.start(kind)) return false;
+      }
+      r.pendingSeek = t;
+      return true;
+    },
+    // The component's unmount: a story still playing is settled at once and
+    // its own names cleared; the controls get their nearest distance back.
+    unmount() {
+      if (r.mode !== 'idle') finishAll();
+      else { clearOwnLabels(); restoreControls(); }
+    },
     resume() { if (r.paused != null) r.resume = true; },
     prewarm,
     prewarmState,
@@ -2250,6 +2297,10 @@ function prefersReduced() {
   return typeof window !== 'undefined' && !!window.matchMedia &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
+// The phone layout (isMob: a media query), read at a story's begin and on a
+// resize only, never per frame: windowShape runs every story frame.
+const mobNow = { v: false };
+function readMob() { mobNow.v = isMob(); }
 // Writes the window's shape into `out` (reused by the engine every frame).
 function windowShape(out) {
   const ok = typeof window !== 'undefined' && window.innerHeight > 0;
@@ -2257,13 +2308,13 @@ function windowShape(out) {
   out.aspect = ok ? window.innerWidth / window.innerHeight : undefined;
   out.width = ok ? window.innerWidth : 0;
   out.height = ok ? window.innerHeight : 0;
-  out.mob = ok && isMob();
+  out.mob = ok && mobNow.v;
   return out;
 }
 
 export default function MinuteStory({ camDist }) {
   const envRef = useRef(null);
-  if (!envRef.current) envRef.current = { camDist, reduced: prefersReduced(), low: TIER === 'LOW', shape: windowShape };
+  if (!envRef.current) envRef.current = { camDist, reduced: prefersReduced(), low: TIER === 'LOW', shape: windowShape, readMob };
   envRef.current.camDist = camDist;
   const ref = useRef(null);
   if (!ref.current) ref.current = createMinuteEngine(envRef.current);
@@ -2334,7 +2385,7 @@ export default function MinuteStory({ camDist }) {
       for (const k of REST_KEYS) if (s[k] !== p[k]) { warm.wake(); return; }
     });
     const unsubWarmM = useMinute.subscribe((s, p) => { if (s.active !== p.active) warm.wake(); });
-    const onResize = () => warm.restart();
+    const onResize = () => { readMob(); warm.restart(); };
     const onDown = () => { dragging = true; warm.wake(); };
     const onUp = () => { if (!dragging) return; dragging = false; warm.wake(); };
     window.addEventListener('resize', onResize);
@@ -2344,11 +2395,9 @@ export default function MinuteStory({ camDist }) {
     warm.wake();
 
     window.__minute = {
+      // False, and nothing done, while the other story kind plays.
       seek: (t, frames = 12, kind = 'minute') => {
-        if (!useMinute.getState().active && eng.r.mode !== 'run') {
-          if (!useMinute.getState().start(kind)) return Promise.resolve(false);
-        }
-        eng.seek(t);
+        if (!eng.harnessSeek(t, kind)) return Promise.resolve(false);
         return waitFrames(frames);
       },
       resume: () => eng.resume(),
@@ -2366,8 +2415,9 @@ export default function MinuteStory({ camDist }) {
       window.removeEventListener('pointercancel', onUp, true);
       window.removeEventListener('keydown', onKey);
       if (sceneRefs.minuteEnd) sceneRefs.minuteEnd = null;
-      // The controls outlive this component: their nearest distance back.
-      eng.restoreControls();
+      // A story still playing is settled and its own names cleared; the
+      // controls outlive this component: their nearest distance back.
+      eng.unmount();
       delete window.__minute;
     };
   }, []);

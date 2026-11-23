@@ -6,6 +6,8 @@ import {
   labelWidth,
   labelHeight,
   STORY_KEEP_MARGIN,
+  subjectGate,
+  captionNextRect,
 } from '../src/utils/labelLayout';
 import { labelTopLimit, labelEdgeR } from '../src/components/NodeLabels';
 import { GROUP, ringDrawn, RING_ALPHA_SOLID, RING_LINE_MIN } from '../src/utils/lookState';
@@ -45,6 +47,26 @@ describe('storyKeepOut', () => {
 
   it('no caption on screen and no clock: nothing to stay clear of', () => {
     expect(storyKeepOut({ width: 800, height: 600, captionRect: null, clockRect: null })).toEqual([]);
+  });
+
+  it('keeps the next caption\'s predicted place clear too, beside the last one measured', () => {
+    const last = { left: 420, top: 640, width: 600, height: 150 };
+    const next = { left: 300, top: 600, width: 840, height: 190 };
+    const k = storyKeepOut({ width: 1440, height: 900, captionRect: last, captionNext: next, clockRect: null });
+    expect(k).toHaveLength(2);
+    expect(k[0]).toEqual({ x: 720, top: 632, w: 616, h: 166 });
+    expect(k[1]).toEqual({ x: 720, top: 592, w: 856, h: 206 });
+    // With nothing measured yet, the shade band and the prediction.
+    expect(storyKeepOut({ width: 1440, height: 900, captionRect: undefined, captionNext: next, clockRect: null })).toHaveLength(2);
+  });
+
+  it('the next caption\'s place: its block above the fixed bottom edge, centred, the line width wide', () => {
+    const r = captionNextRect({ width: 1440, height: 900, bottom: 110, blockH: 120, maxW: 0.92 * 1440 });
+    expect(r.left + r.width / 2).toBeCloseTo(720, 9);
+    expect(r.top + r.height).toBeCloseTo(900 - 110, 9);
+    expect(r.height).toBe(120);
+    expect(r.width).toBeCloseTo(0.92 * 1440, 9);
+    expect(captionNextRect({ width: 1440, height: 900, bottom: 110, blockH: 0, maxW: 100 })).toBe(null);
   });
 
   it('takes a DOMRect-like box with right and bottom', () => {
@@ -288,6 +310,13 @@ describe('storyLabelPlan', () => {
     expect(storyLabelPlan({ subject: 3, pinned: [2], cap: 5, live: [0], ...f, keepOut: [] })).toEqual([3, 2, 0, 1]);
   });
 
+  it('a held subject is not drawn, and not named as one of the rest', () => {
+    const f = field(3);
+    for (let i = 0; i < 3; i++) f.boxes[i] = B(100 + i * 300, 100);
+    expect(storyLabelPlan({ subject: 0, pinned: [], cap: 5, live: [], ...f, keepOut: [], holdSubject: true })).toEqual([1, 2]);
+    expect(storyLabelPlan({ subject: 0, pinned: [], cap: 5, live: [], ...f, keepOut: [], holdSubject: false })).toEqual([0, 1, 2]);
+  });
+
   it('fills a given out array in place and returns it', () => {
     const f = field(3);
     for (let i = 0; i < 3; i++) f.boxes[i] = B(100 + i * 300, 100);
@@ -328,5 +357,33 @@ describe('the edge a two-line name sits above (round 2)', () => {
     expect(labelEdgeR(10, 25, 1, 1, 1, 1, G)).toBeCloseTo(40, 9);
     expect(labelEdgeR(10, 25, 1, 1, 1, 0.5, G)).toBeCloseTo(32.5, 9);
     expect(labelEdgeR(10, 25, 1, 1, 1, 3, G)).toBeCloseTo(40, 9);
+  });
+});
+
+describe('the subject waits for its sphere to enter the frame (whole review M3)', () => {
+  const frame = { width: 390, height: 844 };
+  it('held while its sphere is out of the frame, shown from the first frame it is in, and kept after', () => {
+    const gate = {};
+    const sl = { subject: 4 };
+    const out = { ...B(200, 100), ax: 420, ay: 300 };
+    const inF = { ...B(200, 100), ax: 380, ay: 300 };
+    expect(subjectGate(gate, sl, 4, out, frame)).toBe(false);
+    expect(subjectGate(gate, sl, 4, null, frame)).toBe(false);
+    expect(subjectGate(gate, sl, 4, inF, frame)).toBe(true);
+    // Once shown it stays, as today, when the sphere leaves again.
+    expect(subjectGate(gate, sl, 4, out, frame)).toBe(true);
+  });
+  it('a new names object or a new subject waits again', () => {
+    const gate = {};
+    const a = { subject: 4 }, b = { subject: 4 };
+    const inF = { ...B(200, 100), ax: 200, ay: 300 };
+    const out = { ...B(200, 100), ax: -20, ay: 300 };
+    expect(subjectGate(gate, a, 4, inF, frame)).toBe(true);
+    expect(subjectGate(gate, b, 4, out, frame)).toBe(false);
+    expect(subjectGate(gate, b, 5, inF, frame)).toBe(true);
+    expect(subjectGate(gate, b, 6, out, frame)).toBe(false);
+  });
+  it('no subject: nothing to hold', () => {
+    expect(subjectGate({}, { subject: -1 }, -1, null, frame)).toBe(true);
   });
 });

@@ -21,6 +21,7 @@ import { fireGhosts, clearGhosts } from './GhostShells';
 import { showMoverLabel, hideMoverLabel, syncMoverLabel } from './ui/MoverLabel';
 import { morphRadiusAt, computeLagFactors } from './DiseaseNodes';
 import TourBurst from './TourBurst';
+import { filmLabelsOff } from './OvertureSequence';
 import { DET, detonationPush, detonationMoment, flashColor, flashScale, burstCount } from '../utils/detonation';
 // The exit's camera glide is the film's release glide, literally: same seat,
 // same easeGlide, same residual, same arming window and decay. "The second
@@ -589,7 +590,7 @@ export function buildTourCaptions(diseases, idMap, data) {
 
   const caps = {
     rules: {
-      lines: [`${data.nYears} years of attention, year by year.`],
+      lines: [`${data.nYears} years of research, year by year.`],
       data: 'Sphere size: research papers from that year.',
     },
   };
@@ -644,7 +645,7 @@ export function buildTourCaptions(diseases, idMap, data) {
     };
     caps.detonation.micro = plainLine(covid, caps.detonation.data);
     caps.peak = {
-      lines: ['Attention can move this fast.'],
+      lines: ['Research can move this fast.'],
       data: `${fmtFull(pk.value)} ${covid.label} papers in ${pk.year} alone.`,
     };
     // The spine, said once (Task 6, 2026-09-10 plan): the two HIV pauses and
@@ -1037,6 +1038,9 @@ export default function TimeMachine({ camDist = 900 }) {
         // restarts it on the next frame otherwise, and its takeover would tear
         // the seeked tour straight back down.
         if (!s.overtureDone) s.finishOverture();
+        // Ending the film this way skips its own finish: its names go too
+        // (only the film's own object; filmLabelsOff checks).
+        filmLabelsOff();
         tourRef.current.tl = null;
         tourRef.current.exitAt = null;
         exitRef.current = null;
