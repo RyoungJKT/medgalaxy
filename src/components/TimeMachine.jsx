@@ -7,6 +7,7 @@ import {
   buildTimeMachineData, accentPicks, ACCENT_BUDGET, ACCENT_MAX_RATE,
 } from '../utils/timeMachineData';
 import { fmtFull, fmtWord, captionNames } from '../utils/captions';
+import { glossOf, plainName } from '../content/plainWords';
 import { fireRipple } from './SelectionRipple';
 import {
   DUR, springStep, staggeredArrival, settleScale,
@@ -538,6 +539,8 @@ export function midSentence(label) {
     .join(' ');
 }
 
+// A disease's name and its plain description, for the micro line.
+const plainLine = (d) => `${plainName(d)}: ${glossOf(d)}.`;
 const cap1 = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 const valueAt = (d, year) => {
@@ -568,7 +571,7 @@ export function buildTourCaptions(diseases, idMap, data) {
   const caps = {
     rules: {
       lines: [`${data.nYears} years of attention, year by year.`],
-      data: 'Node size: papers published in that year.',
+      data: 'Sphere size: research papers from that year.',
     },
   };
 
@@ -580,6 +583,8 @@ export function buildTourCaptions(diseases, idMap, data) {
     caps.hivSurge = {
       lines: ['HIV research climbed with the epidemic.'],
       data: `${hiv.label}: ${fmtFull(valueAt(hiv, first))} papers in ${first}, ${fmtFull(valueAt(hiv, surgeYear))} in ${surgeYear}.`,
+      // The pause that first names a disease says what it is (plan 6).
+      micro: plainLine(hiv),
     };
     const pk = peakOf(hiv);
     // Round 3 (finding 3): the caption used to pair the peak against the
@@ -617,6 +622,7 @@ export function buildTourCaptions(diseases, idMap, data) {
     caps.detonation = {
       lines: ['Then a new disease detonated.'],
       data: `${covid.label}: ${fmtFull(valueAt(covid, 2019))} papers in 2019, ${fmtFull(valueAt(covid, 2020))} in 2020.`,
+      micro: plainLine(covid),
     };
     caps.peak = {
       lines: ['Attention can move this fast.'],

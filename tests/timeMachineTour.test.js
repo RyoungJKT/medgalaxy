@@ -21,6 +21,7 @@ import {
 } from '../src/components/TimeMachine';
 import { ACCENT_MAX_RATE } from '../src/utils/timeMachineData';
 import { captionNames } from '../src/utils/captions';
+import { glossOf, plainName } from '../src/content/plainWords';
 
 const idMap = Object.fromEntries(diseases.map((d, i) => [d.id, i]));
 const data = buildTimeMachineData(diseases);
@@ -519,6 +520,19 @@ describe('buildTourTimeline reduced motion', () => {
 describe('buildTourCaptions', () => {
   it('derives the rules pause from the span of the file', () => {
     expect(caps.rules.lines[0]).toBe('35 years of attention, year by year.');
+  });
+
+  it('says what a sphere is and "research papers" at the first use in the tour', () => {
+    expect(caps.rules.data).toBe('Sphere size: research papers from that year.');
+    expect(caps.rules.data).not.toMatch(/Node/);
+  });
+
+  it('describes each disease in plain words at the pause that first names it', () => {
+    expect(caps.hivSurge.micro).toBe(`${plainName(hiv)}: ${glossOf(hiv)}.`);
+    expect(caps.detonation.micro).toBe(`${plainName(covid)}: ${glossOf(covid)}.`);
+    // The later pauses about the same disease do not repeat it.
+    expect(caps.hivFade.micro).toBeUndefined();
+    expect(caps.peak.micro).toBeUndefined();
   });
 
   it('derives the HIV surge from the file first year and 1996', () => {
