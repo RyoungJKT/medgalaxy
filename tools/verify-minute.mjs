@@ -14,7 +14,8 @@
 //
 // Checks (names for --only):
 //   play     one whole run from the "Play one minute" button, sampled every
-//            frame (story time from window.__minute.state().t):
+//            frame (story time from window.__minute.state().t); fails if the
+//            story never starts:
 //              length    start to end (useMinute.active true to false) is
 //                        MINUTE.END within 0.2 s, on the page clock
 //              captions  the captions in order, each the expected strings
@@ -28,25 +29,52 @@
 //              count     the last caption's deaths and new papers equal the
 //                        flashes and sparks shown, and the store's tally on
 //                        the story's last frame agrees
+//              paper line  after each spark "+1 paper: <label>" (the label
+//                        from the schedule and the data) within 0.15 s, on
+//                        screen for PAPER_LINE within 0.25 s, gone before the
+//                        next spark
 //   bloom    desktop: bloom forced on, the story held by __minute.seek at
 //            times before MINUTE.LIT0: the bloom peak stays under 0.1; held
-//            at times from LIT0 to PULL0: the gate is awake on every frame
-//            and the peak reaches 0.1 (the phone tier has no bloom: skipped)
-//   exits    Review Focus 2: Escape at 3, 12, 33, 52 and 61 s; the skip pill
-//            ("skip story") at 12 and 52 s; a resize to portrait at 33 s then
-//            Escape; the tab hidden at 55 s for 15 s (past the end). After
+//            at times from LIT0 to PULL0: the gate is awake (bloomGate ===
+//            true) on every frame and the peak reaches 0.1 (the phone tier
+//            has no bloom: skipped)
+//   wide     held at WIDE_SEAT the layout sphere spans WIDE_FILL of the
+//            shorter side (within 0.06) with every sphere in frame; held just
+//            before PULL0 it spans about WIDE_FILL_END (at least 60 percent of
+//            the way from WIDE_FILL, at most WIDE_FILL_END + 0.06) with every
+//            lit sphere in frame; the constants are MinuteStory.jsx's own
+//   release  Escape in each close hold and in the wide hold: the moment the
+//            channels are at rest and the moment the camera is home, each
+//            within releaseTime (computed from the engine's constants and the
+//            distance to go) + 0.5 s and not before it
+//   exits    Review Focus 2: Escape in the middle of each act (MINUTE_ACTS
+//            and MINUTE.END); the skip pill in the second and fifth acts;
+//            Escape while the paper line shows (the line gone within 0.5 s);
+//            a resize to portrait in the wide hold then Escape; the tab hidden
+//            (another tab in front) from 10 s before the end to 5 s after it,
+//            asserted hidden every second, the story ended on return. After
 //            each: useMinute inactive, sceneRefs.story.on false, flash, spark
-//            and lit all 0, litGain 1, every sceneRefs.fx field as it was at
-//            home before the story, the camera owned by the ambient motion at
-//            its home distance (within 2 percent) about the home orbit centre
+//            and lit all 0, litGain 1, every sceneRefs.fx field as at first
+//            home, the camera owned by the ambient motion at its home distance
+//            (within 2 percent) about the home orbit centre
+//   shape    a resize mid-story (portrait on a desktop, landscape with
+//            --mobile): the story stays active, its clock advances 1.6 s or
+//            more over 2 s, state().rebuilds rises by exactly one; held at
+//            WIDE_SEAT the layout fills WIDE_FILL of the new shorter side with
+//            every sphere in frame; then it runs to its end and rests
 //   refused  useMinute.start() during a story reveal and during the tour
 //            returns false and changes nothing; the button is not on screen
-//   reduced  prefers-reduced-motion (its own browser): over a played stretch
-//            from 3 to 23 s the camera never travels (every move is a one
-//            frame jump) and holds at most three poses (home, A, B); held at
-//            ten times across the story, at most five poses in all
-//   phone    only with --mobile: TIER is 'LOW', no composer (no bloom), and
-//            the open caption is the phone line
+//   reduced  prefers-reduced-motion (its own browser), in windows of real
+//            playback: no motion inside any held frame; each place change
+//            (REDUCED_PLACES) is one jump on the dip's darkest frame (within
+//            one frame of its peak, the sheet at 0.8 or more);
+//            the distinct poses seen are exactly the plan's (home, A, B,
+//            wide, home); Escape, then rest
+//   phone    only with --mobile (exit 2 without it): TIER is 'LOW', no
+//            composer (no bloom), and the open caption is the phone line
+//
+// The rest every check compares with is taken once, at first home, before
+// any check runs.
 //
 // --inject FILE adds FILE's script to the page before it loads (used to break
 // the page by hand and see a check fail; never needed for a normal run).
@@ -57,7 +85,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
 const usage = 'usage: node tools/verify-minute.mjs [--mobile] [--only name,name] [--inject FILE]';
-const ALL = ['play', 'bloom', 'exits', 'refused', 'reduced', 'phone'];
+const ALL = ['play', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused', 'reduced', 'phone'];
 let ONLY = null, INJECT = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
@@ -69,6 +97,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--inject' && argv[i + 1]) { INJECT = readFileSync(argv[++i], 'utf8'); continue; }
   console.error(`unknown option: ${argv[i]}\n${usage}`); process.exit(2);
 }
+if (ONLY && ONLY.has('phone') && !argv.includes('--mobile')) { console.error(`the phone check runs only with --mobile\n${usage}`); process.exit(2); }
 if (!BASE) { console.error('verify-minute: run through tools/with-server.mjs (MG_URL is not set)'); process.exit(2); }
 const MOBILE = argv.includes('--mobile');
 const want = (k) => !ONLY || ONLY.has(k);
@@ -108,6 +137,8 @@ async function openHome({ reduced = false } = {}) {
     const mst = await import('/src/minuteStore.js');
     const ls = await import('/src/utils/lookState.js');
     const tiers = await import('/src/utils/tiers.js');
+    const eng = await import('/src/components/MinuteStory.jsx');
+    const ov = await import('/src/components/OvertureSequence.jsx');
     const D = window._store.getState().diseases;
     const low = tiers.TIER === 'LOW';
     const subjects = ms.minuteSubjects(D);
@@ -121,10 +152,21 @@ async function openHome({ reduced = false } = {}) {
       MINUTE: ms.MINUTE, tier: tiers.TIER, low, n: D.length,
       global: D.map((d) => ls.ringGroup(d) === ls.GROUP.GLOBAL),
       flashes, sparks, counts, caps, cues,
+      ACTS: ms.MINUTE_ACTS,
+      // The engine's own numbers, copied once at first home (a later change
+      // to the live object cannot move the expectation).
+      CAM: JSON.parse(JSON.stringify(eng.MINUTE_CAM)),
+      PLACES: [...eng.REDUCED_PLACES],
+      restM: ov.SEAT.rest.m,
+      paperLabels: sparks.map((e) => D[e.i].label),
     };
+    window.__vmEng = eng;
     return { minute: window.__minute !== undefined };
   });
   if (!hook.minute) throw new Error('window.__minute is not installed on the page (the engine is not mounted yet)');
+  // The rest every phase's end is compared with: taken once, at first home,
+  // before anything has run.
+  page.__base = await page.evaluate(REST);
   return page;
 }
 
@@ -207,8 +249,9 @@ async function play(page) {
     const vm = window.__vm, sc = window.__scene, M = window.__vmMinute;
     const n = vm.n;
     const prevF = new Float32Array(n), prevS = new Float32Array(n);
-    const fOn = [], sOn = [], caps = [], dom = [];
-    let startAt = null, endAt = null, lastCap = 'unset', lastT = 0, frames = 0;
+    const fOn = [], sOn = [], caps = [], dom = [], papers = [];
+    let startAt = null, endAt = null, lastCap = 'unset', lastT = 0, frames = 0, lastDom = null, lastPaper = 'unset';
+    const t00 = performance.now();
     let finalTally = null, sawStateT = true;
     const tick = () => {
       const now = performance.now();
@@ -234,19 +277,26 @@ async function play(page) {
         }
         const cj = JSON.stringify(m.caption ? { lines: m.caption.lines, data: m.caption.data ?? null } : null);
         if (cj !== lastCap) { lastCap = cj; caps.push([t, cj]); }
+        // The caption box and the paper line, kept only when they change
+        // (no buffer to outgrow at any refresh rate).
         const box = document.querySelector('[data-mg-overture-caption]');
-        dom.push([t, box ? box.textContent.replace(/\s+/g, ' ') : '']);
-        if (dom.length > 4000) dom.splice(0, 1);
+        const bt = box ? box.textContent.replace(/\s+/g, ' ') : '';
+        if (bt !== lastDom) { lastDom = bt; dom.push([t, bt]); }
+        const pl = document.querySelector('[data-mg-paper-line]');
+        const pt = pl ? pl.textContent.replace(/\s+/g, ' ').trim() : null;
+        if (pt !== lastPaper) { lastPaper = pt; papers.push([t, pt]); }
       }
-      if (endAt != null || now - (startAt ?? now) > 90000) {
-        res({ ms: endAt == null ? null : endAt - startAt, fOn, sOn, caps, frames, finalTally, sawStateT, lastT,
-          domAt: dom.filter((x, k) => k % 3 === 0) });
+      // Never started within 10 s, or still running 90 s after the start.
+      const stuck = startAt == null ? now - t00 > 10000 : now - startAt > 90000;
+      if (endAt != null || stuck) {
+        res({ ms: endAt == null ? null : endAt - startAt, started: startAt != null, fOn, sOn, caps, frames, finalTally, sawStateT, lastT, dom, papers });
         return;
       }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }));
+  if (!r.started) { check('play: the story started after the press', false, 'useMinute.active never went true within 10 s'); return; }
   const END = vm.MINUTE.END;
   check('play length: start to end is MINUTE.END within 0.2 s', r.ms != null && Math.abs(r.ms / 1000 - END) <= 0.2,
     `${r.ms == null ? 'never ended' : `${(r.ms / 1000).toFixed(3)} s`} (MINUTE.END ${END}); ${r.frames} frames; story time ${r.sawStateT ? 'from __minute.state().t' : 'from the page clock (state().t missing)'}`);
@@ -272,7 +322,8 @@ async function play(page) {
     for (const [t, cj] of exp) {
       const c = JSON.parse(cj);
       if (!c) continue;
-      const at = r.domAt.find((d) => d[0] >= t + 0.5);
+      let at = null;
+      for (const d of r.dom) if (d[0] <= t + 0.5) at = d;
       const text = at ? at[1].replace(/ /g, ' ') : '';
       const miss = c.lines.find((l) => !text.includes(l.replace(/ /g, ' ')));
       if (miss) { capBad = `caption box at ${(t + 0.5).toFixed(1)} s lacks "${miss}" (box: "${text.slice(0, 120)}")`; break; }
@@ -313,6 +364,31 @@ async function play(page) {
     && r.finalTally && r.finalTally.deaths === r.fOn.length && r.finalTally.papers === r.sOn.length;
   check('play count: the last caption equals the flashes and sparks shown, and the tally agrees', !!okCount,
     `"${line}"; shown: ${r.fOn.length} flashes, ${r.sOn.length} sparks; tally on the last frame of the story ${JSON.stringify(r.finalTally)}`);
+
+  // The paper line: after each spark, "+1 paper: <label>" (the label from the
+  // schedule and the data) for about PAPER_LINE, gone before the next spark.
+  const HOLD = vm.CAM.PAPER_LINE;
+  const shows = [];
+  for (let k = 0; k < r.papers.length; k++) {
+    const [t, text] = r.papers[k];
+    if (text == null) continue;
+    let off = null;
+    for (let j = k + 1; j < r.papers.length; j++) if (r.papers[j][1] !== text) { off = r.papers[j][0]; break; }
+    shows.push({ t, text, off });
+  }
+  let pBad = null;
+  if (shows.length !== vm.sparks.length) pBad = `${shows.length} lines shown, ${vm.sparks.length} sparks`;
+  else vm.sparks.forEach((e, k) => {
+    if (pBad) return;
+    const sh = shows[k], want = `+1 paper: ${vm.paperLabels[k]}`;
+    const next = k + 1 < vm.sparks.length ? vm.sparks[k + 1].t : Infinity;
+    if (sh.text !== want) pBad = `#${k + 1} reads "${sh.text}", expected "${want}"`;
+    else if (Math.abs(sh.t - e.t) > 0.15) pBad = `#${k + 1} at ${sh.t.toFixed(2)} s, spark at ${e.t.toFixed(2)} s`;
+    else if (sh.off == null || Math.abs(sh.off - sh.t - HOLD) > 0.25) pBad = `#${k + 1} on screen ${sh.off == null ? 'to the end' : `${(sh.off - sh.t).toFixed(2)} s`} (PAPER_LINE ${HOLD})`;
+    else if (sh.off >= next) pBad = `#${k + 1} still up at the next spark`;
+  });
+  check('play paper line: "+1 paper: <label>" after each spark, for PAPER_LINE, gone before the next', !pBad,
+    pBad || shows.map((sh, k) => `"${sh.text}" ${vm.sparks[k].t.toFixed(2)} s to ${(sh.off - sh.t).toFixed(2)} s`).join('; '));
 }
 
 // ── bloom ──
@@ -327,7 +403,7 @@ async function bloom(page) {
     for (let k = 0; k < 12; k++) {
       await new Promise((r) => requestAnimationFrame(r));
       peak = Math.max(peak, pf.bloomPeak());
-      gate = gate && pf.bloomGate !== false;
+      gate = gate && pf.bloomGate === true;
     }
     return { t, peak, gate };
   }, t);
@@ -345,30 +421,57 @@ async function bloom(page) {
 }
 
 // ── exits ──
+// Review Focus 2: every exit ends at rest, compared with the rest taken at
+// first home (page.__base).
+async function startMinute(page) {
+  const ok = await clickButton(page, 'Play one minute');
+  if (!ok) return false;
+  await page.waitForFunction('window.__vmMinute.getState().active', { timeout: 5000, polling: 16 });
+  return true;
+}
 async function exits(page, browser) {
-  const base = await page.evaluate(REST);
-  const run = async (name, t, leave, opts) => {
+  const base = page.__base;
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE;
+  const run = async (name, t, leave, opts = {}) => {
     await settleHome(page);
-    const ok = await clickButton(page, 'Play one minute');
-    if (!ok) { check(`exits ${name}: the "Play one minute" button is on home`, false); return; }
-    await page.waitForFunction('window.__vmMinute.getState().active', { timeout: 5000, polling: 16 });
+    if (!(await startMinute(page))) { check(`exits ${name}: the "Play one minute" button is on home`, false); return; }
     await playFrom(page, t);
-    await leave();
-    const w = await waitRest(page, opts && opts.base ? opts.base : base, opts, opts && opts.ms ? opts.ms : 6000);
+    const pre = await leave();
+    if (pre === false) return;
+    const w = await waitRest(page, base, opts, opts.ms || 6000);
     check(`exits ${name}: everything at rest, camera home`, w.ok, w.ok ? `at rest ${w.ms} ms after the exit` : w.bad.join('; '));
   };
-  for (const t of [3, 12, 33, 52, 61]) await run(`Escape at ${t} s`, t, () => key(page, 'Escape'));
-  for (const t of [12, 52]) {
-    await run(`skip pill at ${t} s`, t, async () => {
-      await page.waitForFunction(() => { const b = document.querySelector('[data-mg-skip]'); return b && /skip story/.test(b.textContent) && getComputedStyle(b).pointerEvents !== 'none'; }, { timeout: 3000, polling: 50 });
-      await page.evaluate(() => document.querySelector('[data-mg-skip]').click());
-    });
+  // One Escape inside each act (the middle of each, from MINUTE_ACTS and MINUTE.END).
+  const bounds = [...vm.ACTS, M.END];
+  const mids = vm.ACTS.map((a, k) => +((a + bounds[k + 1]) / 2).toFixed(2));
+  for (const t of mids) await run(`Escape at ${t} s`, t, () => key(page, 'Escape'));
+  const skip = async () => {
+    await page.waitForFunction(() => { const b = document.querySelector('[data-mg-skip]'); return b && /skip story/.test(b.textContent) && getComputedStyle(b).pointerEvents !== 'none'; }, { timeout: 3000, polling: 50 });
+    await page.evaluate(() => document.querySelector('[data-mg-skip]').click());
+  };
+  await run(`skip pill at ${mids[1]} s`, mids[1], skip);
+  await run(`skip pill at ${mids[4]} s`, mids[4], skip);
+  // Escape while the paper line shows: the line goes with the story.
+  if (vm.sparks.length) {
+    const tp = +(vm.sparks[0].t + vm.CAM.PAPER_LINE / 2).toFixed(2);
+    await settleHome(page);
+    if (await startMinute(page)) {
+      await playFrom(page, tp);
+      const up = await page.evaluate(() => { const e = document.querySelector('[data-mg-paper-line]'); return e ? e.textContent.trim() : null; });
+      await key(page, 'Escape');
+      let gone = true;
+      try { await page.waitForFunction('!document.querySelector("[data-mg-paper-line]")', { timeout: 500, polling: 16 }); } catch { gone = false; }
+      check(`exits paper line: Escape at ${tp} s while it shows, gone within 0.5 s`, up != null && gone,
+        `before: ${up == null ? 'not shown' : `"${up}"`}; after: ${gone ? 'gone' : 'still on screen'}`);
+      const w = await waitRest(page, base, {});
+      check(`exits Escape at ${tp} s (paper line up): everything at rest`, w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
+    }
   }
-  // Portrait: the window turns tall mid-story; Escape; the home seat is the
-  // portrait one, so the distance is compared with a portrait home measured
-  // after the run (orbit centre and owner are checked at once).
+  // Portrait: the window turns tall mid-story; Escape. The home seat is the
+  // portrait one, so the distance is not compared (orbit centre and owner are).
   const PORTRAIT = { ...VIEW, width: Math.min(VIEW.width, 600), height: MOBILE ? VIEW.height : 900 };
-  await run('portrait resize at 33 s then Escape', 33, async () => {
+  await run(`portrait resize at ${mids[3]} s then Escape`, mids[3], async () => {
     await page.setViewport(PORTRAIT);
     await wait(1500);
     await key(page, 'Escape');
@@ -377,17 +480,181 @@ async function exits(page, browser) {
   await page.setViewport(VIEW);
   await wait(1000);
   await settleHome(page);
-  // Hidden past the end: another tab in front for 15 s from 55 s.
-  await run('tab hidden at 55 s for 15 s', 55, async () => {
+  // Hidden past the end: another tab in front from 10 s before the end to
+  // 5 s after it. The tab must read hidden all the while; on return the story
+  // has ended (not resumed) and everything is at rest.
+  const tHide = M.END - 10;
+  await run(`tab hidden at ${tHide} s until 5 s past the end`, tHide, async () => {
     const other = await browser.newPage();
     await other.bringToFront();
-    await wait(300);
-    const vis = await page.evaluate(() => document.visibilityState);
-    if (vis !== 'hidden') console.log(`  note: the story's tab reads visibilityState "${vis}" behind the other tab`);
-    await wait(15000);
+    const vis = [];
+    const t0 = Date.now();
+    const tStory0 = await page.evaluate(() => window.__minute.state().t);
+    while (Date.now() - t0 < 15000) {
+      vis.push(await page.evaluate(() => document.visibilityState));
+      await wait(1000);
+    }
+    const tStory1 = await page.evaluate(() => { const s = window.__minute.state(); return s.t; });
     await page.bringToFront();
     await other.close();
+    const allHidden = vis.length >= 10 && vis.every((v) => v === 'hidden');
+    check(`exits tab hidden: the tab reads hidden for the whole wait, across MINUTE.END`, allHidden,
+      `${vis.filter((v) => v === 'hidden').length} of ${vis.length} samples hidden; story time ${tStory0 == null ? '-' : tStory0.toFixed(2)} at the hide, ${tStory1 == null ? 'none (ended)' : tStory1.toFixed(2)} at the end of the wait`);
+    let ended = true;
+    try { await page.waitForFunction('!window.__vmMinute.getState().active', { timeout: 1500, polling: 16 }); } catch { ended = false; }
+    check('exits tab hidden: on return the story has ended within 1.5 s', ended);
   });
+}
+
+// ── release ──
+// The release glide from a near seat (each close hold) and from the wide seat:
+// the moment the channels are at rest and the moment the camera is home,
+// each against releaseTime (the engine's constants, copied at first home).
+async function release(page) {
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE, C = vm.CAM;
+  const seats = [
+    ['close pass A', (M.A_SEAT + M.A_OUT) / 2],
+    ['close pass B', (M.B_SEAT + M.B_OUT) / 2],
+    ['wide seat', (M.WIDE_SEAT + M.WIDE_OUT) / 2],
+  ];
+  const SLACK = 0.5;
+  for (const [name, t] of seats) {
+    await settleHome(page);
+    if (!(await startMinute(page))) { check(`release ${name}: the button is on home`, false); continue; }
+    await playFrom(page, t);
+    await page.evaluate((C, restM) => {
+      const sc = window.__scene;
+      window.__vmRel = null;
+      const onKey = (e) => {
+        if (e.key !== 'Escape') return;
+        window.removeEventListener('keydown', onKey, true);
+        const st = window.__minute.state();
+        const rest = st.plan.rest;
+        const camDist = Math.hypot(...rest) / restM;
+        const p = sc.camera.position;
+        const d = Math.hypot(p.x - rest[0], p.y - rest[1], p.z - rest[2]);
+        const D = Math.min(C.RELEASE_MAX, Math.max(C.RELEASE, d / (C.RELEASE_RATE * camDist)));
+        // Times from the key event's own stamp and the frames' own stamps (the
+        // browser's clock, not performance.now, which a page can bend).
+        const R = window.__vmRel = { t0: e.timeStamp, done: false, D, d, chan: null, home: null, restDist: Math.hypot(...rest), rest };
+        const nz = (a) => { if (a) for (let i = 0; i < a.length; i++) if (a[i] !== 0) return true; return false; };
+        const tick = (ts) => {
+          const now = (ts - R.t0) / 1000;
+          const s = sc.story;
+          if (R.chan == null && !s.on && !nz(s.flash) && !nz(s.spark) && !nz(s.lit) && s.litGain === 1) R.chan = now;
+          const q = sc.camera.position, tg = sc.controls ? sc.controls.target : { x: 0, y: 0, z: 0 };
+          // Home: the camera within 0.6 percent of the rest seat (the glide
+          // lands on it at D, then the resting turn carries it on), the orbit
+          // centre at the origin.
+          if (R.home == null && Math.hypot(tg.x, tg.y, tg.z) < 1 && Math.hypot(q.x - R.rest[0], q.y - R.rest[1], q.z - R.rest[2]) < 0.006 * R.restDist) R.home = now;
+          if ((R.chan == null || R.home == null) && now < 8) requestAnimationFrame(tick);
+          else R.done = true;
+        };
+        requestAnimationFrame(tick);
+      };
+      window.addEventListener('keydown', onKey, true);
+    }, C, vm.restM);
+    await key(page, 'Escape');
+    await page.waitForFunction('window.__vmRel && window.__vmRel.done', { timeout: 15000, polling: 50 });
+    const r = await page.evaluate(() => window.__vmRel);
+    const okC = r.chan != null && r.chan >= r.D - 0.1 && r.chan <= r.D + SLACK;
+    const okH = r.home != null && r.home >= r.D - 0.15 && r.home <= r.D + SLACK;
+    check(`release ${name} (Escape at ${t} s): channels at rest and camera home within the glide + ${SLACK} s`, okC && okH,
+      `glide ${r.D.toFixed(2)} s for ${r.d.toFixed(0)} units (RELEASE ${C.RELEASE}, RELEASE_MAX ${C.RELEASE_MAX}); channels at rest ${r.chan == null ? 'never' : `${r.chan.toFixed(2)} s`}, camera home ${r.home == null ? 'never' : `${r.home.toFixed(2)} s`}`);
+    await settleHome(page);
+  }
+}
+
+// ── the wide field, measured in the page ──
+// fill: the layout sphere's angular size over the frame's shorter half-side
+// (the engine's own definition, MINUTE_CAM.WIDE_FILL), with the sphere's
+// radius from the engine's minuteField. out: spheres not wholly in frame;
+// litOut: lit spheres outside the frame by more than LIT_MARGIN.
+const WIDE_MEASURE = `(() => {
+  const sc = window.__scene, s = window._store.getState(), eng = window.__vmEng, C = window.__vm.CAM;
+  const field = eng.minuteField(s.diseases, s.curPos, C.DRIFT);
+  const cam = sc.camera;
+  cam.updateMatrixWorld();
+  const aspect = cam.aspect;
+  const tanH = Math.tan(cam.fov * Math.PI / 360);
+  const halfShort = aspect >= 1 ? tanH : tanH * aspect;
+  const d = cam.position.length();
+  const fill = Math.tan(Math.asin(Math.min(1, field.R / d))) / halfShort;
+  const v = cam.position.clone();
+  const inFrame = (i, margin) => {
+    const p = s.curPos[i]; v.set(p[0], p[1], p[2]);
+    const dist = v.distanceTo(cam.position);
+    v.project(cam);
+    const r = sc.nodeRadius ? sc.nodeRadius(i) : 0;
+    const ry = r / (dist * tanH), rx = ry / aspect;
+    return Math.abs(v.x) + rx <= 1 - margin * 2 && Math.abs(v.y) + ry <= 1 - margin * 2 && v.z < 1;
+  };
+  let out = 0;
+  for (let i = 0; i < s.diseases.length; i++) if (!inFrame(i, 0)) out++;
+  const st = window.__minute.state();
+  const lit = st.subjects ? st.subjects.lit : [];
+  const litOut = lit.filter((i) => !inFrame(i, C.LIT_MARGIN)).length;
+  return { fill, out, lit: lit.length, litOut, aspect, R: field.R, d };
+})()`;
+
+// ── shape ──
+// A change of frame shape keeps the story playing: portrait on a desktop,
+// landscape on a phone.
+async function shape(page) {
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE, C = vm.CAM;
+  const ALT = MOBILE ? { ...VIEW, width: VIEW.height, height: VIEW.width } : { ...VIEW, width: 600, height: 900 };
+  await settleHome(page);
+  if (!(await startMinute(page))) { check('shape: the button is on home', false); return; }
+  const tAt = +((M.B_OUT + M.WIDE_SEAT) / 2).toFixed(2);
+  await playFrom(page, tAt);
+  const s0 = await page.evaluate(() => { const s = window.__minute.state(); return { t: s.t, rebuilds: s.rebuilds }; });
+  await page.setViewport(ALT);
+  await wait(2000);
+  const s1 = await page.evaluate(() => { const s = window.__minute.state(); return { t: s.t, rebuilds: s.rebuilds, active: window.__vmMinute.getState().active, shape: s.shape }; });
+  const ok = s1.active && s1.t - s0.t >= 1.6 && s1.rebuilds === s0.rebuilds + 1;
+  check(`shape: ${ALT.width}x${ALT.height} at ${tAt} s, the story plays on and its plan is rebuilt once`, ok,
+    `active ${s1.active}; story time ${s0.t.toFixed(2)} -> ${s1.t == null ? '-' : s1.t.toFixed(2)} over 2 s; rebuilds ${s0.rebuilds} -> ${s1.rebuilds}; shape ${JSON.stringify(s1.shape)}`);
+  // The wide seat in the new frame: held at WIDE_SEAT, the layout fills
+  // WIDE_FILL of the new shorter side and every sphere is in frame.
+  if (s1.active) {
+    await page.evaluate((t) => window.__minute.seek(t, 12), M.WIDE_SEAT);
+    const w = await page.evaluate(WIDE_MEASURE);
+    check(`shape: the wide field fits the new frame (fill ${C.WIDE_FILL} of the shorter side, every sphere in frame)`,
+      Math.abs(w.fill - C.WIDE_FILL) <= 0.06 && w.out === 0, `fill ${w.fill.toFixed(3)}, aspect ${w.aspect.toFixed(2)}, spheres out of frame ${w.out}`);
+    await page.evaluate(() => window.__minute.resume());
+    let ended = true;
+    try { await page.waitForFunction('!window.__vmMinute.getState().active', { timeout: (M.END - M.WIDE_SEAT + 5) * 1000, polling: 100 }); } catch { ended = false; }
+    const r = await waitRest(page, page.__base, { checkDist: false });
+    check('shape: then the story runs to its end and everything is at rest', ended && r.ok, ended ? (r.ok ? `${r.ms} ms after the end` : r.bad.join('; ')) : 'never ended');
+  }
+  await page.setViewport(VIEW);
+  await wait(1000);
+  await settleHome(page);
+}
+
+// ── wide ──
+async function wide(page) {
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE, C = vm.CAM;
+  await settleHome(page);
+  if (!(await startMinute(page))) { check('wide: the button is on home', false); return; }
+  await page.evaluate((t) => window.__minute.seek(t, 12), M.WIDE_SEAT);
+  const a = await page.evaluate(WIDE_MEASURE);
+  check(`wide: at WIDE_SEAT (${M.WIDE_SEAT} s) the layout spans WIDE_FILL (${C.WIDE_FILL}) of the shorter side, all in frame`,
+    Math.abs(a.fill - C.WIDE_FILL) <= 0.06 && a.out === 0, `fill ${a.fill.toFixed(3)} (R ${a.R.toFixed(0)}, distance ${a.d.toFixed(0)}), spheres out of frame ${a.out}`);
+  const tEnd = +(M.PULL0 - 0.05).toFixed(2);
+  await page.evaluate((t) => window.__minute.seek(t, 12), tEnd);
+  const b = await page.evaluate(WIDE_MEASURE);
+  // About WIDE_FILL_END; the engine eases the push back only as far as it
+  // must to keep the lit group in frame, so at least most of the way there.
+  const lo = C.WIDE_FILL + 0.6 * (C.WIDE_FILL_END - C.WIDE_FILL);
+  check(`wide: at ${tEnd} s the layout spans about WIDE_FILL_END (${C.WIDE_FILL_END}), the lit group all in frame`,
+    b.fill >= lo && b.fill <= C.WIDE_FILL_END + 0.06 && b.litOut === 0 && b.lit > 0,
+    `fill ${b.fill.toFixed(3)} (bound ${lo.toFixed(3)} to ${(C.WIDE_FILL_END + 0.06).toFixed(3)}); lit ${b.lit}, out of frame ${b.litOut}`);
+  await key(page, 'Escape');
+  await settleHome(page);
 }
 
 // ── refused ──
@@ -418,47 +685,84 @@ async function refused(page) {
 }
 
 // ── reduced ──
+// Five held frames (home, A, B, wide, home) joined by dips: over windows of
+// real playback, the camera never moves inside a hold, each place change is a
+// single jump made while the dip is 0.9 or more, and the poses seen are the
+// plan's own (as many distinct ones as the plan has).
 async function reducedCheck() {
   const page = await openHome({ reduced: true });
-  const base = await page.evaluate(REST);
-  const ok = await clickButton(page, 'Play one minute');
-  if (!ok) { check('reduced: the "Play one minute" button is on home', false); return; }
-  await page.waitForFunction('window.__vmMinute.getState().active', { timeout: 5000, polling: 16 });
-  await page.evaluate(() => window.__minute.seek(3, 6));
-  await page.evaluate(() => window.__minute.resume());
-  const r = await page.evaluate(() => new Promise((res) => {
-    const cam = window.__scene.camera;
-    const poses = [], moves = [];
-    let prev = null, k = 0;
-    const tick = () => {
-      const t = window.__minute.state().t;
-      const p = [cam.position.x, cam.position.y, cam.position.z];
-      if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) > 0.5) moves.push(k);
-      if (!poses.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1)) poses.push(p);
-      prev = p; k++;
-      if (t >= 23 || !window.__vmMinute.getState().active) { res({ frames: k, moves, poses: poses.length }); return; }
+  const base = page.__base;
+  const vm = await page.evaluate(() => window.__vm);
+  const M = vm.MINUTE, P = vm.PLACES;
+  const from = await page.evaluate(() => { const p = window.__scene.camera.position; return [p.x, p.y, p.z]; });
+  if (!(await startMinute(page))) { check('reduced: the "Play one minute" button is on home', false); return; }
+  const fromPose = await page.evaluate(() => { const p = window.__scene.camera.position; return [p.x, p.y, p.z]; });
+  // The plan is built on the engine's first frame after the press.
+  await page.waitForFunction('window.__minute.state().plan', { timeout: 5000, polling: 16 });
+  const plan = await page.evaluate(() => window.__minute.state().plan);
+  const expected = [fromPose, plan.a.pos, plan.b.pos, plan.wide.pos, plan.rest];
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1;
+  const distinct = (list) => { const o = []; for (const p of list) if (!o.some((q) => near(p, q))) o.push(p); return o; };
+  const expDistinct = distinct(expected);
+  const windowRun = (t0, t1) => page.evaluate(async (t0, t1) => {
+    await window.__minute.seek(t0, 4);
+    window.__minute.resume();
+    return new Promise((res) => {
+      const cam = window.__scene.camera, sc = window.__scene;
+      const out = { frames: 0, moves: [], poses: [], dips: [] };
+      let prev = null;
+      const tick = () => {
+        const s = window.__minute.state();
+        const p = [cam.position.x, cam.position.y, cam.position.z];
+        const dip = sc.filmDip ? sc.filmDip.a : 0;
+        if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) > 0.5) out.moves.push({ k: out.frames, t: s.t, dip });
+        out.poses.push(p);
+        out.dips.push(dip);
+        prev = p; out.frames++;
+        if (s.t == null || s.t >= t1 || !window.__vmMinute.getState().active) { res(out); return; }
+        requestAnimationFrame(tick);
+      };
       requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }));
-  const travel = r.moves.some((m, j) => j > 0 && r.moves[j - 1] === m - 1);
-  check('reduced: 3 to 23 s played, no camera travel, at most three poses', !travel && r.poses <= 3,
-    `${r.frames} frames, ${r.moves.length} moving frames (${travel ? 'consecutive: travel' : 'each a one frame jump'}), ${r.poses} poses`);
-  const held = await page.evaluate(async () => {
-    const out = [];
-    const cam = window.__scene.camera;
-    for (const t of [2, 7, 13, 19, 25, 33, 42, 52, 58, 63.9]) {
-      await window.__minute.seek(t, 8);
-      out.push([cam.position.x, cam.position.y, cam.position.z]);
-    }
-    return out;
-  });
-  const clusters = [];
-  for (const p of held) if (!clusters.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1)) clusters.push(p);
-  check('reduced: held across the story, at most five poses', clusters.length <= 5, `${clusters.length} poses over ${held.length} held times`);
-  await key(page, 'Escape');
-  const w = await waitRest(page, base, {});
-  check('reduced: Escape, then everything at rest', w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
+    });
+  }, t0, t1);
+  const bounds = [0, ...P, M.END];
+  const seen = [];
+  const holdBad = [], jumpBad = [], jumps = [];
+  // Inside each hold (a second of it, clear of the dips on either side), no motion.
+  for (let k = 0; k < bounds.length - 1; k++) {
+    const a = bounds[k] + 0.4, z = Math.min(bounds[k + 1] - 0.4, a + 1);
+    const r = await windowRun(a, z);
+    seen.push(...r.poses);
+    if (r.moves.length) holdBad.push(`${a.toFixed(1)} to ${z.toFixed(1)} s: ${r.moves.length} moving frames`);
+  }
+  // Across each place change: exactly one jump, inside the dip.
+  for (const c of P) {
+    const r = await windowRun(c - 0.8, c + 0.8);
+    seen.push(...r.poses);
+    // The jump lands on the dip's darkest frame (within one frame of the
+    // window's peak, which a 60 Hz frame puts at 0.88 or more) and the sheet
+    // is at 0.8 or more there.
+    const peak = Math.max(0, ...r.dips);
+    const peakK = r.dips.indexOf(peak);
+    const m = r.moves[0];
+    const okJ = r.moves.length === 1 && m.dip >= 0.8 && Math.abs(m.k - peakK) <= 1;
+    jumps.push(`${c} s: dip ${m ? m.dip.toFixed(2) : '-'} at the jump, peak ${peak.toFixed(2)}`);
+    if (!okJ) jumpBad.push(`${c} s: ${r.moves.length} moves${r.moves.length ? ` (dip ${r.moves.map((x) => x.dip.toFixed(2)).join(', ')}, peak ${peak.toFixed(2)} ${m ? Math.abs(m.k - peakK) : '-'} frames away)` : ''}`);
+  }
+  check('reduced: no motion inside any of the held frames', !holdBad.length, holdBad.join('; ') || `${bounds.length - 1} holds, still`);
+  check('reduced: each place change is one jump on the dip\'s darkest frame (0.8 or more)', !jumpBad.length, jumpBad.join('; ') || jumps.join('; '));
+  const seenD = distinct(seen);
+  const unknown = seenD.filter((p) => !expDistinct.some((q) => near(p, q)));
+  check(`reduced: the poses seen are the plan's ${expDistinct.length} (home, A, B, wide, home)`, seenD.length === expDistinct.length && !unknown.length,
+    `${seenD.length} distinct poses seen, ${unknown.length} not in the plan; the plan has ${expDistinct.length} distinct of 5 (home before the press ${near(from, fromPose) ? 'held' : 'moved'})`);
+  if (await page.evaluate(() => window.__vmMinute.getState().active)) await key(page, 'Escape');
+  await settleHome(page);
+  if (await startMinute(page)) {
+    await page.evaluate((t) => window.__minute.seek(t, 6), (P[1] + P[2]) / 2);
+    await key(page, 'Escape');
+    const w = await waitRest(page, base, {});
+    check('reduced: Escape, then everything at rest', w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
+  }
 }
 
 // ── phone ──
@@ -470,17 +774,19 @@ async function phone(page) {
 
 let code = 0;
 try {
-  if (want('play') || want('bloom') || want('exits') || want('refused') || (MOBILE && want('phone'))) {
+  if (['play', 'bloom', 'exits', 'release', 'shape', 'wide', 'refused'].some(want) || (MOBILE && want('phone'))) {
     const page = await openHome();
     const browser = browsers[browsers.length - 1];
     if (MOBILE && want('phone')) await phone(page);
     if (want('refused')) await refused(page);
     if (want('play')) { await play(page); await settleHome(page); }
     if (want('bloom')) await bloom(page);
+    if (want('wide')) await wide(page);
+    if (want('release')) await release(page);
     if (want('exits')) await exits(page, browser);
+    if (want('shape')) await shape(page);
   }
   if (want('reduced')) await reducedCheck();
-  if (!MOBILE && ONLY && ONLY.has('phone')) console.log('SKIP phone: run with --mobile');
   if (errors.length) check('no page errors', false, errors.slice(0, 3).join(' | '));
 } catch (e) {
   console.error(`verify-minute: ${e.message}`);

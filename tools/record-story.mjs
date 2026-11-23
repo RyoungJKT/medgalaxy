@@ -179,6 +179,8 @@ try {
   if (errors.length) code = 1;
 } catch (e) {
   console.error(`record-story: ${e.message}`);
+  // No half-written frame folder left behind.
+  rmSync(frameDir, { recursive: true, force: true });
   code = 1;
 } finally {
   await browser.close();

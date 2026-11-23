@@ -13,9 +13,11 @@
 // Checks (names for --only):
 //   play     each story (researched, killers, forgotten, silent, richpoor,
 //            mismatch) started through window.__story.start and left alone:
-//            it visits every step in order and is back home (storyActive null,
-//            the story row back, nothing selected) no sooner than the sum of
-//            its steps' stepMs and within that sum plus 4 s; while a step is
+//            it visits every step in order, its leave begins no sooner than
+//            the sum of its steps' stepMs, and it is back home (storyActive
+//            null, the story row back, nothing selected) within that sum plus
+//            the leave (CHIPS_BACK_MS, read from StoryEngine.jsx) plus 5 s;
+//            the measured leave is printed; while a step is
 //            read, its caption box shows one dot per step with the current
 //            step's dot filled
 //   keys     killers: Space in the read phase moves to the next step within
@@ -55,6 +57,10 @@ const VIEW = MOBILE
   : { width: 1440, height: 900, deviceScaleFactor: 1 };
 const SEEN_KEY = (/FILM_SEEN_KEY\s*=\s*'([^']+)'/.exec(readFileSync(new URL('../src/utils/filmSeen.js', import.meta.url), 'utf8')) || [])[1];
 if (!SEEN_KEY) { console.error('verify-stories: FILM_SEEN_KEY not found in src/utils/filmSeen.js'); process.exit(2); }
+// The leave after the last step: the fly home and the chips' return, read
+// from the engine's source (CHIPS_BACK_MS, src/components/StoryEngine.jsx).
+const CHIPS_BACK_MS = Number((/const CHIPS_BACK_MS\s*=\s*(\d+)/.exec(readFileSync(new URL('../src/components/StoryEngine.jsx', import.meta.url), 'utf8')) || [])[1]);
+if (!(CHIPS_BACK_MS > 0)) { console.error('verify-stories: CHIPS_BACK_MS not found in src/components/StoryEngine.jsx'); process.exit(2); }
 
 let pass = 0, fail = 0;
 const check = (name, ok, detail) => {
@@ -113,17 +119,23 @@ async function play(id) {
         caption: !!box, nd: dots.length, on: dots.findIndex((d) => d.dataset.on === '1') });
       if (s.storyActive === id) started = true;
       const home = s.storyActive == null && s.storyVisible && s.selectedNode == null && st.phase === 'idle';
-      if (started && home) { clearInterval(iv); res({ ms: performance.now() - t0, samples, selected: s.selectedNode }); }
+      if (started && home) { clearInterval(iv); res({ ms: performance.now() - t0, samples, selected: s.selectedNode ? s.selectedNode.index : null }); }
       if (performance.now() - t0 > 120000) { clearInterval(iv); res({ ms: null, samples }); }
     }, 50);
   }), id);
   const order = [];
   for (const s of r.samples) if (s.phase !== 'leaving' && s.phase !== 'idle' && order[order.length - 1] !== s.step) order.push(s.step);
   const inOrder = order.length === ex.steps && order.every((s, i) => s === i);
-  const lo = ex.total, hi = ex.total + 4000;
-  check(`play ${id}: by itself, steps in order, home within the steps' time + 4 s`,
-    r.ms != null && inOrder && r.ms >= lo && r.ms <= hi,
-    `home at ${r.ms == null ? 'never' : `${Math.round(r.ms)} ms`} (sum of stepMs ${lo}, window ${lo}..${hi}); steps seen ${order.join(',')} of ${ex.steps}`);
+  // Two parts, each bounded on its own: the steps (start to the leave) take
+  // the sum of their stepMs, and the leave (the fly home, the chips back)
+  // takes CHIPS_BACK_MS; 5 s of slack on the whole, which a loaded machine
+  // survives and a step held twice as long does not.
+  const leaveAt = (r.samples.find((s) => s.phase === 'leaving') || {}).t;
+  const lo = ex.total, hi = ex.total + CHIPS_BACK_MS + 5000;
+  const tail = r.ms != null && leaveAt != null ? r.ms - leaveAt : null;
+  check(`play ${id}: by itself, steps in order, home within the steps' time + the leave (${CHIPS_BACK_MS} ms) + 5 s`,
+    r.ms != null && inOrder && leaveAt != null && leaveAt >= lo - 100 && r.ms <= hi,
+    `leave began at ${leaveAt == null ? 'never' : `${Math.round(leaveAt)} ms`} (sum of stepMs ${lo}); home at ${r.ms == null ? 'never' : `${Math.round(r.ms)} ms`} (bound ${hi}); leave measured ${tail == null ? '-' : `${Math.round(tail)} ms`}; steps seen ${order.join(',')} of ${ex.steps}`);
   // Dots: read-phase samples with a caption box, more than 200 ms into the
   // step (a step change re-renders the box), must show the step.
   const firstAt = {};
