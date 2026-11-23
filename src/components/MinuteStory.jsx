@@ -80,6 +80,12 @@ export const MINUTE_CAM = {
   // The flash's swell on a sphere's radius (DiseaseNodes FLASH_SWELL): the
   // clearance counts every sphere at its largest.
   SWELL: 0.12,
+  // How far a sphere wanders from its resting place in the idle drift
+  // (IdleDrift.jsx: 12, 12 and 10 units on the three axes).
+  DRIFT: Math.hypot(12, 12, 10),
+  // A new paper is named under the tally ("+1 paper: <label>") for this long
+  // from the spark, written once through the store with the tally's rise.
+  PAPER_LINE: 2.6,
 };
 
 // How long the release glide takes for `dist` to go.
@@ -171,16 +177,19 @@ function restArrive() {
 // ─── The field ───────────────────────────────────────────────────────────────
 
 // Every sphere at the largest it gets in the story (the larger of its papers
-// and deaths sizes, with the flash's swell), and the deaths size drawn during
-// the holds; R: the radius of the whole layout about the origin.
-export function minuteField(diseases, curPos) {
+// and deaths sizes, with the flash's swell, plus `drift`), and the deaths size
+// drawn during the holds; R: the radius of the whole layout about the origin.
+// The engine plans on the layout's resting positions (catPos), the centre of
+// the idle drift, with `drift` = MINUTE_CAM.DRIFT, so the plan does not depend
+// on the drift's phase at the press and keeps clear wherever a sphere drifts.
+export function minuteField(diseases, curPos, drift = 0) {
   const spheres = new Array(diseases.length);
   let R = 0;
   for (let i = 0; i < diseases.length; i++) {
     const d = diseases[i];
     const pos = [curPos[i][0], curPos[i][1], curPos[i][2]];
     const rShown = nRM(d.mortality || 0);
-    const r = Math.max(nR(d.papers), rShown) * (1 + MINUTE_CAM.SWELL);
+    const r = Math.max(nR(d.papers), rShown) * (1 + MINUTE_CAM.SWELL) + drift;
     spheres[i] = { pos, r, rShown };
     R = Math.max(R, len(pos) + r);
   }
@@ -246,27 +255,48 @@ export function behindCount(pos, target, field, idx, aspect) {
   return n;
 }
 
-export function closeSeat({ field, idx, from, fromTarget = [0, 0, 0], portrait, aspect, camDist }) {
-  const frac = portrait ? MINUTE_CAM.HOLD_FRAC_PORTRAIT : MINUTE_CAM.HOLD_FRAC;
-  const yFrac = portrait ? HERO_Y_PORTRAIT : HERO_Y;
-  const filmFrac = portrait ? HERO_FRAC_PORTRAIT : HERO_FRAC;
+// The search's fixed part for subject `idx`: the radius handed to heroSeat,
+// the other spheres, and the three bases outside the subject (none of which
+// depend on where the camera is).
+export function seatSearch(field, idx, portrait, camDist) {
   const subj = idx >= 0 ? field.spheres[idx] : null;
+  if (!subj || !(subj.rShown > 0)) return null;
+  const frac = portrait ? MINUTE_CAM.HOLD_FRAC_PORTRAIT : MINUTE_CAM.HOLD_FRAC;
+  const filmFrac = portrait ? HERO_FRAC_PORTRAIT : HERO_FRAC;
+  const k = Math.sin(Math.atan(filmFrac * TAN_HALF)) / Math.sin(Math.atan(frac * TAN_HALF));
+  const others = [];
+  for (let i = 0; i < field.spheres.length; i++) if (i !== idx) others.push(field.spheres[i]);
+  const out0 = len(subj.pos) > 1e-6 ? norm(subj.pos) : [0, 0, 1];
+  const far = 4 * camDist;
+  const outer = [];
+  for (const a of [0, 60, -60]) {
+    const d = rotY(out0, a * DEG, [0, 0, 0]);
+    outer.push([subj.pos[0] + d[0] * far, subj.pos[1] + d[1] * far, subj.pos[2] + d[2] * far]);
+  }
+  return { subj, hero: { pos: subj.pos, r: subj.rShown * k }, others, outer };
+}
+
+// The hold closeSeat builds from an accepted heroSeat candidate.
+export function holdFromSeat(subj, c, idx, portrait) {
+  return {
+    pivot: [...subj.pos], dir: norm(sub(c.pos, subj.pos)), dist: c.dist, yFrac: portrait ? HERO_Y_PORTRAIT : HERO_Y,
+    push: MINUTE_CAM.PUSH, arc: 0, idx, fallback: false, candidate: c.candidate,
+  };
+}
+
+// `seatOf` is heroSeat itself unless the caller hands in a memo of it (the
+// engine does, filled ahead of the press); it must return what heroSeat
+// returns for the same arguments, so the seat is the same either way.
+export function closeSeat({ field, idx, from, fromTarget = [0, 0, 0], portrait, aspect, camDist, seatOf = heroSeat }) {
+  const search = seatSearch(field, idx, portrait, camDist);
+  const subj = search ? search.subj : null;
   const seats = [];
-  if (subj && subj.rShown > 0) {
-    const k = Math.sin(Math.atan(filmFrac * TAN_HALF)) / Math.sin(Math.atan(frac * TAN_HALF));
-    const others = [];
-    for (let i = 0; i < field.spheres.length; i++) if (i !== idx) others.push(field.spheres[i]);
-    const out0 = len(subj.pos) > 1e-6 ? norm(subj.pos) : [0, 0, 1];
-    const far = 4 * camDist;
-    const bases = [from];
-    for (const a of [0, 60, -60]) {
-      const d = rotY(out0, a * DEG, [0, 0, 0]);
-      bases.push([subj.pos[0] + d[0] * far, subj.pos[1] + d[1] * far, subj.pos[2] + d[2] * far]);
-    }
+  if (search) {
+    const bases = [from, ...search.outer];
     bases.forEach((base, bi) => {
       let cand = null;
       try {
-        cand = heroSeat({ hero: { pos: subj.pos, r: subj.rShown * k }, from: base, fromTarget: bi === 0 ? fromTarget : subj.pos, spheres: others, portrait, aspect });
+        cand = seatOf({ hero: search.hero, from: base, fromTarget: bi === 0 ? fromTarget : subj.pos, spheres: search.others, portrait, aspect }, idx);
       } catch (e) {
         cand = null;
       }
@@ -284,10 +314,8 @@ export function closeSeat({ field, idx, from, fromTarget = [0, 0, 0], portrait, 
     if (pool.some((x) => x.clear >= CLEAR_MIN)) pool = pool.filter((x) => x.clear >= CLEAR_MIN);
     let best = pool[0];
     for (const x of pool) if (x.behind > best.behind) best = x;
-    const c = best.cand;
     return {
-      pivot: [...subj.pos], dir: norm(sub(c.pos, subj.pos)), dist: c.dist, yFrac,
-      push: MINUTE_CAM.PUSH, arc: 0, idx, fallback: false, candidate: c.candidate,
+      ...holdFromSeat(subj, best.cand, idx, portrait),
       behind: best.behind, base: best.base,
       considered: seats.map((x) => ({ base: x.base, rivals: x.rivals, clear: x.clear, behind: x.behind })),
     };
@@ -381,24 +409,33 @@ function holdDir(h) {
  * @returns the seats, the timed segments minutePose reads, each path's
  *   clearance, and `handBase`, the speed the pull-back hands the controls.
  */
-export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest, portrait = false, aspect, turn0 = 0, camDist }) {
+/**
+ * The plan's opening alone (0 to A_TRAVEL0): the field drains while the
+ * camera keeps turning about the origin, its own turn easing to the resting
+ * rate. minutePlan starts from it; the engine plays it while the rest of the
+ * plan is built over the next frames.
+ */
+export function openingPlan({ from, fromTarget = [0, 0, 0], turn0 = 0 }) {
+  return {
+    from: [...from], fromTarget: [...fromTarget], turn0: turnRate(turn0), restRate: turnRate(REST_ROTATE_SPEED),
+    segs: [{ kind: 'open', t0: 0, t1: MINUTE.A_TRAVEL0 }], clearance: {},
+  };
+}
+
+export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest, portrait = false, aspect, turn0 = 0, camDist, seatOf }) {
   const M = MINUTE;
   const cd = camDist || len(rest) / SEAT.rest.m;
   const spheres = field.spheres;
-  const restRate = turnRate(REST_ROTATE_SPEED);
-  const plan = { from: [...from], fromTarget: [...fromTarget], turn0: turnRate(turn0), restRate, segs: [], clearance: {} };
+  const plan = openingPlan({ from, fromTarget, turn0 });
+  const restRate = plan.restRate;
   const P = mkPose();
 
-  // 0 to A_TRAVEL0: the field drains while the camera keeps turning about the
-  // origin, its own turn easing to the resting rate.
-  const open = { kind: 'open', t0: 0, t1: M.A_TRAVEL0 };
-  plan.segs.push(open);
   minutePose(plan, M.A_TRAVEL0, P);
   const openEnd = copyPose(mkPose(), P);
   const vOpen = restRate * Math.hypot(from[0], from[2]);
 
   // Close pass A.
-  const holdA = closeSeat({ field, idx: subjects.a, from: openEnd.pos, fromTarget: openEnd.target, portrait, aspect, camDist: cd });
+  const holdA = closeSeat({ field, idx: subjects.a, from: openEnd.pos, fromTarget: openEnd.target, portrait, aspect, camDist: cd, seatOf });
   holdA.arc = arcSign(holdA, openEnd.pos) * MINUTE_CAM.ARC_DEG * DEG;
   const TA = M.A_OUT - M.A_SEAT;
   const pathA = clearPath({ from: openEnd.pos, fromTarget: openEnd.target, ...holdTo(holdA), spheres, arrive: holdDir(holdA) });
@@ -407,7 +444,7 @@ export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest
   const aEnd = holdPose(holdA, 1, mkPose());
 
   // Close pass B.
-  const holdB = closeSeat({ field, idx: subjects.b, from: aEnd.pos, fromTarget: aEnd.target, portrait, aspect, camDist: cd });
+  const holdB = closeSeat({ field, idx: subjects.b, from: aEnd.pos, fromTarget: aEnd.target, portrait, aspect, camDist: cd, seatOf });
   holdB.arc = arcSign(holdB, aEnd.pos) * MINUTE_CAM.ARC_DEG * DEG;
   const TB = M.B_OUT - M.B_SEAT;
   const pathB = clearPath({ from: aEnd.pos, fromTarget: aEnd.target, ...holdTo(holdB), spheres, arrive: holdDir(holdB) });
@@ -677,9 +714,106 @@ export function createMinuteEngine(env = {}) {
     if (useMinute.getState().active) useMinute.getState().stop();
   }
 
-  function begin(clock) {
+  // The plan, finished in stages after a press (see begin).
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : 0);
+  function stepPlan() {
+    const t0 = now();
+    const b = r.build, ps = r.planShape;
+    const P = minutePose(r.plan, MINUTE.A_TRAVEL0, mkPose());
+    const sA = seatSearch(b.field, b.subjects.a, ps.portrait, b.camDist);
+    if (sA) {
+      try {
+        seatOf({ hero: sA.hero, from: P.pos, fromTarget: P.target, spheres: sA.others, portrait: ps.portrait, aspect: ps.aspect }, b.subjects.a);
+      } catch (e) { /* closeSeat drops a failed search */ }
+    }
+    r.planStage = 2;
+    r.stepMs = now() - t0;
+  }
+  function finishPlan() {
+    const t0 = now();
+    r.plan = minutePlan({ ...r.build, portrait: r.planShape.portrait, aspect: r.planShape.aspect });
+    r.planStage = 0;
+    r.finishMs = now() - t0;
+  }
+
+  // ── The seat cache ──
+  // The seat searches (heroSeat, about 25 ms each) that do not depend on the
+  // camera at the press are run ahead, while home is at rest (prewarm, from
+  // an idle callback), and kept per scope: the data, the field's positions,
+  // the frame's shape and the home distance. The plan reads them through
+  // `seatOf`, a memo that returns exactly what heroSeat returns for the same
+  // arguments, so the plan is the same with or without the cache.
+  const cache = { diseases: null, field: null, portrait: null, aspect: null, camDist: null, map: new Map(), tasks: null };
+  const sameField = (a, b) => {
+    if (!a || !b || a.spheres.length !== b.spheres.length || a.R !== b.R) return false;
+    for (let i = 0; i < a.spheres.length; i++) {
+      const p = a.spheres[i], q = b.spheres[i];
+      if (p.r !== q.r || p.rShown !== q.rShown || p.pos[0] !== q.pos[0] || p.pos[1] !== q.pos[1] || p.pos[2] !== q.pos[2]) return false;
+    }
+    return true;
+  };
+  // The scope for these inputs; a different scope empties the cache.
+  function scopeFor(diseases, field, portrait, aspect, cd) {
+    if (cache.diseases === diseases && cache.portrait === portrait && cache.aspect === aspect && cache.camDist === cd && sameField(cache.field, field)) {
+      return cache.field;
+    }
+    cache.diseases = diseases; cache.field = field; cache.portrait = portrait; cache.aspect = aspect; cache.camDist = cd;
+    cache.map = new Map();
+    cache.tasks = null;
+    return field;
+  }
+  const seatKey = (a, idx) => `${idx}|${a.portrait ? 1 : 0}|${a.aspect}|${a.hero.r}|${a.from[0]},${a.from[1]},${a.from[2]}|${a.fromTarget[0]},${a.fromTarget[1]},${a.fromTarget[2]}`;
+  function seatOf(args, idx) {
+    const key = seatKey(args, idx);
+    if (cache.map.has(key)) return cache.map.get(key);
+    const v = heroSeat(args);
+    cache.map.set(key, v);
+    return v;
+  }
+  // The searches to run ahead: the outer seats of both subjects, then pass
+  // B's search from the end of every accepted outer seat of A (either arc).
+  function prewarmTasks(field, subjects, portrait, aspect, cd) {
+    const tasks = [];
+    const sA = seatSearch(field, subjects.a, portrait, cd);
+    const sB = seatSearch(field, subjects.b, portrait, cd);
+    const run = (s, idx, from, fromTarget) => () => {
+      try { return seatOf({ hero: s.hero, from, fromTarget, spheres: s.others, portrait, aspect }, idx); } catch (e) { return null; }
+    };
+    if (sA) for (const base of sA.outer) tasks.push(run(sA, subjects.a, base, sA.subj.pos));
+    if (sB) for (const base of sB.outer) tasks.push(run(sB, subjects.b, base, sB.subj.pos));
+    if (sA && sB) {
+      for (const base of sA.outer) {
+        tasks.push(() => {
+          let c = null;
+          try { c = seatOf({ hero: sA.hero, from: base, fromTarget: sA.subj.pos, spheres: sA.others, portrait, aspect }, subjects.a); } catch (e) { c = null; }
+          if (!c || !validSeat(c)) return;
+          for (const sign of [1, -1]) {
+            const h = holdFromSeat(sA.subj, c, subjects.a, portrait);
+            h.arc = sign * MINUTE_CAM.ARC_DEG * DEG;
+            const e = holdPose(h, 1, mkPose());
+            run(sB, subjects.b, e.pos, e.target)();
+          }
+        });
+      }
+    }
+    return tasks;
+  }
+  // One step of the work ahead; returns how many steps are left. Run only
+  // while home is at rest (the component's idle callback checks).
+  function prewarm() {
     const st = useStore.getState();
-    const { diseases, curPos } = st;
+    const { portrait, aspect } = shape();
+    const cd = camDist();
+    const field = scopeFor(st.diseases, minuteField(st.diseases, st.catPos || st.curPos, MINUTE_CAM.DRIFT), portrait, aspect, cd);
+    if (!cache.tasks) cache.tasks = prewarmTasks(field, minuteSubjects(st.diseases), portrait, aspect, cd);
+    if (cache.tasks.length) cache.tasks.shift()();
+    return cache.tasks.length;
+  }
+
+  function begin(clock) {
+    const tBegin = typeof performance !== 'undefined' ? performance.now() : 0;
+    const st = useStore.getState();
+    const { diseases, curPos, catPos } = st;
     const n = diseases.length;
     const subjects = minuteSubjects(diseases);
     const flashes = flashSchedule(diseases);
@@ -690,6 +824,7 @@ export function createMinuteEngine(env = {}) {
     r.sched = {
       n, subjects, flashes, sparks, counts, litOrder,
       flashT: timesByDisease(flashes, n), sparkT: timesByDisease(sparks, n),
+      labels: diseases.map((d) => d.label),
     };
     r.cues = minuteCues(minuteCaptions(diseases, subjects, counts, !!env.low));
 
@@ -707,10 +842,20 @@ export function createMinuteEngine(env = {}) {
       }
     }
     const { portrait, aspect } = shape();
-    const field = minuteField(diseases, curPos);
-    r.build = { from, fromTarget, field, subjects, rest, turn0, camDist: camDist() };
-    r.plan = minutePlan({ ...r.build, portrait, aspect });
+    const field = scopeFor(diseases, minuteField(diseases, catPos || curPos, MINUTE_CAM.DRIFT), portrait, aspect, camDist());
+    r.build = { from, fromTarget, field, subjects, rest, turn0, camDist: camDist(), seatOf };
     r.planShape = { portrait, aspect };
+    // A press plays the opening at once and builds the rest of the plan over
+    // the next two frames (the one search that starts from the live pose, then
+    // the plan from the cache); a seek builds it all now.
+    if (r.pendingSeek != null) {
+      r.plan = minutePlan({ ...r.build, portrait, aspect });
+      r.planStage = 0;
+    } else {
+      r.plan = openingPlan(r.build);
+      r.planStage = 1;
+      r.justBegun = true;
+    }
     r.rebuilds = 0;
     r.base = st.storyView === 'deaths' ? 1 : st.storyView === 'papers' ? 0 : st.sizeMode === 'mortality' ? 1 : 0;
 
@@ -744,7 +889,11 @@ export function createMinuteEngine(env = {}) {
     r.tallyT = Infinity;
     r.clockShown = -1;
     r.act = -1;
+    r.paperK = 0;
+    r.paperHeld = false;
     r.hasPrev = false;
+    // How long the press's own work took (the harness reads it).
+    r.beginMs = typeof performance !== 'undefined' ? performance.now() - tBegin : 0;
   }
 
   // The engine's own end, and any exit once the channels are at rest.
@@ -941,7 +1090,9 @@ export function createMinuteEngine(env = {}) {
     story.litGain = 1 + (MINUTE_CAM.LIT_GAIN - 1) * litAt(t, 0);
   }
 
-  // The clock, the act and the tally, each written only when it changes.
+  // The clock, the act, the tally and the newest paper's line, each written
+  // only when it changes. The paper line shows for PAPER_LINE after its spark
+  // (a held seek inside that window shows it too, held at its place).
   function writeReadouts(t) {
     const set = useMinute.getState()._set;
     const c = clockAt(t);
@@ -951,11 +1102,28 @@ export function createMinuteEngine(env = {}) {
     if (t >= r.tallyNext || t < r.tallyT) {
       const s = r.sched;
       const tally = tallyAt(t, s.flashes, s.sparks);
-      set({ tally });
+      const j = tally.papers - 1;
+      const sp = j >= 0 ? s.sparks[j] : null;
+      const showPaper = sp && t - sp.t < MINUTE_CAM.PAPER_LINE;
+      const held = r.paused != null;
+      const cur = useMinute.getState().tally;
+      const patch = cur.deaths === tally.deaths && cur.papers === tally.papers ? {} : { tally };
+      if (showPaper) {
+        if (r.paperK !== j + 1 || r.paperHeld !== held) {
+          patch.paper = { k: j + 1, label: s.labels[sp.i], since: t - sp.t, held };
+          r.paperK = j + 1;
+          r.paperHeld = held;
+        }
+      } else if (r.paperK !== 0) {
+        patch.paper = null;
+        r.paperK = 0;
+      }
+      if (patch.tally || 'paper' in patch) set(patch);
       r.tallyT = t;
       const nf = tally.deaths < s.flashes.length ? s.flashes[tally.deaths].t : Infinity;
       const ns = tally.papers < s.sparks.length ? s.sparks[tally.papers].t : Infinity;
-      r.tallyNext = Math.min(nf, ns);
+      const np = showPaper ? sp.t + MINUTE_CAM.PAPER_LINE : Infinity;
+      r.tallyNext = Math.min(nf, ns, np);
     }
   }
 
@@ -1009,6 +1177,7 @@ export function createMinuteEngine(env = {}) {
       r.hArmed = false;
       sceneRefs.handover.speed = null;
       r.tallyT = Infinity;
+      r.paperK = -1;
       useMinute.getState()._set({ caption: null });
       fireUpTo(T);
       r.lastT = T;
@@ -1017,6 +1186,8 @@ export function createMinuteEngine(env = {}) {
       r.t0 = clock - r.paused;
       r.paused = null;
       r.resume = false;
+      // The readouts are written again (a held paper line runs on).
+      r.tallyT = Infinity;
     }
 
     // Space or the right arrow: the next act. The clock jumps; the camera and
@@ -1036,6 +1207,14 @@ export function createMinuteEngine(env = {}) {
     const prevT = r.lastT;
     r.lastT = t;
 
+    // The press frame itself does no plan work.
+    if (r.planStage) {
+      if (r.paused != null || t >= MINUTE.A_TRAVEL0 - 1) finishPlan();
+      else if (r.justBegun) { /* next frame */ } else if (r.planStage === 1) stepPlan();
+      else finishPlan();
+    }
+    r.justBegun = false;
+
     // The frame changed shape (a rotation, a resize to portrait): the plan is
     // rebuilt for the new shape. Before the travel the opening does not
     // depend on it; after, the camera blends into the new plan the way a jump
@@ -1044,6 +1223,7 @@ export function createMinuteEngine(env = {}) {
       r.planShape.portrait = shapeNow.portrait;
       r.planShape.aspect = shapeNow.aspect;
       r.plan = minutePlan({ ...r.build, portrait: shapeNow.portrait, aspect: shapeNow.aspect });
+      r.planStage = 0;
       r.rebuilds = (r.rebuilds || 0) + 1;
       if (r.paused == null && t >= MINUTE.A_TRAVEL0) startBlend(clock);
     }
@@ -1137,6 +1317,7 @@ export function createMinuteEngine(env = {}) {
   }
 
   function state() {
+    if (r.planStage && r.build) finishPlan();
     const p = r.plan;
     const story = sceneRefs.story;
     let litMax = 0;
@@ -1154,7 +1335,7 @@ export function createMinuteEngine(env = {}) {
       clock: mm.clock,
       tally: { ...mm.tally },
       caption: mm.caption,
-      rebuilds: r.rebuilds || 0,
+      rebuilds: r.rebuilds || 0, beginMs: r.beginMs, stepMs: r.stepMs, finishMs: r.finishMs,
       shape: r.planShape ? { ...r.planShape } : null,
       plan: p ? {
         a: seat(p.a), b: seat(p.b),
@@ -1177,6 +1358,8 @@ export function createMinuteEngine(env = {}) {
     claim,
     seek(t) { r.pendingSeek = t; },
     resume() { if (r.paused != null) r.resume = true; },
+    prewarm,
+    cacheSize: () => cache.map.size,
     state,
     pose: (t, out) => minutePose(r.plan, t, out || mkPose()),
   };
@@ -1234,6 +1417,36 @@ export default function MinuteStory({ camDist }) {
       const tick = () => (--k <= 0 ? res(true) : requestAnimationFrame(tick));
       requestAnimationFrame(tick);
     });
+    // The seat searches that do not depend on the camera at the press run
+    // ahead, one per idle callback, once home is at rest; again after a
+    // resize or a change of layout or data.
+    const ric = typeof window.requestIdleCallback === 'function'
+      ? (cb) => window.requestIdleCallback(cb, { timeout: 2000 })
+      : (cb) => window.setTimeout(cb, 50);
+    const cic = typeof window.cancelIdleCallback === 'function' ? window.cancelIdleCallback : window.clearTimeout;
+    let idleId = null, waitId = null;
+    const atRest = () => {
+      const st = useStore.getState();
+      return st.uiRevealed && !st.overtureActive && !minuteBlocked(st) && !useMinute.getState().active && eng.r.mode === 'idle';
+    };
+    const step = () => {
+      idleId = null;
+      if (!atRest()) { later(1000); return; }
+      if (eng.prewarm() > 0) idleId = ric(step);
+    };
+    const later = (ms) => {
+      window.clearTimeout(waitId);
+      waitId = window.setTimeout(() => { if (idleId == null) idleId = ric(step); }, ms);
+    };
+    later(800);
+    const onResize = () => later(500);
+    window.addEventListener('resize', onResize);
+    const unsubWarm = useStore.subscribe((s, p) => {
+      if (s.curPos !== p.curPos || s.diseases !== p.diseases || s.uiRevealed !== p.uiRevealed
+        || s.overtureActive !== p.overtureActive || s.layoutMode !== p.layoutMode) later(500);
+    });
+    const unsubWarmM = useMinute.subscribe((s, p) => { if (!s.active && p.active) later(2500); });
+
     window.__minute = {
       seek: (t, frames = 12) => {
         if (!useMinute.getState().active && eng.r.mode !== 'run') {
@@ -1244,9 +1457,15 @@ export default function MinuteStory({ camDist }) {
       },
       resume: () => eng.resume(),
       state: () => eng.state(),
+      cacheSize: () => eng.cacheSize(),
     };
     return () => {
       unsubHover();
+      unsubWarm();
+      unsubWarmM();
+      window.removeEventListener('resize', onResize);
+      window.clearTimeout(waitId);
+      if (idleId != null) cic(idleId);
       window.removeEventListener('keydown', onKey);
       if (sceneRefs.minuteEnd) sceneRefs.minuteEnd = null;
       delete window.__minute;

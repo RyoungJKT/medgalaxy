@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useMinute } from '../../minuteStore';
 import { isMob } from '../../utils/helpers';
 import { EMBER_RED } from '../../utils/igniteColor';
+import { DUR } from '../../utils/motion';
+import { MINUTE_CAM } from '../MinuteStory';
 
 // The clock of "One minute": the story's own time as m:ss, top centre, and
 // under it what has been shown so far ("deaths 37 · papers 1"), the word
@@ -13,6 +15,11 @@ import { EMBER_RED } from '../../utils/igniteColor';
 // A new paper is rare (about two a minute), so "papers N" pulses once when it
 // rises (mg-paper-pulse in src/index.css, keyed on the value); the deaths
 // count ticks every few seconds and stays steady.
+// Under the tally, the paper just counted is named ("+1 paper: <label>") for
+// PAPER_LINE seconds from its spark, written by the engine with the tally's
+// rise (the same moment as the pulse). It fades in and out over DUR.mid and
+// slides up 4 px on the way in (reduced motion: opacity only). A held seek
+// holds it where the seeked time puts it.
 
 /** @param {number} sec whole seconds, 0..60 @returns {string} m:ss */
 export function formatClock(sec) {
@@ -24,11 +31,51 @@ export function formatClock(sec) {
 
 const GLOW = '0 0 3px rgba(3, 4, 9, 0.9), 0 0 14px rgba(3, 4, 9, 0.85)';
 
+function prefersReduced() {
+  try {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch (e) {
+    return false;
+  }
+}
+
+function PaperLine({ paper, mob }) {
+  const ref = useRef(null);
+  const { k, since, held } = paper;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof el.animate !== 'function') return undefined;
+    const total = MINUTE_CAM.PAPER_LINE * 1000;
+    const edge = DUR.mid / total;
+    const slide = !prefersReduced();
+    const off = slide ? 'translateY(4px)' : 'none';
+    const anim = el.animate([
+      { opacity: 0, transform: off, offset: 0 },
+      { opacity: 1, transform: 'none', offset: edge },
+      { opacity: 1, transform: 'none', offset: 1 - edge },
+      { opacity: 0, transform: 'none', offset: 1 },
+    ], { duration: total, easing: 'linear', fill: 'both' });
+    anim.currentTime = Math.max(0, Math.min(total, (since || 0) * 1000));
+    if (held) anim.pause();
+    return () => anim.cancel();
+  }, [k, since, held]);
+  return (
+    <div
+      ref={ref}
+      data-mg-paper-line=""
+      style={{ fontSize: mob ? 12 : 14, marginTop: 4, color: '#ffffff', maxWidth: '90vw', marginLeft: 'auto', marginRight: 'auto', textWrap: 'balance' }}
+    >
+      +1 paper: {paper.label}
+    </div>
+  );
+}
+
 export default function StoryClock() {
   const active = useMinute((s) => s.active);
   const clock = useMinute((s) => s.clock);
   const deaths = useMinute((s) => s.tally.deaths);
   const papers = useMinute((s) => s.tally.papers);
+  const paper = useMinute((s) => s.paper);
   if (!active) return null;
   const mob = isMob();
   return (
@@ -47,6 +94,7 @@ export default function StoryClock() {
         <span style={{ color: EMBER_RED }}>deaths</span> {deaths} &middot;{' '}
         <span key={papers} className={papers > 0 ? 'mg-paper-pulse' : undefined} style={{ display: 'inline-block', color: '#ffffff' }}>papers {papers}</span>
       </div>
+      {paper ? <PaperLine key={paper.k} paper={paper} mob={mob} /> : null}
     </div>
   );
 }

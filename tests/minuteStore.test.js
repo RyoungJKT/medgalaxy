@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('useMinute', () => {
   it('starts at rest', () => {
-    expect(m()).toMatchObject({ active: false, caption: null, clock: 0, act: 0, tally: { deaths: 0, papers: 0 } });
+    expect(m()).toMatchObject({ active: false, caption: null, clock: 0, act: 0, tally: { deaths: 0, papers: 0 }, paper: null });
     for (const k of ['start', 'stop', 'next', '_set']) expect(typeof m()[k]).toBe('function');
   });
 
@@ -71,10 +71,10 @@ describe('useMinute', () => {
 
   it('stop restores the story row and the rest state', () => {
     m().start();
-    m()._set({ clock: 30, act: 3, caption: { lines: ['a'] }, tally: { deaths: 9, papers: 2 } });
+    m()._set({ clock: 30, act: 3, caption: { lines: ['a'] }, tally: { deaths: 9, papers: 2 }, paper: { k: 2, label: 'x', since: 0.4, held: false } });
     m().stop();
     expect(main().storyVisible).toBe(true);
-    expect(m()).toMatchObject({ active: false, caption: null, clock: 0, act: 0, tally: { deaths: 0, papers: 0 } });
+    expect(m()).toMatchObject({ active: false, caption: null, clock: 0, act: 0, tally: { deaths: 0, papers: 0 }, paper: null });
   });
 
   it('stop puts back a story row that was hidden before', () => {

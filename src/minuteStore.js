@@ -11,6 +11,7 @@ const REST = {
   clock: 0,                    // whole seconds 0..60, shown as m:ss
   act: 0,
   tally: { deaths: 0, papers: 0 },
+  paper: null,                 // { k, label, since, held }: the newest paper, for 2.6 s
   _nextReq: 0,                 // bumped by next(); the engine jumps to the next act
 };
 

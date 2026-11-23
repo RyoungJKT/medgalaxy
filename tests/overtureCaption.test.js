@@ -445,7 +445,16 @@ describe('StoryClock', () => {
       // A new paper pulses "papers N" once (keyed on the value; none at 0).
       expect(papers.props.className).toBe('mg-paper-pulse');
       expect(find(tree, (n) => n.children && n.children.includes(deaths))[0].props.style.fontSize).toBe(14);
-      useMinute.setState({ tally: { deaths: 37, papers: 0 } });
+      expect(byAttr(tree, 'data-mg-paper-line')).toBeFalsy();
+      // The paper just counted is named under the tally, white, 14 px.
+      useMinute.setState({ paper: { k: 1, label: 'Congenital Heart Defects', since: 0.3, held: true } });
+      m.render(React.createElement(StoryClock, { tick: 3 }));
+      const tp = { children: m.container.children, type: 'root' };
+      const line = byAttr(tp, 'data-mg-paper-line');
+      expect(texts({ children: [line], type: 'root' }).join('')).toBe('+1 paper: Congenital Heart Defects');
+      expect(line.props.style.color).toBe('#ffffff');
+      expect(line.props.style.fontSize).toBe(14);
+      useMinute.setState({ paper: null, tally: { deaths: 37, papers: 0 } });
       m.render(React.createElement(StoryClock, { tick: 2 }));
       const t2 = { children: m.container.children, type: 'root' };
       const p0 = find(t2, (n) => n.type === 'span' && n.children[0] && /^papers/.test(n.children[0].text || ''))[0];
@@ -454,7 +463,7 @@ describe('StoryClock', () => {
       m.render(React.createElement(StoryClock, { tick: 1 }));
       expect(m.container.children.length).toBe(0);
     } finally {
-      useMinute.setState({ active: false, clock: 0, tally: { deaths: 0, papers: 0 } });
+      useMinute.setState({ active: false, clock: 0, tally: { deaths: 0, papers: 0 }, paper: null });
     }
   });
 });

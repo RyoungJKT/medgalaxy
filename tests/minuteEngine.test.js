@@ -26,7 +26,9 @@ const st0 = useStore.getState();
 const diseases = st0.diseases;
 const curPos = st0.curPos.map((p) => [...p]);
 const subjects = minuteSubjects(diseases);
-const field = minuteField(diseases, curPos);
+// The field the engine plans on: the resting layout, every sphere grown by
+// the idle drift's reach.
+const field = minuteField(diseases, st0.catPos, MINUTE_CAM.DRIFT);
 
 const SHAPES = [
   { name: 'desktop', portrait: false, aspect: 1.6, camDist: 1120, yFrac: HERO_Y, frac: MINUTE_CAM.HOLD_FRAC },
@@ -341,6 +343,136 @@ describe('the engine', () => {
     expect(useMinute.getState().tally).toEqual({ deaths: flashes, papers: sparks });
     expect(writes).toBeLessThanOrEqual(flashes + sparks + 1);
     expect(useMinute.getState().clock).toBe(30);
+  });
+
+  it('the seat searches run ahead at rest; the press runs only the one from where the camera is, same plan', () => {
+    let left = engine.prewarm();
+    let steps = 1;
+    while (left > 0 && steps < 50) { left = engine.prewarm(); steps++; }
+    expect(left).toBe(0);
+    const warmed = engine.cacheSize();
+    expect(warmed).toBeGreaterThanOrEqual(6);
+    // A second pass with nothing changed does no work.
+    expect(engine.prewarm()).toBe(0);
+    expect(engine.cacheSize()).toBe(warmed);
+    useMinute.getState().start();
+    // The press frame plays the opening only: no seat search in it.
+    engine.frame(0);
+    expect(engine.r.planStage).toBe(1);
+    expect(engine.cacheSize()).toBe(warmed);
+    expect(engine.r.plan.segs.length).toBe(1);
+    // The next frame runs the one search from the live pose; the one after
+    // builds the plan from the cache (B from A's end only if A took the seat
+    // that starts from where the camera is).
+    engine.frame(1 / FPS);
+    expect(engine.r.planStage).toBe(2);
+    expect(engine.cacheSize() - warmed).toBe(1);
+    engine.frame(2 / FPS);
+    expect(engine.r.planStage).toBe(0);
+    expect(engine.cacheSize() - warmed).toBeLessThanOrEqual(2);
+    // The plan is the pure plan of the same inputs.
+    const b = engine.r.build;
+    const pure = minutePlan({ from: b.from, fromTarget: b.fromTarget, field: minuteField(diseases, useStore.getState().catPos, MINUTE_CAM.DRIFT), subjects: b.subjects, rest: b.rest, turn0: b.turn0, camDist: b.camDist, portrait: false, aspect: 1.6 });
+    const o1 = holdPose(engine.r.plan.a, 0.5, { pos: [0, 0, 0], target: [0, 0, 0] });
+    const o2 = holdPose(pure.a, 0.5, { pos: [0, 0, 0], target: [0, 0, 0] });
+    expect(o1).toEqual(o2);
+    const q1 = { pos: [0, 0, 0], target: [0, 0, 0] }, q2 = { pos: [0, 0, 0], target: [0, 0, 0] };
+    for (let t = 0; t < 66; t += 0.5) expect(minutePose(engine.r.plan, t, q1)).toEqual(minutePose(pure, t, q2));
+  });
+
+  it('plans on the resting layout: the phase of the drift at the press does not change the plan', () => {
+    const cp = useStore.getState().curPos;
+    const saved = cp.map((p) => [...p]);
+    useMinute.getState().start();
+    engine.frame(0);
+    const p1 = engine.r.plan;
+    useMinute.getState().stop();
+    run(1 / FPS, 3);
+    try {
+      cp.forEach((p, i) => { p[0] += 11 * Math.sin(i); p[1] -= 9 * Math.cos(i); p[2] += 7; });
+      makeEngine();
+      useMinute.getState().start();
+      engine.frame(0);
+      const q1 = mk(), q2 = mk();
+      for (let t = 4; t < 66; t += 0.5) expect(minutePose(engine.r.plan, t, q1)).toEqual(minutePose(p1, t, q2));
+      const bare = minuteField(diseases, useStore.getState().catPos);
+      engine.r.build.field.spheres.forEach((sp, i) => expect(sp.r - bare.spheres[i].r).toBeCloseTo(MINUTE_CAM.DRIFT, 9));
+    } finally {
+      cp.forEach((p, i) => { p[0] = saved[i][0]; p[1] = saved[i][1]; p[2] = saved[i][2]; });
+    }
+  });
+
+  it('a different frame shape empties the seat cache', () => {
+    while (engine.prewarm() > 0);
+    const n = engine.cacheSize();
+    makeEngine({ shape: () => ({ portrait: true, aspect: 390 / 844 }) });
+    expect(engine.cacheSize()).toBe(0);
+    const env = { portrait: false };
+    makeEngine({ shape: () => ({ portrait: env.portrait, aspect: env.portrait ? 390 / 844 : 1.6 }) });
+    while (engine.prewarm() > 0);
+    expect(engine.cacheSize()).toBe(n);
+    env.portrait = true;
+    engine.prewarm();
+    expect(engine.cacheSize()).toBeLessThan(n);
+  });
+
+  it('names each new paper once as it lands, for PAPER_LINE, and clears it at the end', () => {
+    const sparks = sparkSchedule(diseases).filter((e) => e.t < MINUTE.END);
+    expect(sparks.length).toBeGreaterThan(0);
+    useMinute.getState().start();
+    const seen = [];
+    let clears = 0;
+    const unsub = useMinute.subscribe((s, p) => {
+      if (s.paper === p.paper) return;
+      if (s.paper) seen.push({ ...s.paper, tally: s.tally.papers, at: engine.state().t });
+      else if (p.paper) clears++;
+    });
+    run(0, 66);
+    unsub();
+    // One write per spark, naming the sparking disease, with the tally's rise.
+    expect(seen.map((x) => x.label)).toEqual(sparks.map((e) => diseases[e.i].label));
+    seen.forEach((x, j) => {
+      expect(x.k).toBe(j + 1);
+      expect(x.tally).toBe(j + 1);
+      expect(x.held).toBe(false);
+      expect(x.at - sparks[j].t).toBeGreaterThanOrEqual(0);
+      expect(x.at - sparks[j].t).toBeLessThan(1.5 / FPS);
+    });
+    expect(clears).toBe(sparks.length);
+    expect(useMinute.getState().paper).toBe(null);
+  });
+
+  it('the paper line is gone PAPER_LINE after its spark and on every exit', () => {
+    const sp = sparkSchedule(diseases)[0];
+    useMinute.getState().start();
+    run(0, sp.t + MINUTE_CAM.PAPER_LINE - 0.05);
+    expect(useMinute.getState().paper).toMatchObject({ k: 1, label: diseases[sp.i].label });
+    run(sp.t + MINUTE_CAM.PAPER_LINE - 0.05 + 1 / FPS, sp.t + MINUTE_CAM.PAPER_LINE + 0.05);
+    expect(useMinute.getState().paper).toBe(null);
+    useMinute.getState().stop();
+    makeEngine();
+    useMinute.getState().start();
+    run(0, sp.t + 0.5);
+    expect(useMinute.getState().paper).not.toBe(null);
+    useMinute.getState().stop();
+    expect(useMinute.getState().paper).toBe(null);
+  });
+
+  it('a held seek inside the window shows the paper line, held at its place', () => {
+    const sp = sparkSchedule(diseases)[0];
+    useMinute.getState().start();
+    engine.seek(sp.t + 0.4);
+    engine.frame(100);
+    engine.frame(101);
+    const p = useMinute.getState().paper;
+    expect(p).toMatchObject({ k: 1, label: diseases[sp.i].label, held: true });
+    expect(p.since).toBeCloseTo(0.4, 9);
+    engine.seek(sp.t + MINUTE_CAM.PAPER_LINE + 0.1);
+    engine.frame(102);
+    expect(useMinute.getState().paper).toBe(null);
+    engine.seek(sp.t - 0.1);
+    engine.frame(103);
+    expect(useMinute.getState().paper).toBe(null);
   });
 
   for (const T of [3, 12, 33, 52, 61]) {
