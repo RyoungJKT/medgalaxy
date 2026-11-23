@@ -328,3 +328,186 @@ measured in Safari.
 The entry file is 584.82 kB (515.66 kB after stage 3; the cap is 921 kB).
 
 Raw results: `docs/verify/recut/s4-standin.json` and `s4-normal.json`.
+
+## After stage 5, the gate (build of 151e5d6)
+
+The gate ran once, alone on the machine, on the build of commit 151e5d6 with
+a clean tree (entry file `index-DPYVy4ET.js`), on 2026-11-23. Tool:
+`node tools/gate.mjs`. Record: `docs/verify/recut/gate.json`; one log per
+step in `docs/verify/recut/gate/`. 42 of 43 steps passed. Between stage 4 and
+this gate the stories were rewritten for a general audience and a third
+story, "To the edge", was added, so the gate measures that code too.
+
+### The seven lines of design section 6
+
+| Line | What it asks | Result | Evidence |
+|---|---|---|---|
+| 1 | Stand-in: 60 fps or better in every phase at load level 0 | OPEN | The reading was disturbed (see below). `docs/verify/recut/s5-standin.json`, `s5-standin-uncapped.json`; `tools/perf-standin.mjs` |
+| 2 | Normal window: no phase slower than the live site | OPEN | The same disturbed reading. `docs/verify/recut/s5-normal.json`, `s5-normal-uncapped.json`; `tools/perf-standin.mjs` |
+| 3 | One real M1 run, 55 fps or better in every phase | OPEN | Not made: it needs a person with an M1. `npm run m1`, see `docs/perf/m1-run.md`; results would land in `docs/verify/recut/m1/` |
+| 4 | `npm test` passes, and each `tools/verify-*.mjs` passes | FAIL on one check, which stays open | The suite passes (1602 tests). Every browser check passed except `r6fix-hiv-pause`, an unstable check (see below). `docs/verify/recut/gate/suite.log`, `r6fix.log` |
+| 5 | The first file no larger than today's, and the title no later | PASS | `index-DPYVy4ET.js` is 633767 bytes (limit 921000) and 203243 gzipped (limit 277000); the title is 1 ms earlier unthrottled and 396 ms earlier throttled. `docs/verify/recut/gate/build.log`, `title-base.json`, `title-now.json`; `tools/measure-title.mjs` |
+| 6 | Phone and reduced-motion frames: no layout change but the listed ones | Not clean | Differences the design does not list, listed below. `docs/verify/recut/s5-mobile-*.png`, `s5-reduced-home.png` against the `live-*` stills; `tools/shot.mjs` |
+| 7 | The owner has accepted each stage's visual review | The owner's | Stages 0 to 4 were reviewed at the time. The stories rewrite and "To the edge" have not been reviewed yet |
+
+### The gate's steps
+
+| Step | Result |
+|---|---|
+| `suite` | pass |
+| `minute-desktop`, `minute-mobile`, `minute-720` | pass (54 of 54, 53 of 53, 11 of 11) |
+| `edge-desktop`, `edge-mobile` | pass (24 of 24, 25 of 25) |
+| `stories` | pass (17 of 17) |
+| `film-desktop`, `film-mobile` | pass (26 of 26, 25 of 25) |
+| `contrast-desktop`, `contrast-mobile` | pass (41 measurements each, lowest 5.52 and 4.98) |
+| `fuzz` | pass (40 of 40) |
+| `r6fix` | FAIL: `r6fix-hiv-pause`, lead 1.28 on all four samples |
+| `ring` | pass |
+| `wave2-*` (10 steps), `wave3-*` (6 steps), `wave4-*` (5 steps, `wave4-stars` included) | all pass |
+| `dpr` | pass |
+| `edges` | pass (12 checks) |
+| `look-light`, `look-rings`, `look-particles` | pass |
+| `bloom-handsoff`, `bloom-states` | pass |
+| `build` | pass: 633767 bytes (limit 921000), 203243 gzipped (limit 277000) |
+
+The failed check asks that HIV/AIDS lead the next sphere by 1.30 at its 1996
+pause in the tour. Run alone, four times each, it passed 3 of 4 times on this
+code (leads 1.28 to 1.35) and 2 of 4 times on the stage 4 code, f5d7385
+(leads 1.28 to 1.36). The camera's distance at the pause differs from run to
+run (966 to 979), and the lead follows it. So the check is unstable, and this
+work did not move it; the stage 1 notes above already say it sits close to
+its threshold. It is recorded as failed in this run, and the gate was not
+rerun until it passed. A fix would start the tour from a camera at rest in the
+check, or make the pause's seat independent of where the camera's orbit
+stands.
+
+### Frame rate: a disturbed reading, not a gate result
+
+These four runs were taken while Safari, the owner's browser, was drawing on
+the graphics chip before the first run and through all four. Its graphics
+process used 36 to 56 percent of a processor in every sample, and the window
+server 77 to 98 percent. The tool's own flags did not fire (hidden 0, inputs
+0, page errors 0). But every phase dropped against stage 4 on the same tool
+and machine, phases this work never touched included, and home is unchanged
+from stage 4. So these numbers say nothing reliable either way, and gate
+lines 1 and 2 are neither passed nor failed. They are kept as a record only.
+
+| Phase | Normal window | Stand-in | Stand-in at stage 4 | Normal, limiter off | Stand-in, limiter off | Draw calls |
+|---|---|---|---|---|---|---|
+| Assembly (the fly-in) | 142.5 | 85.5 | 133.3 | 304.7 | 88.2 | 10 |
+| Title | 143.7 | 78.2 | 118.0 | 239.8 | 104.2 | 11 |
+| Beat 1, attention | 144.0 | 75.2 | 112.1 | 208.4 | 76.9 | 11 |
+| Beat 2, the travel | 144.0 | 85.1 | 128.2 | 297.1 | 65.4 | 10 |
+| Hold, the ignition | 144.0 | 73.4 | 115.5 | 255.2 | 106.7 | 38 |
+| Beat 3, release | 144.0 | 75.9 | 116.1 | 287.2 | 102.0 | 10 |
+| Time Machine tour | 143.8 | 78.6 | 123.7 | 210.1 | 78.6 | 10 |
+| Home at rest | 104.9 | 52.3 | 81.8 | 113.0 | 57.2 | 10 |
+| One disease selected, Sepsis | 107.4 | 41.9 | 65.3 | 150.3 | 36.2 | 61 |
+| Mortality view at rest | 117.0 | 55.4 | 87.7 | 116.4 | 60.2 | 11 |
+| One minute | 144.0 | 79.1 | 126.8 | 243.0 | 83.3 | 10 |
+| To the edge | 143.9 | 74.9 | none | 224.5 | 76.1 | 10 |
+
+The normal window no longer held 144 at rest (104.9 against 144.0 at stage
+4), and the median frame in the stand-in film is 13.7 to 13.9 ms, every
+second refresh. That pattern points at a shared graphics chip, not at one
+change in the code. The limiter-off assembly, beat 2 and tour rows include the
+single long shader stalls described in the stage 1 notes (5590.5, 4370.7 and
+5385.4 ms on the stand-in).
+
+What must be done: one rerun of the four runs with Safari idle or quit, about
+25 minutes, one at a time, from the build of the commit to be gated:
+
+```bash
+node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --standin --label s5-standin --floor 60 --select sepsis --deaths-seconds 12 --start-tour --minute --edge
+```
+
+```bash
+node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --label s5-normal --select sepsis --deaths-seconds 12 --start-tour --minute --edge
+```
+
+```bash
+node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --label s5-standin-uncapped --standin --uncapped --floor 60 --select sepsis --deaths-seconds 12 --start-tour --minute --edge
+```
+
+```bash
+node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --label s5-normal-uncapped --uncapped --select sepsis --deaths-seconds 12 --start-tour --minute --edge
+```
+
+Line 1 is then read from `s5-standin` (60 or better in every phase), and line
+2 from `s5-normal-uncapped` against the starting point's uncapped table above.
+The film was recut in stage 3, so beat 1 today is not the same stretch of time
+as the starting point's beat 1.
+
+What was watched in these runs:
+
+- The load level stayed at 0 in all four runs, with no step, the first
+  seconds of "To the edge" included.
+- On the stand-in, "One minute" had 323 frames over 25 ms (the worst 41.7 ms,
+  the press frame) and "To the edge" 205 (the worst 50.3 ms). Nearly all of
+  them are 27 to 28 ms, four refreshes of a 144 Hz display, so they are
+  frames that missed a refresh, not stalls. The normal window had none, except
+  one frame of 533.9 ms 1.18 s into the minute on the limiter-off run.
+
+### The title time
+
+Median time from navigation to the title's heading, three rounds of five
+cold loads each, the live code's build (481c9ac) and this build, alternating.
+Tool: `tools/measure-title.mjs`, then `--compare base now`.
+
+| Condition | Live code | This build | Difference | Allowance |
+|---|---|---|---|---|
+| Unthrottled | 1547 ms | 1546 ms | 1 ms earlier | 50 ms |
+| Throttled | 6708 ms | 6312 ms | 396 ms earlier | 50 ms |
+
+Raw results: `docs/verify/recut/title-base.json`, `title-now.json`.
+
+### The M1 kit, and Safari on this Mac
+
+`node tools/verify-m1-kit.mjs`: 69 of 69 checks passed. Its full run (headed
+Chrome, normal window, this Mac, automatic click) gave frames in every phase,
+"To the edge" included, with no load level step. It is not an M1 reading.
+Stills: `docs/verify/recut/m1-kit-running.png`, `m1-kit-done.png`.
+
+One kit run in Safari on this Mac was planned as a first Safari reading. It
+was not obtained: the kit printed its start lines and no result arrived in 12
+minutes. Nobody could see what the Safari window showed. It is open: look at
+that window and run it again with the window in front.
+
+### A capped display
+
+A browser held below 55 frames a second (Low Power Mode in Safari, Energy
+Saver in Chrome, a 50 Hz panel) misses the frame budget whatever the site
+draws. The load governor (`src/utils/loadLevel.js`) now notices that giving
+up quality did not shorten the frame: it returns to level 0, full quality, and
+marks the display capped. It checks that return once. The frame readout shows
+`level 0 (display capped)`.
+
+The check is a block of `tools/verify-dpr.mjs` (the gate's `dpr` step, pass).
+It holds the page to one frame every 33 ms. In the gate's run the level went
+from 0 to 1 at 2.8 s, to 2 at 6.3 s and back to 0 at 9.9 s, with capped
+true. Ten seconds later it was still level 0, with all 25878 particles drawn
+and the 2160 by 1350 buffer back. The un-capped blocks never saw capped true.
+
+### Phone and reduced-motion stills
+
+Compared with the live site's stills. Differences the design lists: rings and
+no particles on the phone's deaths view, the story row with its heading, the
+three home buttons (asked for by the owner), names with plain descriptions,
+the selection framed from further back, motes and the new legend key, and the
+"Replay the opening" link. Differences it does not list:
+
+- Home's field is drawn larger than on the live site, on the phone and on the
+  desktop, with spheres and names under the header, the hint chips, the
+  buttons and the footer. This is the recut's own home as it stood at the
+  stage 4 gate: `docs/verify/recut/s4-home-desktop.png` and
+  `p6-final-home-desktop.png` show the same framing. It is a point for the
+  owner's review, not a change of stage 5.
+- Names collide with other names and spheres, and on the phone some are cut
+  at the screen edges or drawn into the footer.
+- On the phone the hover card runs to the right edge with no margin.
+- In the deaths view a name can label a ring with no sphere (Depression).
+- No live phone still of a selection exists, so that frame was compared with
+  the desktop one.
+
+Stills: `docs/verify/recut/s5-mobile-home.png`, `s5-mobile-deaths.png`,
+`s5-mobile-select-sepsis.png`, `s5-reduced-home.png`.
