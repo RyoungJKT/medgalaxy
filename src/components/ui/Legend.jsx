@@ -85,7 +85,8 @@ export default function Legend() {
       {/* The Methodology panel is otherwise reachable only from the header's
           own button; desktop readers who scroll to the credit line for the
           sourcing get a route straight into it from here. The legend root is
-          pointerEvents: none, so the span re-enables it for itself.
+          pointerEvents: none, so the button re-enables it for itself. A real button
+          (reachable by Tab, announced as one), styled as a text link by .mg-textlink.
           Gated on the rail being down for the same reason the counts span is
           scoped out of mobile: this row does not wrap, so an eleventh item plus
           its 16px gap makes the credit span wrap its own text earlier and takes
@@ -97,10 +98,12 @@ export default function Legend() {
           component has no resize listener, so a width would be stale the moment
           the window changed. */}
       {!mob && !railUp && (
-        <span
+        <button
+          type="button"
+          className="mg-textlink"
           onClick={() => setMethodologyOpen(true)}
           style={{ pointerEvents: 'auto', cursor: 'pointer', color: '#94a3b8', textDecoration: 'underline', textUnderlineOffset: 2 }}
-        >Methodology</span>
+        >Methodology</button>
       )}
       {/* Same style and the same gate as Methodology. Where the extra item
           would take the bar past 43px (1039px and narrower, measured in task

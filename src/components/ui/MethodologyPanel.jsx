@@ -341,16 +341,8 @@ export default function MethodologyPanel() {
             </div>
           )}
 
-          {/* 6. Sound */}
+          {/* 6. The opening film, played again (it is skipped once seen). */}
           <div>
-            <div style={SH}>Sound</div>
-            <div style={SP}>
-              All audio is synthesized in the browser at runtime; no recordings are used.
-            </div>
-          </div>
-
-          {/* 7. The opening film, played again (it is skipped once seen). */}
-          <div style={{ marginTop: 20 }}>
             <button
               type="button"
               className="mg-textlink"

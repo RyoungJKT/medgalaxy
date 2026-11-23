@@ -250,3 +250,203 @@ describe('source files avoid regex lookbehind', () => {
     expect(bad, `${bad.join(', ')}: regex lookbehind fails to parse on Safari before 16.4`).toEqual([]);
   });
 });
+
+// "One minute" draws its captions through the same component: while the film
+// is not playing and the minute story is active, its caption is drawn in the
+// film's style.
+const { useMinute } = await import('../src/minuteStore.js');
+const M1 = 'Every second, about 2 people die of these diseases.';
+const M2 = 'In the same second, 3 new papers appear.';
+
+// zustand serves its initial state to a server render, so these mount on the
+// in-memory host (a client render) and read the drawn tree.
+function minuteTree(caption, { active = true, overtureActive = false, overtureCaption = null } = {}) {
+  useMinute.setState({ active, caption });
+  mockState = { overtureActive, overtureCaption };
+  try {
+    const m = mount(React.createElement(OvertureCaption));
+    return { children: m.container.children, type: 'root' };
+  } finally {
+    useMinute.setState({ active: false, caption: null });
+  }
+}
+const texts = (tree) => {
+  const out = [];
+  const walk = (n) => { if (!n) return; if (n.text !== undefined) { out.push(n.text); return; } if (n.type === 'style') return; n.children.forEach(walk); };
+  walk(tree);
+  return out;
+};
+const byAttr = (tree, attr) => find(tree, (n) => n.props && n.props[attr] !== undefined)[0];
+const byText = (tree, text) => find(tree, (n) => n.type === 'div' && n.children.length === 1 && n.children[0].text === text)[0];
+
+describe('OvertureCaption for One minute', () => {
+  it('draws the minute caption with the same shade and sizes', () => {
+    const tree = minuteTree({ lines: [M1, M2], data: 'deaths: per-disease sources' });
+    expect(texts(tree)).toEqual([nb(M1), nb(M2), 'deaths: per-disease sources']);
+    expect(byText(tree, nb(M2)).props.style.fontSize).toBe('clamp(22px, 3vw, 40px)');
+    expect(byText(tree, nb(M2)).props.style.fontWeight).toBe(500);
+    expect(byText(tree, nb(M1)).props.style.fontSize).toBe('clamp(16px, 2vw, 24px)');
+    expect(byText(tree, nb(M1)).props.style.color).toBe('#cbd5e1');
+    const shade = byAttr(tree, 'data-mg-overture-shade');
+    expect(shade.props.style.height).toBe('38%');
+    expect(shade.props.style.opacity).toBe(1);
+    const cap = byAttr(tree, 'data-mg-overture-caption');
+    expect(cap.props.style.opacity).toBe(1);
+    expect(Object.keys(cap.props.style).join(' ')).not.toMatch(/background|border|boxShadow|backdropFilter/);
+  });
+
+  it('draws nothing while the minute story is not active', () => {
+    expect(texts(minuteTree({ lines: [M1] }, { active: false }))).toEqual([]);
+  });
+
+  it('the opening wins while it plays', () => {
+    const t = texts(minuteTree({ lines: [M1] }, { overtureActive: true, overtureCaption: { lines: [HERO] } }));
+    expect(t).toContain(nb(HERO));
+    expect(t).not.toContain(nb(M1));
+  });
+
+  it('draws nothing of the minute while the opening is active between captions', () => {
+    expect(texts(minuteTree({ lines: [M1] }, { overtureActive: true, overtureCaption: null }))).toEqual([]);
+  });
+});
+
+// A host whose nodes can be measured: a node's top is laid out from the bottom
+// of its parent (the caption is anchored at its bottom edge), 30 px a node, and
+// every transform written to a node's style is logged.
+function mountMeasured(element) {
+  const make = (type, props) => {
+    const inst = { type, props, children: [], parent: null, log: [] };
+    const style = {};
+    inst.style = new Proxy(style, { set: (t, k, v) => { t[k] = v; if (k === 'transform') inst.log.push(v); return true; } });
+    inst.getBoundingClientRect = () => {
+      const p = inst.parent;
+      if (!p || !p.children) return { top: 0, bottom: 300 };
+      const flow = p.children.filter((c) => c.props && !(c.props['data-mg-overture-leaving'] !== undefined));
+      const i = flow.indexOf(inst);
+      const top = 300 - (flow.length - i) * 30;
+      return { top, bottom: top + 30 };
+    };
+    return inst;
+  };
+  const link = (p, c) => { c.parent = p; };
+  const host = {
+    supportsMutation: true, isPrimaryRenderer: false,
+    now: Date.now, scheduleTimeout: setTimeout, cancelTimeout: clearTimeout, noTimeout: -1,
+    createInstance: make,
+    createTextInstance: (text) => ({ text }),
+    appendInitialChild: (p, c) => { p.children.push(c); link(p, c); },
+    finalizeInitialChildren: () => false,
+    prepareUpdate: () => true,
+    shouldSetTextContent: () => false,
+    getRootHostContext: () => ({}), getChildHostContext: (c) => c,
+    getPublicInstance: (i) => i,
+    prepareForCommit: () => null, resetAfterCommit: () => {},
+    preparePortalMount: () => {}, clearContainer: (c) => { c.children = []; },
+    appendChild: (p, c) => { p.children = p.children.filter((x) => x !== c); p.children.push(c); link(p, c); },
+    appendChildToContainer: (p, c) => { p.children = p.children.filter((x) => x !== c); p.children.push(c); link(p, c); },
+    insertBefore: (p, c, b) => { p.children = p.children.filter((x) => x !== c); p.children.splice(p.children.indexOf(b), 0, c); link(p, c); },
+    insertInContainerBefore: (p, c, b) => { p.children = p.children.filter((x) => x !== c); p.children.splice(p.children.indexOf(b), 0, c); link(p, c); },
+    removeChild: (p, c) => { p.children = p.children.filter((x) => x !== c); },
+    removeChildFromContainer: (p, c) => { p.children = p.children.filter((x) => x !== c); },
+    commitUpdate: (inst, _p, _t, _o, np) => { inst.props = np; },
+    commitTextUpdate: (t, _o, n) => { t.text = n; },
+    resetTextContent: () => {},
+    getCurrentEventPriority: () => 16, detachDeletedInstance: () => {},
+  };
+  const r = Reconciler(host);
+  const container = { children: [] };
+  const root = r.createContainer(container, 0, null, false, null, '', () => {}, null);
+  // No window here, so the caption's line effect is a passive one: flush it
+  // (and the re-render it may ask for) after every render.
+  const render = (el) => { r.updateContainer(el, root, null, () => {}); r.flushPassiveEffects(); r.flushPassiveEffects(); };
+  render(element);
+  return { container, render };
+}
+
+describe('OvertureCaption line change', () => {
+  const textNode = (m, text) => find({ children: m.container.children, type: 'root' }, (n) => n.type === 'div' && n.children.length === 1 && n.children[0].text === text)[0];
+
+  it('a second minute line arriving slides the first up on the same nodes, without replaying its entrance', () => {
+    vi.useFakeTimers();
+    try {
+      mockState = { overtureActive: false, overtureCaption: null };
+      useMinute.setState({ active: true, caption: { lines: [M1] } });
+      const m = mountMeasured(React.createElement(OvertureCaption));
+      const firstBefore = textNode(m, nb(M1));
+      const wrap = firstBefore.parent;
+      const animBefore = firstBefore.props.style.animation;
+      useMinute.setState({ caption: { lines: [M1, M2] } });
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      const firstAfter = textNode(m, nb(M1));
+      expect(firstAfter).toBe(firstBefore);
+      expect(firstAfter.props.style.animation).toBe(animBefore);
+      // moved up one row: it starts 30 px below its new place and slides to it
+      expect(wrap.log).toEqual(['translateY(30px)', '']);
+      expect(wrap.style.transition).toBe(`transform ${DUR.ui}ms ease`);
+      // nothing left: no copy fading out
+      expect(find({ children: m.container.children, type: 'root' }, (n) => n.props && n.props['data-mg-overture-leaving'] !== undefined)).toEqual([]);
+    } finally {
+      useMinute.setState({ active: false, caption: null });
+      vi.useRealTimers();
+    }
+  });
+
+  it('a line that leaves fades out as a copy over DUR.ui, then is gone', () => {
+    vi.useFakeTimers();
+    try {
+      mockState = { overtureActive: true, overtureCaption: { lines: [DIES, HERO], odometer } };
+      const m = mountMeasured(React.createElement(OvertureCaption));
+      mockState = { overtureActive: true, overtureCaption: { lines: [HERO, EVERY], odometer } };
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      const leaving = () => find({ children: m.container.children, type: 'root' }, (n) => n.props && n.props['data-mg-overture-leaving'] !== undefined);
+      expect(leaving().length).toBe(1);
+      const copy = leaving()[0];
+      expect(textNode(m, DIES)).toBeTruthy();
+      expect(copy.children[0].props.style.animation).toContain(`overtureLineOut ${DUR.ui}ms`);
+      expect(copy.props.style.position).toBe('absolute');
+      vi.advanceTimersByTime(DUR.ui + 20);
+      expect(leaving().length).toBe(0);
+      expect(textNode(m, DIES)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// The minute's clock and tally (mounted by the story's own task).
+const { default: StoryClock, formatClock } = await import('../src/components/ui/StoryClock.jsx');
+const { EMBER_RED } = await import('../src/utils/igniteColor.js');
+
+describe('StoryClock', () => {
+  it('formats whole seconds as m:ss', () => {
+    expect(formatClock(0)).toBe('0:00');
+    expect(formatClock(7)).toBe('0:07');
+    expect(formatClock(42.9)).toBe('0:42');
+    expect(formatClock(60)).toBe('1:00');
+  });
+
+  it('draws the clock and the tally only while the minute story is active', () => {
+    useMinute.setState({ active: true, clock: 7, tally: { deaths: 37, papers: 1 } });
+    try {
+      const m = mount(React.createElement(StoryClock));
+      const tree = { children: m.container.children, type: 'root' };
+      const root = byAttr(tree, 'data-mg-story-clock');
+      expect(root.props.style.top).toBeDefined();
+      expect(root.props.style.left).toBe('50%');
+      const all = texts(tree).join('');
+      expect(all.replace(/\s+/g, ' ')).toBe('0:07deaths 37 · papers 1');
+      const clock = byText(tree, '0:07');
+      expect(clock.props.style.fontSize).toBe(13);
+      const deaths = find(tree, (n) => n.type === 'span' && n.children[0] && n.children[0].text === 'deaths')[0];
+      const papers = find(tree, (n) => n.type === 'span' && n.children[0] && n.children[0].text === 'papers')[0];
+      expect(deaths.props.style.color).toBe(EMBER_RED);
+      expect(papers.props.style.color).toBe('#ffffff');
+      expect(find(tree, (n) => n.children && n.children.includes(deaths))[0].props.style.fontSize).toBe(11);
+      useMinute.setState({ active: false });
+      m.render(React.createElement(StoryClock, { tick: 1 }));
+      expect(m.container.children.length).toBe(0);
+    } finally {
+      useMinute.setState({ active: false, clock: 0, tally: { deaths: 0, papers: 0 } });
+    }
+  });
+});
