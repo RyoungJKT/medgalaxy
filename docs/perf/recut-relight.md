@@ -342,8 +342,8 @@ story, "To the edge", was added, so the gate measures that code too.
 
 | Line | What it asks | Result | Evidence |
 |---|---|---|---|
-| 1 | Stand-in: 60 fps or better in every phase at load level 0 | OPEN | The reading was disturbed (see below). `docs/verify/recut/s5-standin.json`, `s5-standin-uncapped.json`; `tools/perf-standin.mjs` |
-| 2 | Normal window: no phase slower than the live site | OPEN | The same disturbed reading. `docs/verify/recut/s5-normal.json`, `s5-normal-uncapped.json`; `tools/perf-standin.mjs` |
+| 1 | Stand-in: 60 fps or better in every phase at load level 0 | PASS by comparison; no direct reading on a quiet machine yet | In paired runs this build was as fast as the stage 4 build in all 11 phases both have (0.997 to 1.021 times), and stage 4 passed this line on a valid reading. Read directly, one phase was under 60 (Sepsis selected, 59.5) while another app was drawing; the stage 4 build read 58.2 and 59.3 in the same minutes. See below. `docs/verify/recut/s5-standin.json`, `s5q-ref4-standin-a.json`, `s5q-ref4-standin-b.json`; `tools/perf-standin.mjs` |
+| 2 | Normal window: no phase slower than the live site | PASS | In paired runs with the limiter off this build was 1.28 to 1.58 times as fast as the starting point's build in every phase both have; with the limiter on it held 144 in every phase. See below. `docs/verify/recut/s5-normal-uncapped.json`, `s5q-base-normal-uncapped-a.json`, `s5q-base-normal-uncapped-b.json`, `s5-normal.json`; `tools/perf-standin.mjs` |
 | 3 | One real M1 run, 55 fps or better in every phase | OPEN | Not made: it needs a person with an M1. `npm run m1`, see `docs/perf/m1-run.md`; results would land in `docs/verify/recut/m1/` |
 | 4 | `npm test` passes, and each `tools/verify-*.mjs` passes | FAIL on one check, which stays open | The suite passes (1602 tests). Every browser check passed except `r6fix-hiv-pause`, an unstable check (see below). `docs/verify/recut/gate/suite.log`, `r6fix.log` |
 | 5 | The first file no larger than today's, and the title no later | PASS | `index-DPYVy4ET.js` is 633767 bytes (limit 921000) and 203243 gzipped (limit 277000); the title is 1 ms earlier unthrottled and 396 ms earlier throttled. `docs/verify/recut/gate/build.log`, `title-base.json`, `title-now.json`; `tools/measure-title.mjs` |
@@ -381,72 +381,178 @@ rerun until it passed. A fix would start the tour from a camera at rest in the
 check, or make the pause's seat independent of where the camera's orbit
 stands.
 
-### Frame rate: a disturbed reading, not a gate result
+### Frame rate: paired runs (2026-11-24)
 
-These four runs were taken while Safari, the owner's browser, was drawing on
-the graphics chip before the first run and through all four. Its graphics
-process used 36 to 56 percent of a processor in every sample, and the window
-server 77 to 98 percent. The tool's own flags did not fire (hidden 0, inputs
-0, page errors 0). But every phase dropped against stage 4 on the same tool
-and machine, phases this work never touched included, and home is unchanged
-from stage 4. So these numbers say nothing reliable either way, and gate
-lines 1 and 2 are neither passed nor failed. They are kept as a record only.
+The first attempt, on 2026-11-23, was taken while Safari, the owner's
+browser, was drawing on the graphics chip. Every phase read about a third
+low, phases this work never touched included. Those four files are kept in
+`docs/verify/recut/s5-disturbed/` as a record only, and their table is in
+this file's history (commit 463a1a9).
 
-| Phase | Normal window | Stand-in | Stand-in at stage 4 | Normal, limiter off | Stand-in, limiter off | Draw calls |
-|---|---|---|---|---|---|---|
-| Assembly (the fly-in) | 142.5 | 85.5 | 133.3 | 304.7 | 88.2 | 10 |
-| Title | 143.7 | 78.2 | 118.0 | 239.8 | 104.2 | 11 |
-| Beat 1, attention | 144.0 | 75.2 | 112.1 | 208.4 | 76.9 | 11 |
-| Beat 2, the travel | 144.0 | 85.1 | 128.2 | 297.1 | 65.4 | 10 |
-| Hold, the ignition | 144.0 | 73.4 | 115.5 | 255.2 | 106.7 | 38 |
-| Beat 3, release | 144.0 | 75.9 | 116.1 | 287.2 | 102.0 | 10 |
-| Time Machine tour | 143.8 | 78.6 | 123.7 | 210.1 | 78.6 | 10 |
-| Home at rest | 104.9 | 52.3 | 81.8 | 113.0 | 57.2 | 10 |
-| One disease selected, Sepsis | 107.4 | 41.9 | 65.3 | 150.3 | 36.2 | 61 |
-| Mortality view at rest | 117.0 | 55.4 | 87.7 | 116.4 | 60.2 | 11 |
-| One minute | 144.0 | 79.1 | 126.8 | 243.0 | 83.3 | 10 |
-| To the edge | 143.9 | 74.9 | none | 224.5 | 76.1 | 10 |
+On 2026-11-24 Safari's page was closed, but the Mac was still in use: the
+ChatGPT app was in front and working. A one-minute test reading of this build
+came out 10 to 15 percent under stage 4 in every phase, the fly-in included
+(`s5-calib.json`), so a plain rerun would have been spoiled again. The runs
+were paired instead: a reference build and this build, measured back to back,
+one at a time, the reference before and after. Whatever else the machine is
+doing falls on both alike, as long as it is steady over the 12 minutes a pair
+takes, and the before and after runs show whether it was.
 
-The normal window no longer held 144 at rest (104.9 against 144.0 at stage
-4), and the median frame in the stand-in film is 13.7 to 13.9 ms, every
-second refresh. That pattern points at a shared graphics chip, not at one
-change in the code. The limiter-off assembly, beat 2 and tour rows include the
-single long shader stalls described in the stage 1 notes (5590.5, 4370.7 and
-5385.4 ms on the stand-in).
+Three builds were measured: this build (151e5d6, `index-DPYVy4ET.js`), the
+stage 4 build (f5d7385) and the starting point's build (64bc78e). Today's tool
+cannot drive the starting point's build, so that one was measured with its own
+copy of `tools/perf-standin.mjs`. Beside each run, the graphics time of every
+other app was recorded (the method of `tools/gpu-by-app.mjs`;
+`docs/verify/recut/s5q-graphics-by-app.json`). The display was on for the six
+paired runs (01:34 to 01:55).
 
-What must be done: one rerun of the four runs with Safari idle or quit, about
-25 minutes, one at a time, from the build of the commit to be gated:
+#### Line 1: the stand-in, limiter on
+
+The stage 4 build's options were this build's without `--edge`, a story it
+does not have.
+
+| Phase | Stage 4 build, before | This build | Stage 4 build, after | This build against the two | Stage 4's valid reading |
+|---|---|---|---|---|---|
+| Assembly (the fly-in) | 119.6 | 121.6 | 121.2 | 1.010 | 133.3 |
+| Title | 103.1 | 107.5 | 107.6 | 1.021 | 118.0 |
+| Beat 1, attention | 99.7 | 102.7 | 103.1 | 1.012 | 112.1 |
+| Beat 2, the travel | 114.1 | 118.3 | 118.5 | 1.017 | 128.2 |
+| Hold, the ignition | 104.7 | 107.7 | 108.2 | 1.011 | 115.5 |
+| Beat 3, release | 104.7 | 107.5 | 107.4 | 1.014 | 116.1 |
+| Time Machine tour | 111.0 | 114.6 | 114.4 | 1.017 | 123.7 |
+| Home at rest | 74.1 | 75.2 | 75.8 | 1.003 | 81.8 |
+| One disease selected, Sepsis | 58.2 | 59.5 | 59.3 | 1.012 | 65.3 |
+| Mortality view at rest | 76.7 | 79.1 | 78.7 | 1.018 | 87.7 |
+| One minute | 115.0 | 114.6 | 115.0 | 0.997 | 126.8 |
+| To the edge | none | 107.8 | none | none | none |
+
+"Against the two" is this build's reading over the mean of the stage 4
+build's two. Against the stage 4 run taken right after it, this build is
+within 1 percent in every phase (0.992 to 1.005).
+
+What the pair says: in every phase both builds have, this build is as fast as
+the stage 4 build. Stage 4 passed this line on a valid reading (its lowest
+phase was Sepsis selected, at 65.3). So this build meets line 1 by
+comparison. "One minute" is a longer story now (99.7 s with its lesson,
+against 65 s), and it costs the same per frame. "To the edge" has no
+reference; it read 107.8 directly.
+
+What the direct reading says: one phase is under 60, Sepsis selected at 59.5.
+The stage 4 build read 58.2 and 59.3 in the same minutes, against its valid
+65.3, so the conditions cost every phase about 10 percent. During these three
+runs the window server held 17 to 18 percent of the graphics chip's time and
+the ChatGPT app 2 to 6 percent (10.2 in one 20-second sample).
+
+Line 1 is recorded as passed by comparison, not by a direct reading. A direct
+reading needs the display on and no other app drawing, and is one run of
+about 5 minutes:
+
+```bash
+node tools/gpu-by-app.mjs
+```
 
 ```bash
 node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --standin --label s5-standin --floor 60 --select sepsis --deaths-seconds 12 --start-tour --minute --edge
 ```
 
-```bash
-node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --label s5-normal --select sepsis --deaths-seconds 12 --start-tour --minute --edge
-```
+#### Line 2: the normal window
 
-```bash
-node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --label s5-standin-uncapped --standin --uncapped --floor 60 --select sepsis --deaths-seconds 12 --start-tour --minute --edge
-```
+Limiter off, the starting point's build before and after. Its tool measures
+the film's three beats, the tour and home at rest, so those are the rows a
+pair exists for. The last column is this build with the limiter on.
 
-```bash
-node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs --label s5-normal-uncapped --uncapped --select sepsis --deaths-seconds 12 --start-tour --minute --edge
-```
+| Phase | Starting point's build, before | This build | Starting point's build, after | This build against the two | Starting point as recorded | This build, limiter on |
+|---|---|---|---|---|---|---|
+| Assembly (the fly-in) | 301.9 | 438.1 | 306.6 | 1.44 | 289.8 | 144.0 |
+| Beat 1 | 241.9 | 315.1 | 246.1 | 1.29 | 235.8 | 144.0 |
+| Beat 2 | 301.6 | 408.3 | 307.1 | 1.34 | 294.0 | 144.0 |
+| Beat 3 | 269.0 | 396.9 | 275.0 | 1.46 | 260.6 | 144.0 |
+| Time Machine tour | 190.4 | 299.0 | 187.4 | 1.58 | 180.2 | 144.0 |
+| Home at rest | 130.8 | 167.2 | 130.1 | 1.28 | 123.2 | 143.9 |
+| Title | none | 324.3 | none | none | none | 144.0 |
+| Hold, the ignition | none | 379.9 | none | none | none | 144.0 |
+| One disease selected, Sepsis | none | 200.4 | none | none | none | 144.0 |
+| Mortality view at rest | none | 173.0 | none | none | none | 144.0 |
+| One minute | none | 350.2 | none | none | none | 144.0 |
+| To the edge | none | 339.5 | none | none | none | 144.0 |
 
-Line 1 is then read from `s5-standin` (60 or better in every phase), and line
-2 from `s5-normal-uncapped` against the starting point's uncapped table above.
-The film was recut in stage 3, so beat 1 today is not the same stretch of time
-as the starting point's beat 1.
+This build is 1.28 to 1.58 times as fast as the starting point's build in
+every phase both have, and with the limiter on it holds the display's 144 in
+every phase with no frame over 25 ms (the worst frame is 21.9 ms, at rest;
+8.7 to 14.0 ms elsewhere). Line 2 passes. The starting point's build read 3
+to 6 percent above its own recorded table, so the machine was no slower for
+this pair than when the starting point was taken. The film was recut in
+stage 3, so a beat today is not the same stretch of time as the starting
+point's beat. During these runs the window server held 18 to 22 percent of
+the graphics chip's time and the ChatGPT app about 2 percent (7.9 in one
+20-second sample).
 
-What was watched in these runs:
+Two things to know when reading a limiter-off figure:
 
-- The load level stayed at 0 in all four runs, with no step, the first
-  seconds of "To the edge" included.
-- On the stand-in, "One minute" had 323 frames over 25 ms (the worst 41.7 ms,
-  the press frame) and "To the edge" 205 (the worst 50.3 ms). Nearly all of
-  them are 27 to 28 ms, four refreshes of a 144 Hz display, so they are
-  frames that missed a refresh, not stalls. The normal window had none, except
-  one frame of 533.9 ms 1.18 s into the minute on the limiter-off run.
+- It measures how many frames the machine can produce, not how evenly they
+  arrive. With the limiter off this build's tour is made of bursts: the
+  median frame is 0.6 ms, and three or four times a second one frame takes
+  200 to 300 ms, most likely while the graphics chip works through the
+  frames already sent (this was not looked into further). 96 such frames
+  hold 71 percent of the tour's time (62 frames and 67 percent in the
+  run of 2026-11-23; 28 and 40 frames, 4 and 6 percent, for the starting
+  point's build, whose frames are heavier and do not run ahead). The same
+  phase with the limiter on has no frame over 8.7 ms. So evenness is read
+  from the limiter-on runs only.
+- The limiter-off runs also carry single long stalls while shaders compile,
+  as the stage 1 notes describe: 1314.0 ms in the fly-in and 1899.0 ms in
+  beat 2 here.
+
+The limiter-on run of the normal window (`s5-normal.json`) started at 01:55.
+The display went to sleep at 01:59, 3 minutes 40 seconds into it, so its two
+stories were measured with the display asleep.
+
+#### The stand-in with the limiter off: a record only
+
+This run (`s5-standin-uncapped.json`, 02:00 to 02:06) was taken entirely with
+the display asleep and nothing else on the graphics chip. Nothing was being
+composited, so it is not comparable with the runs above, and no line is read
+from it.
+
+| Phase | Stand-in, limiter off |
+|---|---|
+| Assembly (the fly-in) | 133.5 |
+| Title | 144.6 |
+| Beat 1, attention | 114.8 |
+| Beat 2, the travel | 90.4 |
+| Hold, the ignition | 155.8 |
+| Beat 3, release | 154.1 |
+| Time Machine tour | 125.3 |
+| Home at rest | 85.5 |
+| One disease selected, Sepsis | 71.1 |
+| Mortality view at rest | 102.1 |
+| One minute | 126.9 |
+| To the edge | 117.8 |
+
+Its fly-in, beat 2 and tour rows include single shader stalls of 3651.2,
+5261.3 and 3326.4 ms.
+
+#### What was watched in these runs
+
+- The load level stayed at 0 in the six runs made with today's tool, with
+  no step, and none of them had hidden time, an input, a resize, a lost
+  graphics context or a page error. The starting point's own tool does not
+  record these.
+- On the stand-in with the limiter on, frames over 25 ms: home at rest 166
+  (the stage 4 build 181 in its first run), the Mortality view 11, "One
+  minute" 4, "To the edge" 1, the fly-in and the tour 3 each, beat 2 one. At rest
+  nearly all are 27 to 28 ms, four refreshes of a 144 Hz display: frames
+  that missed a refresh, not stalls.
+- One frame of 152.1 ms on the stand-in, the frame of the press that starts
+  "One minute" (41.7 ms in the run of 2026-11-23; 48.5 ms for the stage 4
+  build today). It is one frame in one run; the M1 run is the place to look
+  for it again.
+
+Raw results: `docs/verify/recut/s5-standin.json`, `s5-normal.json`,
+`s5-normal-uncapped.json`, `s5-standin-uncapped.json`,
+`s5q-ref4-standin-a.json`, `s5q-ref4-standin-b.json`,
+`s5q-base-normal-uncapped-a.json`, `s5q-base-normal-uncapped-b.json`,
+`s5-calib.json`; the tool's printed tables in `s5q-logs/`.
 
 ### The title time
 

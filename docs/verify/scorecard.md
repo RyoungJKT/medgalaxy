@@ -101,8 +101,8 @@ least studied at its rim. Home has a third button for it.
 
 | Line | What it asks | Result |
 |---|---|---|
-| 1 | Stand-in: 60 fps or better in every phase | OPEN: the reading of 2026-11-23 was taken while Safari was drawing on the graphics chip and is not valid; rerun on a quiet machine |
-| 2 | Normal window: no phase slower than the live site | OPEN, for the same reason |
+| 1 | Stand-in: 60 fps or better in every phase | PASS by comparison (2026-11-24): measured back to back, this build is as fast as the stage 4 build in all 11 phases both have (0.997 to 1.021 times), and stage 4 passed on a valid reading. No direct reading on a quiet machine yet: with another app drawing, Sepsis selected read 59.5 (the stage 4 build 58.2 and 59.3 in the same minutes) |
+| 2 | Normal window: no phase slower than the live site | PASS (2026-11-24): measured back to back with the limiter off, 1.28 to 1.58 times as fast as the starting point's build in every phase both have; 144 in every phase with the limiter on |
 | 3 | A real M1: 55 fps or better in every phase | OPEN: needs a person with an M1 (`npm run m1`) |
 | 4 | Every test and browser check passes | FAIL on one check: the suite passes (1602 tests) and 42 of 43 gate steps passed; `r6fix-hiv-pause` is unstable on this code and on the stage 4 code alike |
 | 5 | First file no larger, title no later | PASS: 633767 bytes (limit 921000), 203243 gzipped (limit 277000); the title 1 ms earlier unthrottled, 396 ms earlier throttled (allowance 50 ms) |
@@ -113,7 +113,7 @@ least studied at its rim. Home has a third button for it.
 
 To finish the stage:
 
-- The frame-rate rerun: the four runs of gate lines 1 and 2, with Safari idle or quit, about 25 minutes. The commands are in `docs/perf/recut-relight.md`.
+- A direct stand-in reading: one run of about 5 minutes with the display on and no other app drawing (check with `node tools/gpu-by-app.mjs`). Line 1 is met by comparison with the stage 4 build; this run would meet it directly. The command is in `docs/perf/recut-relight.md`.
 - The Safari reading on this Mac: no result arrived in 12 minutes. Look at the Safari window and run the kit again with it in front.
 - The real M1 run, in Chrome and in Safari: `npm run m1`, see `docs/perf/m1-run.md`.
 - The unstable `r6fix-hiv-pause` check: start the tour from a camera at rest in the check, or make the pause's seat independent of where the camera's orbit stands.

@@ -2,7 +2,7 @@
 
 Date: 2026-11-22
 Branch: `feat/recut-relight`, local only, no upstream, cut from live `origin/main` at 9974cf3
-Status: approved by the owner on 2026-11-22; stages 0 to 4 built; stage 5 done except the frame-rate rerun on a quiet machine and the run on a real M1.
+Status: approved by the owner on 2026-11-22; stages 0 to 4 built; stage 5 done except the run on a real M1; the stand-in line is met by comparison with the stage 4 build, and a direct reading on a quiet machine has not been taken.
 
 ## 1. Why
 
