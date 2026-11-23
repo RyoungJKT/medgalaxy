@@ -96,6 +96,9 @@ describe('CATEGORY_WORDS and the fallback', () => {
       expect(glossOf({ id: 'not-a-disease', category: c })).toBe(CATEGORY_WORDS[c]);
     }
   });
+  it('glossOf falls back to "a disease" for an unknown category', () => {
+    expect(glossOf({ id: 'x', category: 'nope' })).toBe('a disease');
+  });
 });
 
 describe('plainSource', () => {
@@ -105,6 +108,31 @@ describe('plainSource', () => {
         ? 'Deaths: ' + d.mortalitySource
         : 'No worldwide death count.';
       expect(plainSource(d), d.id).toBe(want);
+    }
+  });
+  it('every row with a worldwide figure has a source to name', () => {
+    const global = diseases.filter((d) => ringGroup(d) === GROUP.GLOBAL);
+    expect(global.length).toBeGreaterThan(0);
+    for (const d of global) {
+      expect(typeof d.mortalitySource, d.id).toBe('string');
+      expect(d.mortalitySource.trim().length, d.id).toBeGreaterThan(0);
+      expect(plainSource(d), d.id).not.toMatch(/undefined|null/);
+    }
+  });
+});
+
+describe('the reading copy in docs/content/plain-words.md', () => {
+  const doc = Object.values(import.meta.glob('../docs/content/plain-words.md', {
+    query: '?raw', import: 'default', eager: true,
+  }))[0];
+  it('exists and says how it is regenerated', () => {
+    expect(typeof doc).toBe('string');
+    expect(doc).toContain('npx vite-node tools/plain-words-doc.mjs');
+  });
+  it('carries every gloss and plain name in PLAIN', () => {
+    for (const [id, p] of Object.entries(PLAIN)) {
+      expect(doc, id).toContain(`| ${p.gloss} |`);
+      if (p.name) expect(doc, id).toContain(`| ${p.name} |`);
     }
   });
 });
