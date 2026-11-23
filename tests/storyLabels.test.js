@@ -7,6 +7,8 @@ import {
   labelHeight,
   STORY_KEEP_MARGIN,
 } from '../src/utils/labelLayout';
+import { labelTopLimit, labelEdgeR } from '../src/components/NodeLabels';
+import { GROUP, ringDrawn, RING_ALPHA_SOLID, RING_LINE_MIN } from '../src/utils/lookState';
 
 // A label box (centre x, top) the size of a name of `chars` at `fs` px.
 const B = (x, top, chars = 12, fs = 11) => ({ x, top, w: labelWidth(chars, fs), h: labelHeight(fs) });
@@ -293,5 +295,38 @@ describe('storyLabelPlan', () => {
     const res = storyLabelPlan({ subject: -1, pinned: [], cap: 2, live: [], ...f, keepOut: [], out });
     expect(res).toBe(out);
     expect(out).toEqual([0, 1]);
+  });
+});
+
+describe('the top of the frame a name may use (round 2)', () => {
+  it('a story keeps only the bezel: the header band is not kept, revealed or not', () => {
+    expect(labelTopLimit(true, true)).toBe(labelTopLimit(true, false));
+    expect(labelTopLimit(true, true)).toBeLessThan(labelTopLimit(false, true));
+  });
+  it('home and the Time Machine keep the header band once the header is revealed', () => {
+    expect(labelTopLimit(false, true)).toBe(90);
+    expect(labelTopLimit(false, false)).toBe(labelTopLimit(true, true));
+  });
+});
+
+describe('the edge a two-line name sits above (round 2)', () => {
+  const G = GROUP.GLOBAL;
+  it('the papers ring when it is drawn and larger than the ball', () => {
+    expect(labelEdgeR(10, 25, 1, 1, 1, 0, G)).toBe(25);
+  });
+  it('the ball when it is the larger', () => {
+    expect(labelEdgeR(30, 25, 1, 1, 1, 0, G)).toBe(30);
+  });
+  it('the ball when no ring is drawn: hidden, absent, dimmed below the line the shader draws', () => {
+    expect(labelEdgeR(10, 25, 0, 1, 1, 0, G)).toBe(10);
+    expect(labelEdgeR(10, 25, 1, 0, 1, 0, G)).toBe(10);
+    const faint = (RING_LINE_MIN / RING_ALPHA_SOLID) * 0.9;
+    expect(ringDrawn(faint, G)).toBe(false);
+    expect(labelEdgeR(10, 25, 1, 1, faint, 0, G)).toBe(10);
+  });
+  it('a spark swells the ring as the shader does (up to 60 percent)', () => {
+    expect(labelEdgeR(10, 25, 1, 1, 1, 1, G)).toBeCloseTo(40, 9);
+    expect(labelEdgeR(10, 25, 1, 1, 1, 0.5, G)).toBeCloseTo(32.5, 9);
+    expect(labelEdgeR(10, 25, 1, 1, 1, 3, G)).toBeCloseTo(40, 9);
   });
 });

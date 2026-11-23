@@ -309,6 +309,31 @@ async function stairAndSweep() {
 // ── natural tour timing ──
 async function tourTiming() {
   log('\n== tour length, measured on the wall clock ==');
+  // The played tour's own length, computed the way the running tour computes
+  // it: the boarded timeline plus the reading time of the micro lines the
+  // tour added (tourExtraHolds). The gate keeps the old margin (31.0 against
+  // the boarded 30.30).
+  const MARGIN = 0.70;
+  // A first visit opens on the title and the film, and the tour does not
+  // start under the film: open as a returning visitor (the film's seen mark)
+  // and wait for home.
+  await page.evaluate(async () => {
+    const m = await import('/src/utils/filmSeen.js');
+    try { localStorage.setItem(m.FILM_SEEN_KEY, '1'); } catch (e) { /* storage blocked */ }
+  });
+  await page.reload({ waitUntil: 'networkidle2' });
+  await page.waitForFunction('window._store !== undefined && window._store.getState().overtureDone && window._store.getState().tmPhase === "idle"', { timeout: 30000 });
+  await new Promise((r) => setTimeout(r, 1500));
+  const played = await page.evaluate(async (red) => {
+    const tmMod = await import('/src/components/TimeMachine.jsx');
+    const dataMod = await import('/src/utils/timeMachineData.js');
+    const s = window._store.getState();
+    const data = dataMod.buildTimeMachineData(s.diseases);
+    const caps = tmMod.buildTourCaptions(s.diseases, s.idMap, data);
+    const base = tmMod.buildTourTimeline(data, data.nYears - 1, red);
+    const tl = tmMod.buildTourTimeline(data, data.nYears - 1, red, tmMod.tourExtraHolds(caps));
+    return { end: tl.end, base: base.end };
+  }, reduced);
   const r = await page.evaluate(() => new Promise((res) => {
     const s = window._store.getState();
     s.setTmFocusIdx(-1);
@@ -327,8 +352,10 @@ async function tourTiming() {
     };
     requestAnimationFrame(tick);
   }));
-  log(`  tour ran ${(r.exitAt / 1000).toFixed(2)} s before the exit opened (boarded 30.30, gate 31.0)`);
-  log(`  ${r.exitAt / 1000 <= 31.0 ? 'PASS' : 'FAIL'}`);
+  const gate = played.end + MARGIN;
+  if (r.exitAt == null) log('  the exit never opened within 45 s (did the tour start?)');
+  else log(`  tour ran ${(r.exitAt / 1000).toFixed(2)} s before the exit opened (played tour ${played.end.toFixed(2)}, boarded ${played.base.toFixed(2)}, gate ${gate.toFixed(2)})`);
+  log(`  ${r.exitAt != null && r.exitAt / 1000 <= gate ? 'PASS' : 'FAIL'}`);
 }
 
 // ── wave-1 regression: 60 s untouched ──

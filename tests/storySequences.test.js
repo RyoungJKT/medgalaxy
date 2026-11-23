@@ -224,6 +224,9 @@ describe('the six stories in plain words (every figure recomputed)', () => {
     expect(capOf('richpoor', 2)).toBe(`${tb.label}\n${perDeathWant(tb, false)}, ${fmtWord(tb.mortality)} die each year`);
     expect(capOf('richpoor', 3)).toBe(`${ma.label}\n${perDeathWant(ma, false)}, ${fmtWord(ma.mortality)} die each year`);
     for (const s of seqs.richpoor.slice(0, -1)) expect(s.caption.split('\n')[1].split(', ')[0]).not.toMatch(/\d\.\d/);
+    // The steps carry no claim about wealth; only the closing, checked against
+    // the data and the insights, speaks of poorer countries.
+    for (const s of seqs.richpoor.slice(0, -1)) expect(s.caption).not.toMatch(/wealth|rich|poor|nation|born/i);
   });
 
   it('Rich vs Poor closes on poorer countries only while tuberculosis and malaria have the fewest papers for every death', () => {
@@ -231,7 +234,7 @@ describe('the six stories in plain words (every figure recomputed)', () => {
     const low = subs.slice().sort((a, b) => a.papers / a.mortality - b.papers / b.mortality).slice(0, 2).map((d) => d.id).sort();
     const want = low.join() === 'malaria,tuberculosis' ? RICHPOOR_CLOSING : RICHPOOR_FALLBACK;
     expect(seqs.richpoor.at(-1).caption).toBe(want);
-    expect(RICHPOOR_CLOSING).toBe('Tuberculosis and malaria hit poorer countries hardest.\nThey get the fewest papers for every death.');
+    expect(RICHPOOR_CLOSING).toBe('Tuberculosis and malaria hit poorer countries hardest.\nOf these four, they get the fewest papers for every death.');
     // Altered copies that do not depend on today's figures.
     const holds = copy();
     Object.assign(alt(holds, 'cystic-fibrosis'), { papers: 1000, mortality: 10 });

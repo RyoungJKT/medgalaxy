@@ -124,7 +124,7 @@ export function forgottenClosing(rows) {
 // (data/disease-insights.json, tuberculosis and malaria; tests pin those
 // sentences), and the second line stands only while tuberculosis and malaria
 // are the two of the story's subjects with the fewest papers for every death.
-export const RICHPOOR_CLOSING = 'Tuberculosis and malaria hit poorer countries hardest.\nThey get the fewest papers for every death.';
+export const RICHPOOR_CLOSING = 'Tuberculosis and malaria hit poorer countries hardest.\nOf these four, they get the fewest papers for every death.';
 export const RICHPOOR_FALLBACK = 'Research papers for every death, side by side.';
 export function richPoorClosing(subjects) {
   const rated = subjects.filter((d) => d && d.mortality > 0 && d.papers > 0);

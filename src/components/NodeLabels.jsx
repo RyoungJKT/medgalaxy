@@ -12,9 +12,34 @@ import {
   labelBlockHeight, storyLabelPlan, storyKeepOut,
 } from '../utils/labelLayout';
 import { glossOf, plainName } from '../content/plainWords';
+import { ringGroup, ringDrawn } from '../utils/lookState';
 import { railBandHeight } from './ui/TimeRail';
 
 const pv = new THREE.Vector3();
+
+// The top of the frame a name may use. At home and in the Time Machine the
+// header band is kept clear (HEADER_ZONE once the header is revealed). In a
+// story's name mode (a self-playing story, the film's hero) the header is
+// faded out and the clock's keep-out rectangle guards the top, so only the
+// bezel is kept (plan 6, round 2).
+export function labelTopLimit(storyMode, uiRevealed) {
+  if (storyMode) return PRE_HEADER_ZONE;
+  return uiRevealed ? HEADER_ZONE : PRE_HEADER_ZONE;
+}
+
+// A spark swells the papers ring by up to this much (ring.vert.glsl
+// SPARK_SWELL; tests/storyChannels.test.js pins the 60 percent).
+const RING_SPARK_SWELL = 0.6;
+
+// The radius a two-line name sits above: the sphere as drawn this frame, or
+// its papers ring when the ring is drawn and is the larger (plan 6, round 2).
+// `ring`, `show`, `dim` and `spark` are the node frame's values (rows 1 and
+// 3); the ring is drawn by the same rule the ring shader and the pick use.
+export function labelEdgeR(drawnR, papersR, ring, show, dim, spark, group) {
+  if (!ringDrawn(ring * show * dim, group)) return drawnR;
+  const r = papersR * (1 + RING_SPARK_SWELL * (spark > 0 ? (spark < 1 ? spark : 1) : 0));
+  return r > drawnR ? r : drawnR;
+}
 
 // ─── Label discipline (review gate F5) ───────────────────────────────────────
 // The header band. Labels never draw into it once the header is revealed: at
@@ -62,11 +87,13 @@ const STORY_FS = {
   pinned: { desk: 12, mob: 10 }, rest: { desk: 11, mob: 10 },
 };
 const STORY_REST_OP = 0.9;
-// The dark halo of a name and its description while the description shows:
+// The dark halo of a name and its description while the description shows,
+// and of every name while the layer is in a story's name mode (the layer
+// carries data-story-names, set when that mode starts and ends):
 // layered shadows in the page's background colour, so the words read over
 // neighbouring spheres and edge lines. A static rule; nothing per frame.
 const HALO = '#06080d';
-const HALO_CSS = `[data-hl] .lbl-name, [data-hl] .lbl-gloss { text-shadow: 0 0 1px ${HALO}, 0 0 1px ${HALO}, 0 0 2px ${HALO}, 0 0 2px ${HALO}, 0 0 3px ${HALO}, 0 0 5px ${HALO}, 0 0 9px ${HALO}; }`;
+const HALO_CSS = `[data-hl] .lbl-name, [data-hl] .lbl-gloss, [data-story-names] .lbl-name { text-shadow: 0 0 1px ${HALO}, 0 0 1px ${HALO}, 0 0 2px ${HALO}, 0 0 2px ${HALO}, 0 0 3px ${HALO}, 0 0 5px ${HALO}, 0 0 9px ${HALO}; }`;
 const NO_PINS = [];
 // A sphere whose flash or spark is above this is named beyond the cap.
 const LIVE_MIN = 0.2;
@@ -128,6 +155,18 @@ export default function NodeLabels() {
     // Candidate rects for the budget/collision pass, allocated once and
     // refilled in place: the pass runs every frame and must not allocate.
     const nameLen = diseases.map((d) => { const t = plainName(d); return t ? t.length : 0; });
+    // Each disease's papers ring (world radius) and ring group, for labelEdgeR.
+    const papersRA = Float32Array.from(diseases, (d) => nR(d.papers));
+    const groupA = Uint8Array.from(diseases, (d) => ringGroup(d));
+    // The outer edge of sphere i this frame (see labelEdgeR), read from the
+    // node frame when there is one.
+    const edgeR = (i, drawnR) => {
+      const nf = sceneRefs.nodeFrame;
+      if (!nf || nf.count < n) return drawnR;
+      const d = nf.data, c = nf.count;
+      const o1 = (c + i) * 4, o3 = (c * 3 + i) * 4;
+      return labelEdgeR(drawnR, papersRA[i], d[o1 + 1], d[o1 + 2], d[o1 + 3], d[o3 + 1], groupA[i]);
+    };
     const glossLen = diseases.map((d) => { const t = glossOf(d); return t ? t.length : 0; });
     // The gloss line's font size this frame (0: hidden) and the size last
     // written to its element, so its style is written only when it changes.
@@ -248,6 +287,15 @@ export default function NodeLabels() {
     };
     window.addEventListener('resize', onResizeKeep);
 
+    // The layer's story name mode, written only when it changes.
+    let storyOnNow = false;
+    const storyMode = (el, on) => {
+      if (on === storyOnNow) return;
+      storyOnNow = on;
+      if (on) el.setAttribute('data-story-names', '');
+      else el.removeAttribute('data-story-names');
+    };
+
     // Show the gloss line of label i at `gfs` px (0 hides it), writing only
     // when it changes.
     const setGloss = (el, i, gfs) => {
@@ -293,6 +341,7 @@ export default function NodeLabels() {
         } else {
           if (container.style.visibility === 'hidden') container.style.visibility = '';
           if (canvas !== measured) watch(canvas);
+          storyMode(container, true);
           storyFrame(sl, camera, container.children, storeState);
         }
         requestAnimationFrame(update);
@@ -315,11 +364,13 @@ export default function NodeLabels() {
             container.style.opacity = '';
           }
           if (canvas !== measured) watch(canvas);
+          storyMode(container, true);
           storyFrame(sl, camera, container.children, storeState);
         }
         requestAnimationFrame(update);
         return;
       }
+      storyMode(container, false);
       if (minuteHid) {
         minuteHid = false;
         container.style.transition = `opacity ${DUR.slow}ms ease`;
@@ -346,7 +397,9 @@ export default function NodeLabels() {
       // before it existed.
       const tm = tmActive ? sceneRefs.tm : null;
       const focusIdx = storeState.tmFocusIdx;
-      const topLimit = storeState.uiRevealed ? HEADER_ZONE : PRE_HEADER_ZONE;
+      const topLimit = labelTopLimit(false, storeState.uiRevealed);
+      const nfHome = sceneRefs.nodeFrame;
+      const fdHome = nfHome && nfHome.count >= n ? nfHome.data : null;
       // The rail only exists while the Time Machine is up, so its band is only
       // excluded then; the rest of the time the frame runs to the bezel.
       const bottomLimit = tmActive
@@ -441,8 +494,13 @@ export default function NodeLabels() {
         const gfs = i === selIdx && !tmActive ? SEL_GLOSS : 0;
         gfsA[i] = gfs;
         const h = labelBlockHeight(fs, gfs);
+        // The two-line block sits above the sphere or its drawn ring,
+        // whichever is larger this frame.
+        const edgeS = gfs > 0 && !tm
+          ? edgeR(i, (fdHome ? fdHome[i * 4 + 3] : nodeR)) * rc.height / (2 * nodeDist * tanHalfFov)
+          : screenR;
         let top = gfs > 0
-          ? sy - Math.max(screenR * 1.1, 3) - BLOCK_GAP - h
+          ? sy - Math.max(Math.max(screenR, edgeS) * 1.1, 3) - BLOCK_GAP - h
           : sy - Math.max(screenR * 1.1, 3) - 10;
         if (top < topLimit) {
           if (sy < topLimit) continue;
@@ -584,7 +642,7 @@ export default function NodeLabels() {
       const nodeOff = sceneRefs.nodeOffset;
       const offOk = !!(nodeOff && nodeOff.length >= n * 3);
       const tanHalfFov = Math.tan(Math.PI / 6);
-      const topLimit = storeState.uiRevealed ? HEADER_ZONE : PRE_HEADER_ZONE;
+      const topLimit = labelTopLimit(true, storeState.uiRevealed);
       const k = mob ? 'mob' : 'desk';
       const subject = sl.subject != null && sl.subject >= 0 && sl.subject < n ? sl.subject : -1;
       const pinned = Array.isArray(sl.pinned) ? sl.pinned : NO_PINS;
@@ -626,7 +684,10 @@ export default function NodeLabels() {
           ? Math.max(labelWidth(nameLen[i], fs), labelWidth(glossLen[i], gfs))
           : labelWidth(nameLen[i], fs);
         const h = labelBlockHeight(fs, gfs);
-        let top = sy - Math.max(screenR * 1.1, 3) - BLOCK_GAP - h;
+        // The subject's two lines sit above its sphere or its drawn ring,
+        // whichever is larger this frame.
+        const edgeS = role === 2 ? edgeR(i, nodeR) * rc.height / (2 * nodeDist * tanHalfFov) : screenR;
+        let top = sy - Math.max(Math.max(screenR, edgeS) * 1.1, 3) - BLOCK_GAP - h;
         if (top < topLimit) {
           if (sy < topLimit) continue;
           top = topLimit;
@@ -748,7 +809,7 @@ export default function NodeLabels() {
             <span className="lbl-name">{plainName(d)}</span>
             {/* The plain description, a second line shown by style only: under
               the selected name, and under a cinematic story's subject. */}
-            <span className="lbl-gloss" style={{ display: 'none', opacity: 0.85, fontWeight: 400 }}>{glossOf(d)}</span>
+            <span className="lbl-gloss" style={{ display: 'none', opacity: 0.85, fontWeight: 400, color: '#cbd5e1' }}>{glossOf(d)}</span>
           </div>
         ))}
       </div>
