@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { NAMES, BROWSER, parseGateArgs, selectSteps, gateOk, DEFAULT_STEP_MINUTES } from '../tools/gate.mjs';
 
 describe('the gate steps', () => {
@@ -52,5 +53,18 @@ describe('the gate steps', () => {
     expect(gateOk(all.slice(1))).toBe(false);
     expect(gateOk([])).toBe(false);
     expect(gateOk(all.map((r, i) => (i === 3 ? { ...r, pass: false } : r)))).toBe(false);
+  });
+
+  it('runs every task each wave script accepts but fps, and no other', () => {
+    // The scripts start a browser when imported, so their task tables are
+    // read from the source: the one `const tasks|TASKS = { ... };` line.
+    for (const wave of ['wave2', 'wave3', 'wave4']) {
+      const src = readFileSync(new URL(`../tools/verify-${wave}.mjs`, import.meta.url), 'utf8');
+      const m = /^const (?:tasks|TASKS) = \{([^}]*)\};$/m.exec(src);
+      expect(m, `the task table of verify-${wave}.mjs`).not.toBeNull();
+      const accepted = m[1].split(',').map((e) => e.split(':')[0].trim()).filter(Boolean);
+      const inGate = BROWSER.filter((b) => b[1] === `tools/verify-${wave}.mjs`).map((b) => b[2]);
+      expect([...inGate].sort()).toEqual(accepted.filter((t) => t !== 'fps').sort());
+    }
   });
 });

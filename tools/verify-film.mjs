@@ -1142,8 +1142,8 @@ for (const fn of [checkGroupFull, checkClickMid, checkDouble, checkHeld, checkPu
 }
 if (want('replay') && MOBILE) console.log('  (replay is a desktop check: the phone legend has no replay button)');
 writeFileSync(`${OUT}/${DEV}-results.json`, JSON.stringify(results, null, 1));
-console.log(`${failures ? 'FAIL' : 'PASS'}: ${results.length - failures} of ${results.length} passed (${DEV}, ${f((Date.now() - t0) / 1000, 0)} s)`);
 // A selection that checked nothing (on a phone, --only replay) is a usage
-// error, never a pass.
+// error, never a pass: the usage line, not a "0 of 0" summary.
 if (!results.length) { console.error(`verify-film: no check ran\n${usage}`); process.exit(2); }
+console.log(`${failures ? 'FAIL' : 'PASS'}: ${results.length - failures} of ${results.length} passed (${DEV}, ${f((Date.now() - t0) / 1000, 0)} s)`);
 process.exit(failures ? 1 : 0);

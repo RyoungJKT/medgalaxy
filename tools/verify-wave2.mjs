@@ -304,29 +304,86 @@ async function stairAndSweep() {
   log(`  first stair reached: ${sawStair}`);
   log(`  at the shot: ${JSON.stringify(inStair)} -> ${JSON.stringify(afterStair)}`);
 
-  // And the dwell itself, sampled rather than shot: 120 ms of a still year.
-  const dwells = await page.evaluate(() => new Promise((res) => {
-    const out = []; const t0 = performance.now(); let cur = null;
-    const tick = () => {
-      const t = performance.now() - t0;
-      const r = window.__tm.rate || 0;
-      const y = window.__tm.yearFloat;
-      if (r === 0 && Math.abs(y - Math.round(y)) < 1e-6) {
-        if (!cur) cur = { year: Math.round(y), t0: t };
-        cur.t1 = t;
-      } else if (cur) { out.push({ year: cur.year, ms: Math.round(cur.t1 - cur.t0) }); cur = null; }
-      if (t > 2600) { if (cur) out.push({ year: cur.year, ms: Math.round(cur.t1 - cur.t0) }); res(out); return; }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }));
-  log(`  measured dwells: ${JSON.stringify(dwells)}`);
   // The numeral's two states as the header names them: blurred and dimmed on
   // the sweep, crisp again at the first stair.
   const blurred = (n) => !!n.filter && n.filter.indexOf('blur') >= 0;
   log(`  ${ok(sawSweep && blurred(midSweep))} the sweep is reached and the numeral is blurred on it`);
   log(`  ${ok(sawStair && !blurred(inStair))} the first stair is reached and the numeral is crisp on it`);
-  log(`  ${ok(dwells.length > 0)} the staircase holds still years`);
+
+  // The staircase itself, from the site's own rule (TM_STAIR in
+  // src/utils/motion.js, the leg in buildTourTimeline): a stair is `travel`
+  // of motion and then a dwell of `year - travel` held on a whole year, and
+  // the leg ends in `sweepTail` stairs, the last of which lands on the pause
+  // year, so its dwell is the pause's hold and not a stair's. The leg is
+  // played a second time with no still taken in it: a screenshot stalls
+  // frames, which would bend a dwell this short.
+  const leg = await page.evaluate(async (red) => {
+    const tmMod = await import('/src/components/TimeMachine.jsx');
+    const dataMod = await import('/src/utils/timeMachineData.js');
+    const { TM_STAIR } = await import('/src/utils/motion.js');
+    const s = window._store.getState();
+    const data = dataMod.buildTimeMachineData(s.diseases);
+    const caps = tmMod.buildTourCaptions(s.diseases, s.idMap, data);
+    const tl = tmMod.buildTourTimeline(data, data.nYears - 1, red, tmMod.tourExtraHolds(caps));
+    // The leg out of pause 1 (the one window.__tour.seek(1) holds).
+    const k = tl.segs.findIndex((g) => g.kind === 'sweep' && g.from === tl.pauses[1].yearIdx);
+    if (k < 0) return { stair: TM_STAIR, mid: null };
+    let j = k + 1;
+    while (j < tl.segs.length && tl.segs[j].kind === 'stair') j++;
+    return { stair: TM_STAIR, from: tl.segs[k].from, mid: tl.segs[k].to, last: tl.segs[j - 1].to, stairs: j - k - 1 };
+  }, reduced);
+  if (leg.mid == null) { log(`  ${ok(false)} the tour's timeline has no sweep out of pause 1`); return; }
+  const ST = leg.stair;
+  const dwellMs = ST.year - ST.travel;
+  // Long enough for the pause's remaining hold (the same 12 s the sweep wait
+  // allows), the sweep, every stair and two more stair years of the pause.
+  const limitMs = 12000 + ST.sweep + (ST.sweepTail + 2) * ST.year;
+  await page.evaluate(() => window.__tour.seek(1));
+  await wait(900);
+  await page.evaluate(() => window.__tour.resume());
+  const rec = await page.evaluate((mid, last, holdMs, limitMs) => new Promise((res) => {
+    const out = [];
+    let cur = null, reached = false;
+    const t0 = performance.now();
+    const tick = () => {
+      const t = performance.now() - t0;
+      const y = window.__tm.yearFloat;
+      const r = window.__tm.rate || 0;
+      // From the frame the sweep lands on its last year.
+      if (!reached && y >= mid - 1e-6) reached = true;
+      if (reached) {
+        if (r === 0 && Math.abs(y - Math.round(y)) < 1e-6) {
+          if (!cur) cur = { year: Math.round(y), t0: t };
+          cur.t1 = t;
+          // The pause's hold has outlasted any stair's: stop.
+          if (cur.year === last && cur.t1 - cur.t0 >= holdMs) { out.push({ year: cur.year, ms: Math.round(cur.t1 - cur.t0) }); res({ out, reached, done: true }); return; }
+        } else if (cur) { out.push({ year: cur.year, ms: Math.round(cur.t1 - cur.t0) }); cur = null; }
+      }
+      if (t > limitMs) { if (cur) out.push({ year: cur.year, ms: Math.round(cur.t1 - cur.t0) }); res({ out, reached, done: false }); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), leg.mid, leg.last, 2 * ST.year, limitMs);
+  const stairs = rec.out.filter((d) => d.year > leg.mid && d.year < leg.last);
+  const pause = rec.out.find((d) => d.year === leg.last);
+  const stray = rec.out.filter((d) => d.year <= leg.mid || d.year > leg.last);
+  // Consecutive whole years, ending on the year before the pause.
+  const chain = stairs.every((d, k) => d.year === leg.last - stairs.length + k);
+  const want = ST.sweepTail - 1;
+  log(`  leg ${leg.from} -> ${leg.last} (year index): sweep to ${leg.mid}, then ${leg.stairs} stairs (TM_STAIR.sweepTail ${ST.sweepTail}); ` +
+      `the last lands on the pause, so ${want} stair dwells are expected`);
+  log(`  measured dwells: ${JSON.stringify(rec.out)}${rec.done ? '' : ` (window of ${limitMs} ms ended first)`}`);
+  log(`  ${ok(rec.reached && chain && stairs.length >= want && !stray.length)} ${stairs.length} stair dwells on consecutive years ` +
+      `${stairs.length ? `${stairs[0].year} to ${stairs[stairs.length - 1].year}` : '-'}, ending the year before the pause (at least ${want}: ` +
+      `the window may cut the first one short, never drop one); ${stray.length} dwells off the leg`);
+  const inner = stairs.slice(1, -1);
+  const lo = 0.5 * dwellMs, hi = 1.5 * dwellMs;
+  const off = inner.filter((d) => d.ms < lo || d.ms > hi);
+  log(`  ${ok(inner.length > 0 && !off.length)} every stair dwell but the first and last sampled lasts ${lo} to ${hi} ms ` +
+      `(half to one and a half times TM_STAIR.year - TM_STAIR.travel = ${dwellMs} ms; frames quantise it): ` +
+      `${inner.map((d) => `${d.year} ${d.ms} ms`).join(', ') || 'none'}`);
+  log(`  ${ok(!!pause && pause.ms >= 2 * ST.year)} the pause year ${leg.last} holds ${pause ? `${pause.ms} ms or more` : 'never'}, ` +
+      `longer than two stair years (${2 * ST.year} ms), and is not counted as a stair`);
 }
 
 // ── natural tour timing ──
