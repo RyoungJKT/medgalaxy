@@ -23,10 +23,21 @@ export function classify(s) {
 const pct = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
 
+// The cinematic stories the probe marks per frame: frames.mn is true while
+// one plays (window.__scene.story.on) and frames.sk says which, 'minute' or
+// 'edge'. A frame with mn true and no kind (an older probe, before the edge
+// existed) is the minute's. A kind written into mn itself is read too.
+export const STORY_PHASES = ['minute', 'edge'];
+const storyOf = (on, kind) => {
+  if (STORY_PHASES.includes(on)) return on;
+  if (on !== true) return null;
+  return STORY_PHASES.includes(kind) ? kind : 'minute';
+};
+
 // Replays the state log into segments [t0, t1, phase]. Rest (and selected,
 // deaths) begin 2 s after the last logged change. Returns the segments and a
-// per-frame phase function: the minute story wherever the probe saw it on,
-// else the phase in force at the frame's start time.
+// per-frame phase function: the cinematic story the probe saw playing (its
+// kind), else the phase in force at the frame's start time.
 function cut(raw) {
   const segs = [];
   const s = {};
@@ -41,23 +52,23 @@ function cut(raw) {
     if (ph && t1 > t0) segs.push([t0, t1, ph]);
   }
   const phaseAt = (t) => { for (const [a, b, p] of segs) if (t >= a && t < b) return p; return null; };
-  const frameIsMinute = (k) => !!(raw.frames.mn && raw.frames.mn[k]);
-  const framePhase = (k) => (frameIsMinute(k) ? 'minute' : phaseAt(raw.frames.t[k]));
-  return { segs, phaseAt, frameIsMinute, framePhase };
+  const storyAt = (k) => (raw.frames.mn ? storyOf(raw.frames.mn[k], raw.frames.sk ? raw.frames.sk[k] : null) : null);
+  const framePhase = (k) => storyAt(k) || phaseAt(raw.frames.t[k]);
+  return { segs, phaseAt, storyAt, framePhase };
 }
 
 export function cutPhases(raw, { phases = BASE_PHASES } = {}) {
-  const { segs, phaseAt, frameIsMinute, framePhase } = cut(raw);
+  const { segs, phaseAt, storyAt, framePhase } = cut(raw);
   const F = raw.frames;
   const rows = phases.map((name) => {
     const idx = [];
     for (let i = 0; i < F.t.length; i++) if (framePhase(i) === name) idx.push(i);
     const dt = idx.map((i) => F.dt[i]);
-    const span = name === 'minute'
+    const span = STORY_PHASES.includes(name)
       ? idx.reduce((n, i) => n + F.dt[i], 0)
       : segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0)
-        // time the minute story took out of this phase's segments
-        - F.t.reduce((n, t, i) => (frameIsMinute(i) && phaseAt(t) === name ? n + F.dt[i] : n), 0);
+        // time the cinematic stories took out of this phase's segments
+        - F.t.reduce((n, t, i) => (storyAt(i) && phaseAt(t) === name ? n + F.dt[i] : n), 0);
     let vp = [0, 0];
     for (const i of idx) if (F.vp[i][0] * F.vp[i][1] > vp[0] * vp[1]) vp = F.vp[i];
     // The composer's input buffer, read directly: the largest in the phase, and

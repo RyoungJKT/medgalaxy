@@ -13,7 +13,9 @@ export const PROBE = `(() => {
   const P = window.__probe = {
     t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
     cb: [],                                     // per frame: composer input buffer [w, h], or null
-    mn: [],                                     // per frame: window.__scene.story.on (the minute story)
+    mn: [],                                     // per frame: window.__scene.story.on (a cinematic story plays)
+    sk: [],                                     // per frame: which one, 'minute' or 'edge' (null when none)
+    kind: null,                                 // the story last started from its home button (data-mg-start)
     levels: [],                                 // [time, level] per change of __scene.load.level
     programs: [],                               // createProgram call times
     rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
@@ -26,6 +28,15 @@ export const PROBE = `(() => {
   const visNow = () => P.vis.push([performance.now(), document.visibilityState === 'visible' ? 'visible' : 'hidden']);
   visNow();
   document.addEventListener('visibilitychange', visNow);
+  // Which cinematic story plays: the home button that started it
+  // (data-mg-start="minute" or "edge"; a click, DOM or real, reaches this
+  // capture listener before the button's own handler). window.__scene.story.on
+  // says that one plays; this says which, with no per-frame read of the page.
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-mg-start]') : null;
+    const k = b ? b.getAttribute('data-mg-start') : null;
+    if (k === 'minute' || k === 'edge') P.kind = k;
+  }, true);
   for (const type of ['pointerdown', 'keydown', 'wheel']) {
     window.addEventListener(type, (e) => P.input.push([performance.now(), e.type]), { capture: true, passive: true });
   }
@@ -85,7 +96,7 @@ export const PROBE = `(() => {
   window.requestAnimationFrame = (cb) => raf((t) => {
     if (t !== lastT) {
       if (lastT) { P.t.push(lastT); P.dt.push(t - lastT); P.js.push(frameJs); P.draws.push(draws); P.vp.push(vpMax); P.cb.push(readScene());
-        const sc = window.__scene; P.mn.push(!!(sc && sc.story && sc.story.on)); }
+        const sc = window.__scene; const on = !!(sc && sc.story && sc.story.on); P.mn.push(on); P.sk.push(on ? (P.kind || 'minute') : null); }
       lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
       if (!P.hooked) hook();
     }

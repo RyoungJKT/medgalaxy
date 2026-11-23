@@ -1,6 +1,7 @@
 // tools/gate.mjs
 // One command for the whole gate: the unit suite, every browser check, then
-// the build and its size check. Steps run strictly one at a time.
+// the build and its size check. Steps run strictly one at a time: 26 in all
+// (the suite, 24 browser steps, the build); --list prints their names.
 //
 //   node tools/gate.mjs [--port 5293] [--only a,b] [--skip-build] [--list]
 //
@@ -24,6 +25,10 @@ const MAX_GZIP = 277000;
 const BROWSER = [
   ['minute-desktop', 'tools/verify-minute.mjs'],
   ['minute-mobile', 'tools/verify-minute.mjs', '--mobile'],
+  // The size at which the finale's names once failed (the band follows the frame).
+  ['minute-720', 'tools/verify-minute.mjs', '--size', '1280x720', '--only', 'names'],
+  ['edge-desktop', 'tools/verify-edge.mjs'],
+  ['edge-mobile', 'tools/verify-edge.mjs', '--mobile'],
   ['stories', 'tools/verify-stories.mjs'],
   ['film-desktop', 'tools/verify-film.mjs'],
   ['film-mobile', 'tools/verify-film.mjs', '--mobile'],

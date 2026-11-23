@@ -20,7 +20,11 @@
 //   deaths-select:ID  home with the size toggle on mortality, +2 s, then the
 //               disease with this id selected, +2.5 s
 //   minute:SEC  home, then the "One minute" story held at SEC on its own clock
-//               through window.__minute.seek(SEC) (the seek starts the story)
+//               through window.__minute.seek(SEC) (the seek starts the story).
+//               SEC counts from the story's start, its teaching prologue
+//               (MINUTE.PRE) included: the story's clock reads 0:00 at PRE.
+//   edge:SEC    home, then "To the edge" held at SEC on its own clock through
+//               window.__minute.seek(SEC, 12, 'edge')
 //   story:ID:STEP  home, then story ID (researched, killers, forgotten, silent,
 //               richpoor, mismatch) shown at step STEP (0 based) through
 //               window.__story, self-advance held (hold()), the still taken
@@ -65,7 +69,7 @@ const dprArg = get('--dpr');
 const base = get('--url') || process.env.MG_URL;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|select:ID|deaths-select:ID|minute:SEC|story:ID:STEP|tour:PAUSE> --out <png> [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion] [--returning]';
+const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|select:ID|deaths-select:ID|minute:SEC|edge:SEC|story:ID:STEP|tour:PAUSE> --out <png> [--mobile] [--url U] [--query "k=v&k=v"] [--size WxH] [--dpr N] [--reduced-motion] [--returning]';
 {
   const VALUE = new Set(['--at', '--out', '--url', '--query', '--size', '--dpr']);
   const FLAG = new Set(['--mobile', '--reduced-motion', '--returning']);
@@ -77,7 +81,7 @@ const usage = 'usage: node tools/shot.mjs --at <title:SEC|film:SEC|home|deaths|s
 if (!at || !outArg) { console.error(usage); process.exit(2); }
 if (!base) { console.error('shot: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).'); process.exit(2); }
 let filmSec = null, titleSec = null, selectId = null, deathsFirst = false;
-let minuteSec = null, storyAt = null, tourPause = null;
+let minuteSec = null, storyAt = null, tourPause = null, storyKind = 'minute';
 if (at.startsWith('title:')) {
   titleSec = Number(at.slice(6));
   if (!at.slice(6) || !Number.isFinite(titleSec) || titleSec < 0) { console.error(`bad title time: ${at}`); process.exit(2); }
@@ -94,6 +98,10 @@ if (at.startsWith('title:')) {
 } else if (at.startsWith('minute:')) {
   minuteSec = Number(at.slice(7));
   if (!at.slice(7) || !Number.isFinite(minuteSec) || minuteSec < 0) { console.error(`bad minute time: ${at}`); process.exit(2); }
+} else if (at.startsWith('edge:')) {
+  minuteSec = Number(at.slice(5));
+  storyKind = 'edge';
+  if (!at.slice(5) || !Number.isFinite(minuteSec) || minuteSec < 0) { console.error(`bad edge time: ${at}`); process.exit(2); }
 } else if (at.startsWith('story:')) {
   const m = /^story:([a-z-]+):(\d+)$/.exec(at);
   if (!m) { console.error(`bad story moment (story:ID:STEP): ${at}`); process.exit(2); }
@@ -251,12 +259,12 @@ try {
     }
     if (minuteSec != null) {
       await page.waitForFunction('window.__minute !== undefined', { timeout: 20000 });
-      await page.evaluate((t) => window.__minute.seek(t), minuteSec);
+      await page.evaluate((t, kind) => window.__minute.seek(t, 12, kind), minuteSec, storyKind);
       await wait(1200);
-      // The seek must have landed: the story's clock held at exactly this time.
-      const st = await page.evaluate(() => { const s = window.__minute && window.__minute.state(); return s ? { t: s.t, act: s.act } : null; });
-      if (!st || st.t == null || Math.abs(st.t - minuteSec) > 1e-6) {
-        throw new Error(`minute not held at ${minuteSec} s: __minute.state() reports ${JSON.stringify(st)}`);
+      // The seek must have landed: the named story's clock held at exactly this time.
+      const st = await page.evaluate(() => { const s = window.__minute && window.__minute.state(); return s ? { t: s.t, act: s.act, kind: s.kind } : null; });
+      if (!st || st.t == null || Math.abs(st.t - minuteSec) > 1e-6 || st.kind !== storyKind) {
+        throw new Error(`${storyKind} not held at ${minuteSec} s: __minute.state() reports ${JSON.stringify(st)}`);
       }
     }
     if (storyAt != null) {

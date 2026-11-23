@@ -174,8 +174,16 @@ describe('lanAddresses and altNames', () => {
 });
 
 describe('MUST', () => {
-  it('is every base phase plus selected, deaths and minute', () => {
-    expect(MUST).toEqual([...BASE_PHASES, 'selected', 'deaths', 'minute']);
+  it('is every base phase plus selected, deaths, minute and edge', () => {
+    expect(MUST).toEqual([...BASE_PHASES, 'selected', 'deaths', 'minute', 'edge']);
+  });
+  it('is the overlay\'s own list too, and the overlay runs the edge step after the minute', () => {
+    const src = readFileSync(resolve(__dirname, '../tools/m1/overlay.mjs'), 'utf8');
+    const m = /const MUST = \[\.\.\.BASE_PHASES, ([^\]]*)\];/.exec(src);
+    expect(m).not.toBe(null);
+    expect(m[1].split(',').map((s) => s.trim().replace(/'/g, ''))).toEqual(['selected', 'deaths', 'minute', 'edge']);
+    const steps = /const ALL_STEPS = \[([^\]]*)\];/.exec(src);
+    expect(steps[1].split(',').map((s) => s.trim().replace(/'/g, ''))).toEqual(['film', 'home', 'tour', 'selected', 'deaths', 'minute', 'edge']);
   });
 });
 

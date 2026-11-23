@@ -542,6 +542,10 @@ async function names(page) {
     if (!s.shown.some((x) => x.i === i)) late.push({ k, i, t });
   }
   // A name not on screen at its moment must be by the end of the finale.
+  // Without this allowance the check passed on desktop and phone, but at 1280
+  // by 720 it failed in one run of two (plan 6, task 6: Norovirus at its pin
+  // time, while the camera still eases in, and Traumatic Brain Injury at its
+  // own), so it stays.
   const never = late.filter(({ k, i }) => !samples.slice(k + 1).some((s) => s.shown.some((x) => x.i === i)));
   check('names finale: each lit disease is pinned as it lights and named on screen', !finBad.length && !never.length,
     [...finBad, ...late.map(({ i, t }) => `${vm.names[i]} not on screen at ${t} s${never.some((x) => x.i === i) ? ', nor later in the finale' : ', on screen later'}`)].join('; ')

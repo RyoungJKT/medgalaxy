@@ -7,7 +7,7 @@
 //
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
 //     [--url U] [--standin] [--label L] [--seconds N] [--start-tour] [--free] [--uncapped]
-//     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N] [--minute]
+//     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N] [--minute] [--edge]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
@@ -41,11 +41,21 @@
 // --minute    after everything else (the selection cleared and the size mode
 //             set back to papers first, then 2 s to settle), press "Play one
 //             minute" on the home band (a DOM click on the button, not an
-//             input event) and record the whole story; reported as an extra
+//             input event) and record the whole story, its teaching prologue
+//             (before the story's clock starts) included; reported as an extra
 //             phase, `minute`: every frame drawn while window.__scene.story.on
-//             is true (read per frame by the probe, so it works on the built
-//             site). The run waits up to 120 s for the story to end, then 2 s.
-//             Exits 1 when the minute phase has no frame.
+//             is true after that press (read per frame by the probe, so it
+//             works on the built site; the probe tells the two stories apart
+//             by the home button that started each). The run waits up to 120 s
+//             for the story to end, then 2 s. Exits 1 when the minute phase
+//             has no frame.
+// --edge      after everything else (after the minute when --minute is given,
+//             home first in the same way), press "Fly to the edge" on the
+//             home band (a DOM click on [data-mg-start="edge"]) and record the
+//             whole story; reported as an extra phase, `edge`, cut as `minute`
+//             is: every frame drawn while window.__scene.story.on is true
+//             after that press. The run waits up to 120 s for the story to
+//             end, then 2 s. Exits 1 when the edge phase has no frame.
 //
 // Each row also reports the effect chain's render target, read directly from
 // window.__scene.composer.inputBuffer (the largest seen in the phase; "none"
@@ -65,6 +75,7 @@
 //   tour      only with --start-tour
 //   rest, selected, deaths  as before
 //   minute    only with --minute (it takes precedence over rest and deaths)
+//   edge      only with --edge (the same)
 //
 // Exits 1 when the store was never hooked or any of assembly, beat1, beat2,
 // hold or beat3 recorded no frame: such a run did not measure the opening. Exits 3 when
@@ -96,6 +107,7 @@ const selectSeconds = Number(get('--select-seconds') || 12);
 const deathsSeconds = args.includes('--deaths-seconds') ? Number(get('--deaths-seconds')) : null;
 const queryArg = get('--query');
 const minute = args.includes('--minute');
+const edge = args.includes('--edge');
 const label = get('--label') || `${standin ? 'standin' : 'normal'}${uncapped ? '-uncapped' : ''}`;
 const base = get('--url') || process.env.MG_URL;
 if (!base) {
@@ -242,13 +254,32 @@ try {
     await wait(2000);
   }
 
+  let tEdge = null;
+  if (edge) {
+    await page.evaluate(() => { const s = window._store.getState(); if (s.selectedNode) s.deselect(); if (s.sizeMode !== 'papers') s.setSizeMode('papers'); });
+    await page.waitForFunction('window._store.getState().overtureDone && window._store.getState().tmPhase === "idle" && !window._store.getState().storyActive', { timeout: 180000, polling: 250 });
+    // The band is back once any story before it has gone home.
+    await page.waitForFunction('!(window.__scene.story && window.__scene.story.on) && !!document.querySelector(\'[data-mg-start="edge"]\')', { timeout: 20000, polling: 100 });
+    await wait(2000);
+    tEdge = await page.evaluate(() => {
+      const b = document.querySelector('[data-mg-start="edge"]');
+      if (!b) return null;
+      b.click();
+      return performance.now();
+    });
+    if (tEdge == null) throw new Error('no "Fly to the edge" button on home');
+    await page.waitForFunction('window.__scene.story && window.__scene.story.on', { timeout: 10000, polling: 16 });
+    await page.waitForFunction('!window.__scene.story.on', { timeout: 120000, polling: 100 });
+    await wait(2000);
+  }
+
   raw = await page.evaluate(() => {
     const P = window.__probe;
     const sc = window.__scene || {};
     const cv = sc.canvasElement || P.canvas;
     const plain = (o) => { try { return o == null ? null : JSON.parse(JSON.stringify(o)); } catch { return String(o); } };
     return {
-      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb, mn: P.mn },
+      frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb, mn: P.mn, sk: P.sk },
       levels: P.levels,
       programs: P.programs, rb: P.rb, log: P.log, maxSamples: P.maxSamples, hooked: P.hooked,
       vis: P.vis, input: P.input, secure: P.secure,
@@ -263,12 +294,13 @@ try {
   raw.tSelect = tSelect;
   raw.tDeaths = tDeaths;
   raw.tMinute = tMinute;
+  raw.tEdge = tEdge;
 } finally {
   await browser.close();
 }
 
 // ── phases, from the logged state (tools/lib/perf-phases.mjs) ─────────────
-const PHASES = [...BASE_PHASES, ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : []), ...(minute ? ['minute'] : [])];
+const PHASES = [...BASE_PHASES, ...(selectId ? ['selected'] : []), ...(deathsSeconds ? ['deaths'] : []), ...(minute ? ['minute'] : []), ...(edge ? ['edge'] : [])];
 const { rows, segs, unclassified, levelSteps } = cutPhases(raw, { phases: PHASES });
 const flags = runFlags(raw, rows);
 
@@ -293,7 +325,7 @@ mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, `${label}.json`);
 writeFileSync(out, JSON.stringify({
   label, url: target.href, viewport: VIEW, seconds, startTour, standin, free, uncapped,
-  select: selectId, selectSeconds: selectId ? selectSeconds : null, deathsSeconds, minute, query: queryArg,
+  select: selectId, selectSeconds: selectId ? selectSeconds : null, deathsSeconds, minute, edge, query: queryArg,
   rows, flags, levelSteps: steps, levelLog: levelSteps, segments: segs, errors, navigationsAfterFirstLoad: Math.max(0, navigations - 1), ...raw,
 }));
 console.log(`raw result: ${out}`);
@@ -310,6 +342,10 @@ if (!raw.hooked) {
 }
 if (minute && !rows.find((r) => r.phase === 'minute').frames) {
   console.error('perf-standin: FAILED: --minute was asked for and the minute phase recorded no frame.');
+  process.exit(1);
+}
+if (edge && !rows.find((r) => r.phase === 'edge').frames) {
+  console.error('perf-standin: FAILED: --edge was asked for and the edge phase recorded no frame.');
   process.exit(1);
 }
 if (empty.length) {

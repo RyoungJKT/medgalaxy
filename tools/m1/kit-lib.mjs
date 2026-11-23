@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs';
 import { BASE_PHASES } from '../lib/perf-phases.mjs';
 
 // Every phase the M1 run must give frames for.
-export const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute'];
+export const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute', 'edge'];
 
 export const FLOOR = 55;
 const PROBE_MARK = 'data-m1-probe';
@@ -107,7 +107,13 @@ export function altNames(addresses, hostname) {
   return names.join(',');
 }
 
-// What the kit prints for the tester, one entry per line.
+// What the kit prints for the tester, one entry per line. The run's length,
+// from the steps the overlay takes after the click (tools/m1/overlay.mjs):
+// the film (25 s), 15 s of home, the tour (about 35 s, its exit and 3 s),
+// a selected disease (12 s and the camera's return), the deaths view (16 s),
+// "One minute" (about 94 s with its prologue, its glide home and 2 s) and
+// "To the edge" (about 79 s, its glide home and 2 s): about 5 minutes. The
+// stories' lengths follow the data, so the sentence rounds.
 export function testerSteps(address) {
   return [
     'Open this address on the M1 MacBook:',
@@ -117,7 +123,7 @@ export function testerSteps(address) {
     '1. Plug in the charger. Turn Low Power Mode off (System Settings, Battery). In Chrome turn Energy Saver off (Settings, Performance). Close other apps and tabs.',
     '2. Open the address above in Chrome. The browser warns about the certificate, which this Mac made for this one test: choose Advanced, then Proceed. In Safari choose Show Details, then "visit this website"; Safari asks for that Mac\'s password to remember the certificate.',
     '3. Make the window fill the screen. Wait until the small panel at the top left says Ready, then click the title once.',
-    '4. Hands off the mouse and keyboard until the panel says Done. It takes about 4 minutes.',
+    '4. Hands off the mouse and keyboard until the panel says Done. It takes about 5 minutes.',
     '5. Do the same in Safari.',
     'The results arrive on this Mac by themselves. Afterwards the certificate can be removed on the M1 in Keychain Access: search for "MedGalaxy M1 kit".',
   ];

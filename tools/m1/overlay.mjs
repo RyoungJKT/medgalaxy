@@ -3,8 +3,8 @@
 // and put into the built page after the probe (tools/lib/perf-probe.mjs).
 // It shows a small panel under the frame readout and, after the tester's one
 // click on the title, drives the measured run: the film, 15 s of home, the
-// tour, a selected disease, the deaths view and "Play one minute", the same
-// order and waits as tools/perf-standin.mjs. Then it cuts the phases, shows
+// tour, a selected disease, the deaths view, "Play one minute" and "Fly to
+// the edge", the same order and waits as tools/perf-standin.mjs. Then it cuts the phases, shows
 // them and sends the result to the Mac that serves the page.
 //
 // It must not cost frames: no DOM write per frame (the panel's text changes
@@ -15,17 +15,17 @@
 // Address flags (read by this file only):
 //   m1auto=1      click the title by itself 3 s after it is up (checks only)
 //   m1steps=a,b   run only these steps (film, home, tour, selected, deaths,
-//                 minute), in their fixed order (checks only)
+//                 minute, edge), in their fixed order (checks only)
 //   m1fail=step   that step is run and its wait fails at once, so the error
 //                 path can be checked (checks only)
 import { BASE_PHASES, cutPhases, runFlags } from './perf-phases.mjs';
 
-const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute'];
+const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute', 'edge'];
 const FLOOR = 55;
-const ALL_STEPS = ['film', 'home', 'tour', 'selected', 'deaths', 'minute'];
+const ALL_STEPS = ['film', 'home', 'tour', 'selected', 'deaths', 'minute', 'edge'];
 const LABEL = {
   film: 'the opening film', home: 'home', tour: 'the Time Machine tour',
-  selected: 'a selected disease (Sepsis)', deaths: 'the deaths view', minute: 'One minute',
+  selected: 'a selected disease (Sepsis)', deaths: 'the deaths view', minute: 'One minute', edge: 'To the edge',
 };
 const q = new URLSearchParams(location.search);
 const AUTO = q.get('m1auto') === '1';
@@ -245,7 +245,23 @@ async function begin() {
     if (!b) throw new Error('no "Play one minute" button on home');
     b.click();
     await poll(() => window.__scene.story && window.__scene.story.on, 50, 10000, 'One minute starting');
+    // The story with its prologue is about 94 s; 150 s leaves room.
     await poll(() => !window.__scene.story.on, 250, 150000, 'the end of One minute');
+    await wait(2000);
+  }
+  if (STEPS.includes('edge')) {
+    running('edge');
+    const s0 = S();
+    if (s0.selectedNode) s0.deselect();
+    if (s0.sizeMode !== 'papers') s0.setSizeMode('papers');
+    await when((s) => s.overtureDone && s.tmPhase === 'idle' && !s.storyActive, 180000, 'home');
+    // The home band comes back once the minute's glide home has ended. The
+    // button is found by its role (data-mg-start), not by its words.
+    await poll(() => !(window.__scene.story && window.__scene.story.on) && !!document.querySelector('[data-mg-start="edge"]'), 100, 20000, 'the "Fly to the edge" button on home');
+    document.querySelector('[data-mg-start="edge"]').click();
+    await poll(() => window.__scene.story && window.__scene.story.on, 50, 10000, 'To the edge starting');
+    // The story is about 74 s; 150 s leaves room.
+    await poll(() => !window.__scene.story.on, 250, 150000, 'the end of To the edge');
     await wait(2000);
   }
   steps.done = now();
@@ -314,7 +330,7 @@ async function finish(error = null) {
   const arr = (a) => (Array.isArray(a) ? a.slice() : []);
   // Copies, so nothing that happens after the run (the Copy click) reaches them.
   const raw = {
-    frames: { t: arr(P.t), dt: arr(P.dt), js: arr(P.js), draws: arr(P.draws), vp: arr(P.vp), cb: arr(P.cb), mn: arr(P.mn) },
+    frames: { t: arr(P.t), dt: arr(P.dt), js: arr(P.js), draws: arr(P.draws), vp: arr(P.vp), cb: arr(P.cb), mn: arr(P.mn), sk: arr(P.sk) },
     levels: arr(P.levels), programs: arr(P.programs), rb: arr(P.rb), log: arr(P.log),
     vis: arr(P.vis), input: arr(P.input), secure: P.secure, maxSamples: P.maxSamples, hooked: P.hooked,
     tClick, end,

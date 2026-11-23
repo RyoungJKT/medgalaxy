@@ -33,8 +33,10 @@
 //   in the Mortality view, a cancelled supernova left at 'complete', and the
 //   Time Machine opened by hand and scrubbed across 2019 to 2021 both ways
 //   (by the rail's own target year, then by the arrow keys), and the "One
-//   minute" story held at 10, 25, 40 and 55 s by window.__minute.seek, then
-//   released with Escape. Store actions are
+//   minute" story held at 10, 25, 40 and 55 s of its own clock (story time
+//   PRE plus those, PRE being its teaching prologue, read from the page:
+//   window.__minute.state().pre) by window.__minute.seek, then released with
+//   Escape. Store actions are
 //   used where a pointer path is awkward; each state's line says how it was
 //   driven. Fails (exit 4) on any frame the gate rests with a peak of 0.1 or
 //   more; prints per state the largest peak while resting and while awake.
@@ -245,11 +247,19 @@ async function runStates() {
     await label('time machine closed', 'store stopTimeMachine()');
     await act(() => window._store.getState().stopTimeMachine()); await wait(3500);
 
-    // The "One minute" story, held at four times through window.__minute.seek
-    // (the seek starts it), then released with Escape as a visitor does.
+    // The "One minute" story, held at four times of its clock through
+    // window.__minute.seek (the seek starts it; its times count from the
+    // story's start, so each is PRE, the prologue's length, plus the clock's
+    // seconds), then released with Escape as a visitor does.
     await page.waitForFunction('window.__minute !== undefined', { timeout: 10000 });
-    for (const t of [10, 25, 40, 55]) {
-      await label(`minute ${t} s`, `window.__minute.seek(${t}), held 2.5 s`);
+    // PRE is read once the minute is the story the engine holds (the seek to
+    // 0 starts it): state().pre is the playing story's.
+    await label('minute 0 s', 'window.__minute.seek(0), to read PRE');
+    const pre = await act(async () => { await window.__minute.seek(0, 2); const s = window.__minute.state(); return s.kind === 'minute' ? s.pre : null; });
+    if (!Number.isFinite(pre)) throw new Error(`the minute's PRE could not be read (window.__minute.state().pre is ${pre})`);
+    for (const c of [10, 25, 40, 55]) {
+      const t = +(pre + c).toFixed(2);
+      await label(`minute ${c} s`, `window.__minute.seek(${t}) (PRE ${pre} + ${c}), held 2.5 s`);
       await act((x) => window.__minute.seek(x), t); await wait(2500);
     }
     await label('minute released', 'Escape, then until sceneRefs.story.on is false');

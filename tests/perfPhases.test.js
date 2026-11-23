@@ -10,6 +10,7 @@ const frames = (from, to, step, extra = {}) => {
   for (let t = from; t + step <= to + 1e-9; t += step) {
     F.t.push(t); F.dt.push(step); F.js.push(1); F.draws.push(5); F.vp.push([100, 50]); F.cb.push(null);
     F.mn.push(extra.mn ? extra.mn(t) : false);
+    if (extra.sk) (F.sk || (F.sk = [])).push(extra.sk(t));
   }
   return F;
 };
@@ -75,6 +76,35 @@ describe('cutPhases', () => {
     expect(row(res, 'minute').seconds).toBeCloseTo(2, 6);
     expect(row(res, 'rest').frames).toBe(300);
     expect(row(res, 'rest').seconds).toBeCloseTo(3, 6);
+  });
+  // The probe marks each frame with whether a cinematic story plays (mn) and
+  // which one (sk: 'minute' or 'edge'); an older probe wrote mn alone, which
+  // was always the minute.
+  const on = (t) => (t >= 5000 && t < 6000) || (t >= 7000 && t < 9500);
+  const kind = (t) => (t >= 5000 && t < 6000 ? 'minute' : t >= 7000 && t < 9500 ? 'edge' : null);
+  it('takes frames marked edge out of their phase and into edge, apart from minute', () => {
+    const res = cutPhases(base({ log, frames: frames(0, 10000, 10, { mn: on, sk: kind }) }), { phases: [...ALL, 'edge'] });
+    expect(row(res, 'minute').frames).toBe(100);
+    expect(row(res, 'minute').seconds).toBeCloseTo(1, 6);
+    expect(row(res, 'edge').frames).toBe(250);
+    expect(row(res, 'edge').seconds).toBeCloseTo(2.5, 6);
+    expect(row(res, 'rest').frames).toBe(150);
+    expect(row(res, 'rest').seconds).toBeCloseTo(1.5, 6);
+    expect(res.unclassified).toBe(200);
+  });
+  it('reads the kind written into mn itself the same way', () => {
+    const res = cutPhases(base({ log, frames: frames(0, 10000, 10, { mn: (t) => kind(t) || false }) }), { phases: [...ALL, 'edge'] });
+    expect(row(res, 'minute').frames).toBe(100);
+    expect(row(res, 'edge').frames).toBe(250);
+  });
+  it('a frame with no story on is never a story frame, whatever its kind reads', () => {
+    const res = cutPhases(base({ log, frames: frames(0, 10000, 10, { mn: () => false, sk: () => 'edge' }) }), { phases: [...ALL, 'edge'] });
+    expect(row(res, 'edge').frames).toBe(0);
+  });
+  it('reads a frame marked true (an older probe) as the minute', () => {
+    const res = cutPhases(base({ log, frames: frames(0, 10000, 10, { mn: (t) => t >= 6000 && t < 8000 }) }), { phases: [...ALL, 'edge'] });
+    expect(row(res, 'minute').frames).toBe(200);
+    expect(row(res, 'edge').frames).toBe(0);
   });
   it('reports only the phases asked for, BASE_PHASES by default', () => {
     expect(cutPhases(base({ log })).rows.map((r) => r.phase)).toEqual(BASE_PHASES);

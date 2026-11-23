@@ -3,18 +3,20 @@
 // (home at once): 2 s of home, the start, the whole run, and 3 s after it
 // ends. Writes an H.264 mp4 (yuv420p, 30 fps).
 //
-//   node tools/with-server.mjs --port 5328 -- tools/record-story.mjs --story <minute|tour|ID> --out <mp4>
+//   node tools/with-server.mjs --port 5328 -- tools/record-story.mjs --story <minute|edge|tour|ID> --out <mp4>
 //     [--mobile] [--reduced-motion]
 //
 //   minute   "Play one minute" on the home band; ends when useMinute.active
 //            goes back to false
+//   edge     "Fly to the edge" on the home band (the button
+//            [data-mg-start="edge"]); ends the same way
 //   tour     "Play 1990 to 2024" on the home band; ends when tmPhase is back
 //            to 'idle' and the tour's exit has finished
 //   ID       one of the six stories (researched, killers, forgotten, silent,
 //            richpoor, mismatch) through window.__story.start(ID); ends when
 //            storyActive is null and the story row is back
 //
-// Runs on the dev server: the end of the minute is read from the page's own
+// Runs on the dev server: the end of either cinematic story is read from the page's own
 // store module (/src/minuteStore.js), imported through Vite.
 //
 // The recorder is record-opening.mjs's: Chrome's screencast, each frame saved
@@ -33,7 +35,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const FFMPEG = existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg';
 const FFPROBE = existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe';
 const STORIES = ['researched', 'killers', 'forgotten', 'silent', 'richpoor', 'mismatch'];
-const usage = `usage: node tools/record-story.mjs --story <minute|tour|${STORIES.join('|')}> --out <mp4> [--mobile] [--reduced-motion]`;
+const usage = `usage: node tools/record-story.mjs --story <minute|edge|tour|${STORIES.join('|')}> --out <mp4> [--mobile] [--reduced-motion]`;
 const args = process.argv.slice(2);
 const VALUE = new Set(['--out', '--story']);
 const FLAG = new Set(['--mobile', '--reduced-motion']);
@@ -45,7 +47,7 @@ const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : nu
 const outArg = get('--out');
 const story = get('--story');
 if (!outArg || !/\.mp4$/i.test(outArg) || !story) { console.error(usage); process.exit(2); }
-if (story !== 'minute' && story !== 'tour' && !STORIES.includes(story)) { console.error(`unknown story: ${story}\n${usage}`); process.exit(2); }
+if (story !== 'minute' && story !== 'edge' && story !== 'tour' && !STORIES.includes(story)) { console.error(`unknown story: ${story}\n${usage}`); process.exit(2); }
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced-motion');
 const BASE = process.env.MG_URL;
@@ -101,7 +103,7 @@ try {
       const r = window.__rec;
       const s = window._store.getState();
       let on;
-      if (story === 'minute') on = !!window.__recMinute.getState().active;
+      if (story === 'minute' || story === 'edge') on = !!window.__recMinute.getState().active && window.__recMinute.getState().kind === story;
       else if (story === 'tour') on = s.tmPhase !== 'idle' || !!(window.__scene.tm && (window.__scene.tm.active || window.__scene.tm.exit));
       else on = s.storyActive === story || !s.storyVisible;
       if (on && !r.seen) { r.seen = true; if (r.startAt == null) r.startAt = performance.now(); }
@@ -129,7 +131,15 @@ try {
   await wait(2000);
 
   // The start, the way a visitor starts it.
-  if (story === 'minute' || story === 'tour') {
+  if (story === 'edge') {
+    const ok = await page.evaluate(() => {
+      const b = document.querySelector('[data-mg-start="edge"]');
+      if (!b) return false;
+      b.click();
+      return true;
+    });
+    if (!ok) throw new Error('no "Fly to the edge" button ([data-mg-start="edge"]) on home');
+  } else if (story === 'minute' || story === 'tour') {
     const label = story === 'minute' ? 'Play one minute' : 'Play 1990 to 2024';
     const ok = await page.evaluate((label) => {
       const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes(label));
