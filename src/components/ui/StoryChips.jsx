@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import useStore from '../../store';
 import { isMob } from '../../utils/helpers';
+import { markStarter } from '../../utils/returnFocus';
 
 const chips = [
   { id: 'researched', label: 'Most Researched' },
@@ -106,7 +107,8 @@ export default function StoryChips({ mob = isMob() }) {
       {chips.map((c, i) => (
         <button
           key={c.id}
-          onClick={() => fireChip(c.id)}
+          data-mg-start={`story:${c.id}`}
+          onClick={() => { markStarter(`story:${c.id}`); fireChip(c.id); }}
           title={`Press ${i + 1}`}
           style={btn}
           onMouseEnter={hIn}

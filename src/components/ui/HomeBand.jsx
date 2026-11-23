@@ -6,6 +6,7 @@ import { DUR, EASE } from '../../utils/motion';
 import { buildTimeMachineData } from '../../utils/timeMachineData';
 import { buildTourTimeline } from '../TimeMachine';
 import StoryChips from './StoryChips';
+import { markStarter, clearStarter, restoreStarter } from '../../utils/returnFocus';
 
 // Home's bottom band: the page's two primary actions (the Time Machine's
 // self-playing tour and the "One minute" story), then the story row under its
@@ -54,11 +55,12 @@ const primaryStyle = {
   transition: `background ${DUR.fast}ms ${EASE.ui}, border-color ${DUR.fast}ms ${EASE.ui}`,
 };
 
-function Primary({ copy, onClick, mob }) {
+function Primary({ copy, onClick, mob, start }) {
   return (
     <button
       className="home-band-primary"
-      onClick={onClick}
+      data-mg-start={start}
+      onClick={() => { markStarter(start); if (onClick() === false) clearStarter(); }}
       style={{ ...primaryStyle, padding: mob ? '5px 12px' : '9px 22px', width: mob ? '100%' : undefined }}
     >
       <span style={{ fontSize: mob ? 13 : 14, fontWeight: 600, lineHeight: 1.2 }}>{copy.label}</span>
@@ -80,6 +82,9 @@ export default function HomeBand() {
     if (ro.current) { ro.current.disconnect(); ro.current = null; }
     // The band left: no stale top edge for the hint chips to sit on.
     if (!el) { document.documentElement.style.removeProperty(BAND_VAR); return; }
+    // Back after a story, the tour or the minute: focus to the control that
+    // started it, when focus fell to the body meanwhile (returnFocus.js).
+    restoreStarter(el);
     if (typeof ResizeObserver === 'undefined') return;
     const write = () => document.documentElement.style.setProperty(BAND_VAR, `${Math.round(el.offsetHeight + bottom)}px`);
     write();
@@ -109,8 +114,8 @@ export default function HomeBand() {
         display: 'flex', flexDirection: mob ? 'column' : 'row', gap: mob ? 6 : 12,
         width: mob ? '100%' : undefined,
       }}>
-        <Primary copy={copy.tour} onClick={playTour} mob={mob} />
-        <Primary copy={copy.minute} onClick={playMinute} mob={mob} />
+        <Primary copy={copy.tour} onClick={playTour} mob={mob} start="tour" />
+        <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" />
       </div>
       <div style={{
         fontSize: mob ? 9 : 10, color: '#94a3b8', letterSpacing: '0.08em',

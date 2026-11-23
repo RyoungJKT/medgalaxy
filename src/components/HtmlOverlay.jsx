@@ -34,7 +34,7 @@ import FpsMeter from './ui/FpsMeter';
 // back in when the story ends, over DUR.slow, and cannot be reached while it
 // is out (inert). The home band unmounts itself when the story starts, so a
 // copy of it, taken on the same store change before React removes it, fades
-// out with the rest.
+// out with the rest; so does a copy of the hint chips above it.
 function useMinuteChrome(ref) {
   useEffect(() => {
     const apply = (on) => {
@@ -43,12 +43,29 @@ function useMinuteChrome(ref) {
       el.style.opacity = on ? '0' : '';
       el.inert = !!on;
       if (on) {
-        const band = el.querySelector('.home-band');
-        if (band) {
-          const copy = band.cloneNode(true);
+        // The band and the hint chips above it (outside the chrome, beside
+        // it in the overlay) both unmount on this change; their copies fade
+        // inside the chrome. The chips sit on the band's published top edge,
+        // which goes with the band, so their copy keeps the place it had.
+        const root = el.parentNode || el;
+        for (const node of root.querySelectorAll('.home-band, [data-hint-chips]')) {
+          const bottom = node.hasAttribute('data-hint-chips') ? getComputedStyle(node).bottom : null;
+          const copy = node.cloneNode(true);
           copy.setAttribute('aria-hidden', 'true');
           copy.setAttribute('data-mg-leaving', '');
+          copy.removeAttribute('data-hint-chips');
           copy.style.pointerEvents = 'none';
+          if (bottom) copy.style.bottom = bottom;
+          // The copy stands as the original stood and only fades with the
+          // chrome: no entrance keyframe (homeBandIn, hintChipIn, both from
+          // opacity 0) may replay in it, on it or on a child.
+          const from = [node, ...node.querySelectorAll('*')];
+          const to = [copy, ...copy.querySelectorAll('*')];
+          for (let i = 0; i < to.length; i++) {
+            if (i > 0 && !from[i].style.animation) continue;
+            if (i > 0) to[i].style.opacity = getComputedStyle(from[i]).opacity;
+            to[i].style.animation = 'none';
+          }
           el.appendChild(copy);
           setTimeout(() => { if (copy.parentNode) copy.parentNode.removeChild(copy); }, DUR.slow + 60);
         }

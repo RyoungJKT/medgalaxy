@@ -136,6 +136,21 @@ export const sceneRefs = {
   // set (DiseaseNodes, before the matrix and the node frame, so the rings and
   // the particles follow). Written and cleared by its owner.
   nodeOffset: null,
+  // "One minute" owns the camera: true from the frame its engine begins until
+  // its channels are back at rest (MinuteStory.jsx writes it). CameraRig
+  // leaves the camera, the drift and the controls' turn to the engine while
+  // it is set.
+  minuteLive: false,
+  // null, or the minute engine's claim(): registered by MinuteStory.jsx while
+  // it is mounted. The store calls it (endMinute) before anything else takes
+  // the scene, so the minute is at rest and the story row back first.
+  minuteEnd: null,
+  // null, or StoryEngine.jsx's endStoryNow(opts): ends a story that is
+  // playing or leaving at once (timers stopped, caption and selection
+  // cleared, the row handed back) and returns whether there was one. The
+  // store calls it (endStory) before anything else takes the scene, and on a
+  // pick or a view mode press during a story.
+  storyEnd: null,
 };
 
 // Dev hooks: let the verify harness and console drive the grade directly and

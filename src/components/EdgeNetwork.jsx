@@ -31,6 +31,8 @@ const _tan = [0, 0, 0];
 const _perp = [0, 0, 0];
 const _ctrl = [0, 0, 0];
 const _pv = [0, 0, 0];
+const _s0 = [0, 0, 0]; // an edge's endpoints with the 2020 push added
+const _t0 = [0, 0, 0];
 
 // True when any vertex of the visibility attribute is above zero. Visibility
 // is written by HighlightSystem through sceneRefs.edgeMeta, not here, so the
@@ -281,10 +283,21 @@ export default function EdgeNetwork() {
     meshRef.current.visible = live;
     if (!live || !curPos || !curPos.length) return;
 
+    // The Time Machine's 2020 push (sceneRefs.nodeOffset, null otherwise):
+    // the ribbons end where the spheres are drawn, through two reused
+    // endpoints. The ribbons are rebuilt on every live frame anyway.
+    const nodeOff = sceneRefs.nodeOffset;
+    const offOk = !!nodeOff && nodeOff.length >= curPos.length * 3;
     for (let ei = 0; ei < eC; ei++) {
       const e = displayEdges[ei];
-      const s = curPos[e.si];
-      const t = curPos[e.ti];
+      let s = curPos[e.si];
+      let t = curPos[e.ti];
+      if (offOk) {
+        const a = e.si * 3, b = e.ti * 3;
+        _s0[0] = s[0] + nodeOff[a]; _s0[1] = s[1] + nodeOff[a + 1]; _s0[2] = s[2] + nodeOff[a + 2];
+        _t0[0] = t[0] + nodeOff[b]; _t0[1] = t[1] + nodeOff[b + 1]; _t0[2] = t[2] + nodeOff[b + 2];
+        s = _s0; t = _t0;
+      }
       const m = edgeMeta[ei];
 
       // Edge direction and length

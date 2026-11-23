@@ -37,6 +37,7 @@ import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
 import SupernovaDust from './components/SupernovaDust';
 import { sceneRefs } from './sceneRefs';
+import { pickBlocked, doubleClickReset } from './utils/pickGate';
 
 export default function App() {
   const rawMax = useStore(s => s.rawMax);
@@ -54,8 +55,8 @@ export default function App() {
     // Only left click
     if (e.button !== 0) return;
     const s = useStore.getState();
-    if (s.overtureActive) return;
-    if (s.roulettePhase !== 'idle') return;
+    // The film, the roulette or a story owns the camera.
+    if (pickBlocked(s)) return;
     if (s.activeMode === 'connections') {
       s.setConnFocusIdx(-1);
       s.setActiveMode(null);
@@ -66,30 +67,7 @@ export default function App() {
   }, []);
 
   // Double-click to reset view (deselect + fly back to origin)
-  const handleDoubleClick = useCallback(() => {
-    const { deselect, setActiveMode, activeMode, selectedNode,
-      spotlightActive, setSpotlightActive, setSpotlightCaption,
-      storyActive, setStoryActive,
-      setStoryCaption, setStoryStep, setStoryVisible,
-      setNeglectMode, neglectMode, setConnFocusIdx,
-      roulettePhase, stopRoulette, overtureActive } = useStore.getState();
-    // The film owns the scene; a double-click there is a skip, nothing else
-    if (overtureActive) return;
-    // Cancel roulette if active
-    if (roulettePhase !== 'idle') { deselect(); stopRoulette(); return; }
-    // Stop spotlight
-    if (spotlightActive) { setSpotlightActive(false); setSpotlightCaption(''); }
-    // Stop story
-    if (storyActive) { setStoryActive(null); setStoryCaption(''); setStoryStep(0); setStoryVisible(true); }
-    // Close overlays
-    if (activeMode) setActiveMode(null);
-    // Exit neglect mode
-    if (neglectMode) setNeglectMode(false);
-    // Reset connection focus
-    setConnFocusIdx(-1);
-    // Deselect node and fly back
-    deselect();
-  }, []);
+  const handleDoubleClick = useCallback(() => doubleClickReset(useStore.getState()), []);
 
   // Any input during the film asks to skip. Capture phase so it fires before
   // anything else can consume the event; never preventDefault, the gesture

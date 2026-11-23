@@ -401,6 +401,21 @@ describe('captions', () => {
     }
   });
 
+  it('degenerate data with no second subject (subjects.b is -1) drops that caption, no throw', () => {
+    const ds = clone();
+    const s0 = minuteSubjects(ds);
+    // Only the highest death figure stays global: no other disease can be b.
+    ds.forEach((d, i) => { if (i !== s0.hero) d.mortality = 0; });
+    const s = minuteSubjects(ds);
+    expect(s.b).toBe(-1);
+    const c = minuteCaptions(ds, s, counts, false);
+    expect(c.map((x) => x.id)).not.toContain('b');
+    expect(c.map((x) => x.id)).toContain('a');
+    expect(() => minuteCues(c)).not.toThrow();
+    const none = minuteCaptions(ds, { ...s, a: -1 }, counts, false);
+    expect(none.map((x) => x.id)).toEqual(['open', 'wide', 'lit', 'total']);
+  });
+
   it('a subject with no new papers last year says so without a number', () => {
     const ds = clone();
     const s = minuteSubjects(ds);

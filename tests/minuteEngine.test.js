@@ -285,7 +285,7 @@ function run(c0, c1) {
 
 function makeEngine(extra = {}) {
   engine = createMinuteEngine({ camDist: 1120, reduced: false, low: false, shape: () => ({ portrait: false, aspect: 1.6 }), ...extra });
-  sceneRefs.minuteEnd = () => engine.claim();
+  sceneRefs.minuteEnd = (why) => engine.claim(why);
   return engine;
 }
 
@@ -348,8 +348,10 @@ describe('the engine', () => {
   it('the seat searches run ahead at rest; the press runs only the one from where the camera is, same plan', () => {
     let left = engine.prewarm();
     let steps = 1;
-    while (left > 0 && steps < 50) { left = engine.prewarm(); steps++; }
+    // Slices of a few milliseconds each (PREWARM_SLICE_MS): many of them.
+    while (left > 0 && steps < 5000) { left = engine.prewarm(); steps++; }
     expect(left).toBe(0);
+    expect(engine.prewarmState()).toMatchObject({ done: true, slices: steps });
     const warmed = engine.cacheSize();
     expect(warmed).toBeGreaterThanOrEqual(6);
     // A second pass with nothing changed does no work.
@@ -493,6 +495,66 @@ describe('the engine', () => {
       expect(engine.r.mode).toBe('idle');
     });
   }
+
+  // Review M4: a glide home interrupted by a grab or a view mode.
+  function fakeControls() {
+    const target = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    const position = { x: 0, y: 0, z: 0 };
+    sceneRefs.controls = { target, autoRotate: false, autoRotateSpeed: 0 };
+    sceneRefs.camera = { position, lookAt() {} };
+    // The rig places the pose the engine writes.
+    sceneRefs.cameraPose = (px, py, pz, tx, ty, tz) => {
+      poses.push([px, py, pz, tx, ty, tz]);
+      position.x = px; position.y = py; position.z = pz;
+      target.set(tx, ty, tz);
+    };
+    return sceneRefs.controls;
+  }
+  const tgt = (ctl) => [ctl.target.x, ctl.target.y, ctl.target.z];
+
+  it('a grab in the middle of the glide home: the orbit centre carries on from where the glide has it', () => {
+    const ctl = fakeControls();
+    useMinute.getState().start();
+    let c = run(0, 12);
+    useMinute.getState().stop();
+    c = run(c + 1 / FPS, c + 0.6);
+    expect(engine.r.mode).toBe('release');
+    const before = tgt(ctl);
+    expect(len(before)).toBeGreaterThan(1);
+    sceneRefs.handover.cancelled = true;
+    engine.frame(c + 1 / FPS);
+    const after = tgt(ctl);
+    expect(d3(before, after)).toBeLessThan(0.05 * len(before) + 1);
+    // Then on home, never further from it than it was.
+    let prev = len(after);
+    for (let k = 2; k < 6 * FPS; k++) {
+      engine.frame(c + k / FPS);
+      const l = len(tgt(ctl));
+      expect(l).toBeLessThanOrEqual(prev + 1e-6);
+      prev = l;
+    }
+    expect(prev).toBeLessThan(1e-6);
+    expect(engine.r.mode).toBe('idle');
+    atRest();
+  });
+
+  it('a view mode entered during the glide home: the camera and the orbit centre go home', () => {
+    fakeControls();
+    useMinute.getState().start();
+    let c = run(0, 12);
+    useMinute.getState().stop();
+    run(c + 1 / FPS, c + 0.6);
+    expect(engine.r.mode).toBe('release');
+    useStore.setState({ flyTarget: null });
+    try {
+      useStore.getState().setActiveMode('explode');
+      expect(useStore.getState().flyTarget).toEqual({ position: [0, 0, 0], radius: null });
+      atRest();
+      expect(engine.r.mode).toBe('idle');
+    } finally {
+      useStore.getState().setActiveMode(null);
+    }
+  });
 
   it('a drag takes the camera: no pose after it, the story ends, channels ease to rest', () => {
     useMinute.getState().start();

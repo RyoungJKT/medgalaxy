@@ -101,7 +101,20 @@ const BEND_SIZES = [0.15, 0.30, 0.45];
 // A cubic Bezier from `from` to `to`. The camera arrives along `arrive`
 // (default: its own line of sight at the end). The first control point is
 // bent sideways or up until the curve clears every sphere by CLEAR_MIN.
-export function travelPath({ from, fromTarget, to, toTarget, spheres = [], arrive }) {
+export function travelPath(args) {
+  return drain(travelPathSteps(args));
+}
+
+// Runs a step generator to its end and returns its value.
+function drain(g) {
+  let r = g.next();
+  while (!r.done) r = g.next();
+  return r.value;
+}
+
+// travelPath as steps: yields after each bend it tries, returns exactly what
+// travelPath returns (travelPath is this, run to the end).
+export function* travelPathSteps({ from, fromTarget, to, toTarget, spheres = [], arrive }) {
   const chord = sub(to, from);
   const C = len(chord);
   const L = 0.3 * C;
@@ -126,6 +139,7 @@ export function travelPath({ from, fromTarget, to, toTarget, spheres = [], arriv
     const clearance = curveClearance(P0, P1, P2, P3, spheres);
     if (!best || clearance > best.clearance) best = { P1, clearance };
     if (clearance >= CLEAR_MIN) break;
+    yield;
   }
   const P1 = best.P1;
   const T0 = [...fromTarget];
@@ -274,7 +288,16 @@ const fewer = (a, b) => (a.blockers.length !== b.blockers.length
  *   `spheres`, the way in's clearance and path, the candidate's offsets
  *   `{ az, el }` in degrees, and with `back` the way back and its clearance.
  */
-export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarget = [0, 0, 0], aspect, back }) {
+export function heroSeat(args) {
+  return drain(heroSeatSteps(args));
+}
+
+// heroSeat as steps: yields after each candidate's blockers and rivals and
+// inside each path search, so a caller can stop between any two and resume
+// later (the "One minute" engine does its seat work this way, in slices of a
+// few milliseconds while home is idle). Returns exactly what heroSeat
+// returns; heroSeat is this, run to the end.
+export function* heroSeatSteps({ hero, from, spheres = [], portrait = false, fromTarget = [0, 0, 0], aspect, back }) {
   const frameAspect = aspect > 0 ? aspect : portrait ? ASPECT_PORTRAIT : ASPECT_LANDSCAPE;
   const frac = portrait ? HERO_FRAC_PORTRAIT : HERO_FRAC;
   const yFrac = portrait ? HERO_Y_PORTRAIT : HERO_Y;
@@ -293,6 +316,7 @@ export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarge
       const target = sub(hero.pos, mul(up, shift));
       const rivals = rivalsAt(pos, target, hero.pos, hero.r, spheres, frameAspect);
       cands.push({ pos, target, blockers, rivals, az, el });
+      yield;
     }
   }
   let top = cands[0];
@@ -300,13 +324,15 @@ export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarge
 
   // Paths only for the candidates tied best on blockers and rivals.
   const tied = [];
-  cands.forEach((c, idx) => {
-    if (fewer(c, top) !== 0) return;
+  for (let idx = 0; idx < cands.length; idx++) {
+    const c = cands[idx];
+    if (fewer(c, top) !== 0) continue;
     c.idx = idx;
-    c.path = travelPath({ from, fromTarget, to: c.pos, toTarget: c.target, spheres });
+    c.path = yield* travelPathSteps({ from, fromTarget, to: c.pos, toTarget: c.target, spheres });
     c.score = c.path.clearance;
     tied.push(c);
-  });
+    yield;
+  }
   // a beats b: reaches CLEAR_MIN when b does not, else more clearance; an
   // exact tie goes to the earlier candidate
   const beats = (sa, ia, sb, ib) => {
@@ -324,11 +350,12 @@ export function heroSeat({ hero, from, spheres = [], portrait = false, fromTarge
     const order = [...tied].sort((a, b) => b.score - a.score || a.idx - b.idx);
     for (const c of order) {
       if (best && !beats(c.score, c.idx, best.score, best.idx)) continue;
-      c.backPath = travelPath({
+      c.backPath = yield* travelPathSteps({
         from: c.pos, fromTarget: c.target, to: back.to, toTarget: back.toTarget, spheres, arrive: back.arrive,
       });
       c.score = Math.min(c.score, c.backPath.clearance);
       if (!best || beats(c.score, c.idx, best.score, best.idx)) best = c;
+      yield;
     }
   }
   const out = {

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import useStore from '../store';
+import { sceneRefs } from '../sceneRefs';
 import { storyProvenance } from '../utils/storyProvenance';
 import { storyViewFor } from '../utils/storyView';
 import { buildSequences, stepMs, isSubjectStep } from '../utils/storyTiming';
@@ -164,17 +165,61 @@ export function beginStory(id) {
   showStep(0);
 }
 
-// storyActive went null from somewhere else (the Time Machine, roulette, a
-// double click): stop the clock, keep the rest to whoever ended it.
+// storyActive went null from somewhere else (a tool, a store write): stop the
+// clock, keep the rest to whoever ended it. A story that was leaving has no
+// one else to give the row back, so its leave ends here, at once: no timer
+// is left to fire under whatever comes next.
 function dropStory() {
   clearTimer();
   eng.seq = null;
   eng.step = 0;
   eng.pending = false;
   eng.runningSince = null;
-  if (eng.phase !== 'leaving') { eng.phase = 'idle'; eng.id = null; }
+  const leaving = eng.phase === 'leaving' || !!eng.leaveTimer;
+  if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
+  eng.phase = 'idle';
+  eng.id = null;
   publish();
+  if (leaving) useStore.setState({ storyStep: 0, storyVisible: true });
 }
+
+// Something else takes the scene (the Time Machine, the roulette, the film,
+// a supernova) or the visitor picks a disease or presses a view mode while a
+// story plays or leaves: the story ends now. Its timers stop (the leave timer
+// too, so it cannot write the row under the next owner), its caption,
+// provenance and sizing clear, its subject is no longer selected, and the
+// row is handed back (storyVisible), so the band returns once the visitor is
+// at home again. `flyHome` sends the camera home from the subject, for an
+// action that does not take the camera itself. Returns whether a story was
+// playing or leaving. The store calls it through sceneRefs.storyEnd.
+export function endStoryNow(opts) {
+  const st = useStore.getState();
+  const playing = eng.seq != null;
+  const leaving = eng.phase === 'leaving' || !!eng.leaveTimer;
+  if (!playing && !leaving && !st.storyActive) return false;
+  clearTimer();
+  if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
+  eng.seq = null;
+  eng.step = 0;
+  eng.pending = false;
+  eng.runningSince = null;
+  eng.phase = 'idle';
+  eng.id = null;
+  publish();
+  if (playing) cutReveal();
+  const patch = {
+    storyActive: null, storyStep: 0, storyCaption: '', storyProvenance: '', storyView: null,
+    storyVisible: true,
+  };
+  if (playing) {
+    patch.selectedNode = null;
+    patch.supernovaTargetIdx = -1;
+    if (opts && opts.flyHome) patch.flyTarget = { position: [0, 0, 0], radius: null };
+  }
+  useStore.setState(patch);
+  return true;
+}
+sceneRefs.storyEnd = endStoryNow;
 
 // The supernova's phase changed: a completed reveal applies a pending next.
 export function revealPhase(p) {
@@ -184,7 +229,7 @@ export function revealPhase(p) {
   if (eng.pending) { eng.pending = false; showStep(eng.step + 1); }
 }
 
-function storyState() {
+export function storyState() {
   const step = eng.seq ? eng.seq[eng.step] : null;
   let phase = eng.phase;
   if (phase === 'reveal' || phase === 'read') phase = revealBusy() ? 'reveal' : 'read';
@@ -203,89 +248,97 @@ function storyState() {
 export const isControl = (t) => !!t && (!!t.isContentEditable ||
   (!!t.closest && !!t.closest('button, a[href], input, select, textarea')));
 
-export default function StoryEngine() {
-  useEffect(() => {
-    const st0 = useStore.getState();
-    if (st0.storyActive) beginStory(st0.storyActive);
+// The player's wiring to the store, the keys and the tab's visibility.
+// Returns its own teardown. The component below runs it once; tests run it
+// against the real store.
+export function connectStory() {
+  const st0 = useStore.getState();
+  if (st0.storyActive) beginStory(st0.storyActive);
 
-    const unsubActive = useStore.subscribe(
-      (s) => s.storyActive,
-      (chipId) => {
-        useStore.getState().setStoryCaption('');
-        useStore.getState().setStoryProvenance('');
-        if (!chipId) {
-          useStore.getState().setStoryView(null);
-          dropStory();
-          return;
-        }
-        beginStory(chipId);
+  const unsubActive = useStore.subscribe(
+    (s) => s.storyActive,
+    (chipId) => {
+      useStore.getState().setStoryCaption('');
+      useStore.getState().setStoryProvenance('');
+      if (!chipId) {
+        useStore.getState().setStoryView(null);
+        dropStory();
+        return;
       }
-    );
+      beginStory(chipId);
+    }
+  );
 
-    // A step pushed from outside (tools/verify-ring.mjs sets storyStep).
-    const unsubStep = useStore.subscribe(
-      (s) => s.storyStep,
-      (step) => {
-        if (!eng.seq || eng.phase === 'leaving') return;
-        if (step > eng.step) showStep(step);
-      }
-    );
-
-    // A reveal completing applies a "next" asked for during it.
-    const unsubPhase = useStore.subscribe((s) => s.supernovaPhase, revealPhase);
-
-    const onVis = () => {
-      if (!eng.seq) return;
-      if (hidden()) {
-        if (eng.runningSince != null) eng.accMs += now() - eng.runningSince;
-        eng.runningSince = null;
-        clearTimer();
-      } else if (eng.runningSince == null) {
-        eng.runningSince = now();
-        if (!eng.pending) schedule();
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-
-    const onKey = (e) => {
-      if (e.key !== ' ' && e.key !== 'ArrowRight') return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+  // A step pushed from outside (tools/verify-ring.mjs sets storyStep).
+  const unsubStep = useStore.subscribe(
+    (s) => s.storyStep,
+    (step) => {
       if (!eng.seq || eng.phase === 'leaving') return;
-      const s = useStore.getState();
-      if (!s.storyActive || s.overtureActive) return;
-      if (isControl(e.target)) return;
-      e.preventDefault();
-      if (e.repeat) return;
-      storyNext();
-    };
-    window.addEventListener('keydown', onKey);
+      if (step > eng.step) showStep(step);
+    }
+  );
 
-    window.__story = {
-      start(id) {
-        if (eng.leaveTimer || useStore.getState().storyActive === id) {
-          // Restart cleanly: the chip path is storyActive changing.
-          if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
-          eng.phase = 'idle';
-          useStore.setState({ storyActive: null });
-        }
-        useStore.getState().setStoryActive(id);
-        return storyState();
-      },
-      step(n) { showStep(n); return storyState(); },
-      hold() { eng.held = true; clearTimer(); return storyState(); },
-      state: storyState,
-    };
+  // A reveal completing applies a "next" asked for during it.
+  const unsubPhase = useStore.subscribe((s) => s.supernovaPhase, revealPhase);
 
-    return () => {
-      unsubActive();
-      unsubStep();
-      unsubPhase();
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('keydown', onKey);
+  const onVis = () => {
+    if (!eng.seq) return;
+    if (hidden()) {
+      if (eng.runningSince != null) eng.accMs += now() - eng.runningSince;
+      eng.runningSince = null;
       clearTimer();
-      if (window.__story) delete window.__story;
-    };
-  }, []);
+    } else if (eng.runningSince == null) {
+      eng.runningSince = now();
+      if (!eng.pending) schedule();
+    }
+  };
+  const doc = typeof document !== 'undefined' ? document : null;
+  const win = typeof window !== 'undefined' ? window : null;
+  if (doc) doc.addEventListener('visibilitychange', onVis);
 
+  const onKey = (e) => {
+    if (e.key !== ' ' && e.key !== 'ArrowRight') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!eng.seq || eng.phase === 'leaving') return;
+    const s = useStore.getState();
+    if (!s.storyActive || s.overtureActive) return;
+    if (isControl(e.target)) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    storyNext();
+  };
+  if (win) win.addEventListener('keydown', onKey);
+
+  if (win) win.__story = {
+    start(id) {
+      if (eng.leaveTimer || useStore.getState().storyActive === id) {
+        // Restart cleanly: the chip path is storyActive changing.
+        if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
+        eng.phase = 'idle';
+        useStore.setState({ storyActive: null });
+      }
+      useStore.getState().setStoryActive(id);
+      return storyState();
+    },
+    step(n) { showStep(n); return storyState(); },
+    hold() { eng.held = true; clearTimer(); return storyState(); },
+    state: storyState,
+  };
+
+  return () => {
+    unsubActive();
+    unsubStep();
+    unsubPhase();
+    if (doc) doc.removeEventListener('visibilitychange', onVis);
+    if (win) {
+      win.removeEventListener('keydown', onKey);
+      if (win.__story) delete win.__story;
+    }
+    clearTimer();
+  };
+}
+
+export default function StoryEngine() {
+  useEffect(() => connectStory(), []);
   return null;
 }

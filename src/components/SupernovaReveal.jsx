@@ -132,7 +132,7 @@ export default function SupernovaReveal() {
       if (supernovaPhase === 'settle') {
         // Ensure disease is selected if not already
         if (!s.selectedNode || s.selectedNode.index !== idx) {
-          s.selectDisease(idx);
+          s.selectDisease(idx, { keepStory: true });
         }
       }
     }
@@ -187,7 +187,8 @@ export default function SupernovaReveal() {
       if (elapsed >= BURST_MS) {
         // During story mode, skip linkwave/settle — go straight to complete
         if (s.storyActive) {
-          s.selectDisease(idx);
+          // The story's own selection of its subject: it keeps the story.
+          s.selectDisease(idx, { keepStory: true });
           useStore.setState({
             supernovaPhase: 'complete',
             supernovaCaption: '',

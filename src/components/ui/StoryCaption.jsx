@@ -4,8 +4,10 @@ import { isMob } from '../../utils/helpers';
 import { DUR } from '../../utils/motion';
 import { storyNext, subscribeStory, storySnapshot } from '../StoryEngine';
 
-// The border breathes on the compositor (a CSS animation), not in a frame
-// loop. Its cycle is four world beats; reduced motion holds it still.
+// The border breathes in a CSS animation, not in a frame loop. It animates
+// border-color, which is not a compositor property: the browser repaints the
+// caption box (a small layer) on each step of the cycle, with no layout and
+// no script. Its cycle is four world beats; reduced motion holds it still.
 const PULSE_MS = DUR.world * 4;
 const CSS = `
 @keyframes mgStoryPulse {

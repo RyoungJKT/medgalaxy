@@ -33,8 +33,23 @@ const PRESS_WINDOW_MS = 1000;
 // Anything else that takes the scene, the camera or the story row ends it
 // first, so that the row's visibility it put aside is back before that
 // experience reads or snapshots it. The engine registers the hook.
-function endMinute() {
-  if (sceneRefs.minuteEnd) sceneRefs.minuteEnd();
+// `why` 'view': a view mode, which leaves the camera where it is.
+function endMinute(why) {
+  if (sceneRefs.minuteEnd) sceneRefs.minuteEnd(why);
+}
+
+// A story (src/components/StoryEngine.jsx) playing or in its 2.8 s leave
+// window ends at once when something else takes the scene, the camera or the
+// caption: its timers stop, its caption and selection clear and the row is
+// handed back before the newcomer snapshots it. Returns whether one was
+// playing or leaving. The engine registers the hook; without it (a test with
+// the store alone) the store does its own half.
+function endStory(get, set, opts) {
+  if (sceneRefs.storyEnd) return sceneRefs.storyEnd(opts);
+  const s = get();
+  if (!s.storyActive) return false;
+  set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0, storyView: null, storyVisible: true });
+  return true;
 }
 
 // The fly-in landed: what skipIntro() writes.
@@ -210,10 +225,13 @@ const useStore = create(
     tmIsoDim: 1, // 0.4 at the start of the release, 1 when it lands
 
     // ── Actions ──
-    selectDisease: (idx) => {
+    selectDisease: (idx, opts) => {
       const { diseases: ds, catPos: cp2 } = get();
       if (idx == null || idx < 0 || idx >= ds.length) return;
       endMinute();
+      // A pick during a story (the header search, the sidebar) ends it first;
+      // the story's own selection of its subject passes keepStory.
+      if (!(opts && opts.keepStory)) endStory(get, set);
       const pos = cp2[idx];
       // The sphere as drawn in this view, and its papers ring when drawn,
       // both in frame (src/utils/framing.js).
@@ -261,7 +279,7 @@ const useStore = create(
     setActiveMode: (mode) => {
       const s = get();
       if (s.tmPhase !== 'idle') s.stopTimeMachine();
-      if (mode) endMinute();
+      if (mode) { endMinute('view'); endStory(get, set, { flyHome: true }); }
       set({ activeMode: mode });
     },
     setNeglectMode: (v) => set({ neglectMode: v }),
@@ -269,7 +287,10 @@ const useStore = create(
     setStoryCaption: (v) => set({ storyCaption: v }),
     setStoryProvenance: (v) => set({ storyProvenance: v }),
     setConnFocusIdx: (v) => set({ connFocusIdx: v }),
-    setSpotlightActive: (v) => { if (v) endMinute(); set({ spotlightActive: v }); },
+    setSpotlightActive: (v) => {
+      if (v) { endMinute(); endStory(get, set, { flyHome: true }); }
+      set({ spotlightActive: v });
+    },
     setSpotlightCaption: (v) => set({ spotlightCaption: v }),
     setMethodologyOpen: (v) => set({ methodologyOpen: v }),
     setMeshRef: (ref) => set({ meshRef: ref }),
@@ -342,7 +363,7 @@ const useStore = create(
         spotlightCaption: '',
         selectedNode: null,
       });
-      if (s.storyActive) set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
+      endStory(get, set);
     },
 
     // A request, not a teardown: the FSM reads this and plays the compressed
@@ -382,8 +403,15 @@ const useStore = create(
         eligible.push(i);
       }
       if (eligible.length < 6) return;
+      // A story playing or leaving ends now and hands the row back, so the
+      // snapshot holds the row as home will want it after (review I1).
+      const storyWas = endStory(get, set);
       // Snapshot pre-roulette state for restore
-      const snapshot = { spotlightActive, storyActive, storyVisible, selectedNode };
+      const snapshot = {
+        spotlightActive, storyActive,
+        storyVisible: storyWas ? true : get().storyVisible,
+        selectedNode: storyWas ? null : selectedNode,
+      };
       set({
         roulettePhase: 'assembling',
         rouletteWinner: null,
@@ -394,9 +422,6 @@ const useStore = create(
         spotlightCaption: '',
         storyVisible: false,
       });
-      if (storyActive) {
-        set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
-      }
     },
 
     stopRoulette: () => {
@@ -427,9 +452,7 @@ const useStore = create(
       if (s.spotlightActive) {
         set({ spotlightActive: false, spotlightCaption: '' });
       }
-      if (s.storyActive && !keepStory) {
-        set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
-      }
+      if (!keepStory) endStory(get, set);
       if (s.roulettePhase !== 'idle') {
         s.stopRoulette();
       }
@@ -510,6 +533,10 @@ const useStore = create(
       if (s.roulettePhase !== 'idle') return;
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return;
       endMinute();
+      // A story playing or in its leave window ends now: its leave timer can
+      // no longer fire under the instrument, and the row it had put aside is
+      // back before the snapshot below reads it (review I1).
+      const storyWas = endStory(get, set);
       const tm = sceneRefs.tm;
       // The one runtime-derived chip re-entry gets: "drag the rail. 1990 to
       // 2024." with both years read off the built table, never transcribed
@@ -547,8 +574,9 @@ const useStore = create(
         tmIsoDim: 1,
         tmSkipRequested: false,
         tmTourSeen: s.tmTourSeen || !!auto,
-        // Read after endMinute(): the minute may have just put the row back.
-        _tmSnapshot: s._tmSnapshot || { storyVisible: get().storyVisible },
+        // Read after endMinute() and endStory(): either may have just put the
+        // row back. A story that was playing or leaving wants it back after.
+        _tmSnapshot: s._tmSnapshot || { storyVisible: storyWas ? true : get().storyVisible },
         storyVisible: false,
         spotlightActive: false,
         spotlightCaption: '',
@@ -557,7 +585,6 @@ const useStore = create(
         // overlay stands down rather than running underneath it.
         activeMode: null,
       });
-      if (s.storyActive) set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
     },
 
     // Hands radius back to the normal morph. `sceneRefs.tm.active` stays true

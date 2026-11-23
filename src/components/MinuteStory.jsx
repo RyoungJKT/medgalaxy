@@ -12,7 +12,7 @@ import {
   actAt, nextActTime, clockAt, tallyAt,
 } from '../utils/minuteStory';
 import {
-  heroSeat, travelPath, screenBox, FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_Y, HERO_Y_PORTRAIT, CLEAR_MIN,
+  heroSeat, heroSeatSteps, travelPath, screenBox, FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_Y, HERO_Y_PORTRAIT, CLEAR_MIN,
 } from '../utils/filmCamera';
 import {
   SEAT, seatPos, validSeat, sramp, easeGlide, REST_ROTATE_SPEED, HANDOVER_LEAD, HANDOVER_DECAY,
@@ -601,6 +601,16 @@ export function storyFx(t, o, base, reduced) {
 
 // Reduced motion: each ramp of the grade is the film's 300 ms dissolve.
 const DISSOLVE = 0.3;
+// The seat work ahead (prewarm): the longest slice of it, in milliseconds,
+// and, where requestIdleCallback is missing (Safari), the gap between slices.
+// It starts PREWARM_REST_MS after home comes to rest and pauses whenever home
+// is not at rest.
+export const PREWARM_SLICE_MS = 4;
+export const PREWARM_GAP_MS = 32;
+export const PREWARM_REST_MS = 1500;
+// The shortest glide home of the orbit centre after a grab in the middle of
+// the release (seconds).
+const GRAB_GLIDE = 0.6;
 export function reducedMinuteFx(t, o) {
   const M = MINUTE;
   if (!(t > 0) || t >= M.END) { o.desat = 0; o.morph = null; o.glowSuppress = 0; o.ember = 1; return o; }
@@ -738,12 +748,21 @@ export function createMinuteEngine(env = {}) {
 
   // ── The seat cache ──
   // The seat searches (heroSeat, about 25 ms each) that do not depend on the
-  // camera at the press are run ahead, while home is at rest (prewarm, from
-  // an idle callback), and kept per scope: the data, the field's positions,
-  // the frame's shape and the home distance. The plan reads them through
-  // `seatOf`, a memo that returns exactly what heroSeat returns for the same
-  // arguments, so the plan is the same with or without the cache.
-  const cache = { diseases: null, field: null, portrait: null, aspect: null, camDist: null, map: new Map(), tasks: null };
+  // camera at the press are run ahead, while home is at rest (prewarm), and
+  // kept per scope: the data, the field's positions, the frame's shape and
+  // the home distance. The plan reads them through `seatOf`, a memo that
+  // returns exactly what heroSeat returns for the same arguments, so the plan
+  // is the same with or without the cache. The work ahead runs as steps
+  // (heroSeatSteps, which can stop between any two candidates or path bends),
+  // in slices of at most a few milliseconds; a press finds whatever is
+  // missing and works it out then, as before.
+  const cache = {
+    diseases: null, field: null, portrait: null, aspect: null, camDist: null, map: new Map(),
+    tasks: null,   // the searches still to start: functions that return a step generator
+    cur: null,     // the search in progress (a step generator), resumable
+    unitMs: 0,     // the longest single step seen, to stop a slice before its budget
+    stats: { done: false, slices: 0, maxSliceMs: 0, totalMs: 0 },
+  };
   const sameField = (a, b) => {
     if (!a || !b || a.spheres.length !== b.spheres.length || a.R !== b.R) return false;
     for (let i = 0; i < a.spheres.length; i++) {
@@ -752,7 +771,8 @@ export function createMinuteEngine(env = {}) {
     }
     return true;
   };
-  // The scope for these inputs; a different scope empties the cache.
+  // The scope for these inputs; a different scope empties the cache and
+  // starts the work ahead over.
   function scopeFor(diseases, field, portrait, aspect, cd) {
     if (cache.diseases === diseases && cache.portrait === portrait && cache.aspect === aspect && cache.camDist === cd && sameField(cache.field, field)) {
       return cache.field;
@@ -760,6 +780,8 @@ export function createMinuteEngine(env = {}) {
     cache.diseases = diseases; cache.field = field; cache.portrait = portrait; cache.aspect = aspect; cache.camDist = cd;
     cache.map = new Map();
     cache.tasks = null;
+    cache.cur = null;
+    cache.stats.done = false;
     return field;
   }
   const seatKey = (a, idx) => `${idx}|${a.portrait ? 1 : 0}|${a.aspect}|${a.hero.r}|${a.from[0]},${a.from[1]},${a.from[2]}|${a.fromTarget[0]},${a.fromTarget[1]},${a.fromTarget[2]}`;
@@ -770,44 +792,79 @@ export function createMinuteEngine(env = {}) {
     cache.map.set(key, v);
     return v;
   }
+  // seatOf as steps: the same memo, filled by heroSeatSteps.
+  function* seatSteps(args, idx) {
+    const key = seatKey(args, idx);
+    if (cache.map.has(key)) return cache.map.get(key);
+    let v = null;
+    try { v = yield* heroSeatSteps(args); } catch (e) { return null; }
+    if (!cache.map.has(key)) cache.map.set(key, v);
+    return cache.map.get(key);
+  }
   // The searches to run ahead: the outer seats of both subjects, then pass
   // B's search from the end of every accepted outer seat of A (either arc).
   function prewarmTasks(field, subjects, portrait, aspect, cd) {
     const tasks = [];
     const sA = seatSearch(field, subjects.a, portrait, cd);
     const sB = seatSearch(field, subjects.b, portrait, cd);
-    const run = (s, idx, from, fromTarget) => () => {
-      try { return seatOf({ hero: s.hero, from, fromTarget, spheres: s.others, portrait, aspect }, idx); } catch (e) { return null; }
-    };
-    if (sA) for (const base of sA.outer) tasks.push(run(sA, subjects.a, base, sA.subj.pos));
-    if (sB) for (const base of sB.outer) tasks.push(run(sB, subjects.b, base, sB.subj.pos));
+    const run = (s, idx, from, fromTarget) => seatSteps({ hero: s.hero, from, fromTarget, spheres: s.others, portrait, aspect }, idx);
+    if (sA) for (const base of sA.outer) tasks.push(() => run(sA, subjects.a, base, sA.subj.pos));
+    if (sB) for (const base of sB.outer) tasks.push(() => run(sB, subjects.b, base, sB.subj.pos));
     if (sA && sB) {
       for (const base of sA.outer) {
-        tasks.push(() => {
-          let c = null;
-          try { c = seatOf({ hero: sA.hero, from: base, fromTarget: sA.subj.pos, spheres: sA.others, portrait, aspect }, subjects.a); } catch (e) { c = null; }
+        tasks.push(function* () {
+          const c = yield* run(sA, subjects.a, base, sA.subj.pos);
           if (!c || !validSeat(c)) return;
           for (const sign of [1, -1]) {
             const h = holdFromSeat(sA.subj, c, subjects.a, portrait);
             h.arc = sign * MINUTE_CAM.ARC_DEG * DEG;
             const e = holdPose(h, 1, mkPose());
-            run(sB, subjects.b, e.pos, e.target)();
+            yield* run(sB, subjects.b, e.pos, e.target);
           }
         });
       }
     }
     return tasks;
   }
-  // One step of the work ahead; returns how many steps are left. Run only
-  // while home is at rest (the component's idle callback checks).
-  function prewarm() {
+  // One slice of the work ahead, of at most `budgetMs`: steps run until the
+  // next one (at the longest step seen so far) would pass the budget. The
+  // first slice of a scope only sets the work up. Returns how many searches
+  // are left (0: done). Run only while home is at rest (the component decides when).
+  function prewarm(budgetMs = PREWARM_SLICE_MS) {
+    const t0 = now();
     const st = useStore.getState();
     const { portrait, aspect } = shape();
     const cd = camDist();
-    const field = scopeFor(st.diseases, minuteField(st.diseases, st.catPos || st.curPos, MINUTE_CAM.DRIFT), portrait, aspect, cd);
-    if (!cache.tasks) cache.tasks = prewarmTasks(field, minuteSubjects(st.diseases), portrait, aspect, cd);
-    if (cache.tasks.length) cache.tasks.shift()();
-    return cache.tasks.length;
+    const stats = cache.stats;
+    if (!cache.tasks || portrait !== cache.portrait || aspect !== cache.aspect || cd !== cache.camDist || st.diseases !== cache.diseases) {
+      const field = scopeFor(st.diseases, minuteField(st.diseases, st.catPos || st.curPos, MINUTE_CAM.DRIFT), portrait, aspect, cd);
+      if (!cache.tasks) cache.tasks = prewarmTasks(field, minuteSubjects(st.diseases), portrait, aspect, cd);
+    } else {
+      for (;;) {
+        if (!cache.cur) {
+          if (!cache.tasks.length) break;
+          cache.cur = cache.tasks.shift()();
+        }
+        const u0 = now();
+        const step = cache.cur.next();
+        const u = now() - u0;
+        if (u > cache.unitMs) cache.unitMs = u;
+        if (step.done) cache.cur = null;
+        if (now() - t0 + cache.unitMs > budgetMs) break;
+      }
+    }
+    const ms = now() - t0;
+    stats.slices++;
+    stats.totalMs += ms;
+    if (ms > stats.maxSliceMs) stats.maxSliceMs = ms;
+    stats.done = !cache.cur && cache.tasks.length === 0;
+    return cache.tasks.length + (cache.cur ? 1 : 0);
+  }
+
+  // What the work ahead has done: window.__minute.state().prewarm.
+  function prewarmState() {
+    const p = cache.stats;
+    return { done: p.done, slices: p.slices, maxSliceMs: Math.round(p.maxSliceMs * 100) / 100, totalMs: Math.round(p.totalMs * 10) / 10 };
   }
 
   function begin(clock) {
@@ -912,9 +969,15 @@ export function createMinuteEngine(env = {}) {
 
   // Something else took the scene (the tour, a story, the roulette, a pick or
   // a sphere click): everything at rest at once, the camera theirs.
-  function claim() {
+  function claim(why) {
     // Pressed this frame and not begun yet: still hand the story row back.
     if (r.mode === 'idle') { stopStore(); return; }
+    // A view mode (which does not move the camera) entered during the glide
+    // home: the camera and the orbit centre finish going home from where the
+    // glide has them, as a deselect does, instead of stopping off centre.
+    if (why === 'view' && (r.mode === 'release' || r.mode === 'hand')) {
+      useStore.getState().setFlyTarget({ position: [0, 0, 0], radius: null });
+    }
     sceneRefs.handover.speed = null;
     if (sceneRefs.controls) sceneRefs.controls.autoRotateSpeed = REST_ROTATE_SPEED;
     finishAll();
@@ -1007,15 +1070,29 @@ export function createMinuteEngine(env = {}) {
 
     // Camera.
     const cancelled = sceneRefs.handover.cancelled;
-    if (rel.kind === 'hand' || (cancelled && rel.kind !== 'hand')) {
+    if (rel.kind === 'hand' || cancelled) {
       // The hand has the camera: the orbit centre finishes its glide home.
+      // A grab in the middle of the glide starts that from where the glide
+      // has the centre now, over what is left of it (at least GRAB_GLIDE),
+      // so the centre does not jump back to where the release began.
       const ctl = sceneRefs.controls, cam = sceneRefs.camera;
-      if (ctl && tau <= D) {
-        const e = sramp(tau, 0, D);
-        ctl.target.set(rel.target0[0] * (1 - e), rel.target0[1] * (1 - e), rel.target0[2] * (1 - e));
+      if (!rel.grab) {
+        const mid = rel.kind !== 'hand';
+        rel.grab = {
+          c0: mid ? clock : rel.c0,
+          D: mid ? Math.max(D - tau, GRAB_GLIDE) : D,
+          from: mid && ctl ? [ctl.target.x, ctl.target.y, ctl.target.z] : rel.target0,
+        };
+      }
+      const g = rel.grab;
+      const gt = clock - g.c0;
+      if (ctl && gt <= g.D) {
+        const e = sramp(gt, 0, g.D);
+        ctl.target.set(g.from[0] * (1 - e), g.from[1] * (1 - e), g.from[2] * (1 - e));
         if (cam) cam.lookAt(ctl.target);
       }
-      if (tau > D) { r.mode = 'idle'; r.rel = null; }
+      if (gt > g.D && ctl) { ctl.target.set(0, 0, 0); if (cam) cam.lookAt(ctl.target); }
+      if (tau > D && gt > g.D) { r.mode = 'idle'; r.rel = null; }
       return;
     }
     if (reduced()) {
@@ -1349,6 +1426,7 @@ export function createMinuteEngine(env = {}) {
       litMax,
       litGain: story.litGain,
       pose: { pos: [...r.pose.pos], target: [...r.pose.target] },
+      prewarm: prewarmState(),
     };
   }
 
@@ -1359,10 +1437,74 @@ export function createMinuteEngine(env = {}) {
     seek(t) { r.pendingSeek = t; },
     resume() { if (r.paused != null) r.resume = true; },
     prewarm,
+    prewarmState,
     cacheSize: () => cache.map.size,
     state,
     pose: (t, out) => minutePose(r.plan, t, out || mkPose()),
   };
+}
+
+// ─── The work ahead's clock ──────────────────────────────────────────────────
+// Starts PREWARM_REST_MS after home comes to rest (atRest()), then runs one
+// slice of `work(budgetMs)` per idle callback, never past the callback's time
+// remaining, or one per PREWARM_GAP_MS timer where requestIdleCallback is
+// missing (Safari). The first slice that finds home busy stops; the work
+// keeps what it has, and the next wake() at rest waits PREWARM_REST_MS again.
+// No standing poll: wake() comes from the store changes that matter, and
+// `waiting()` (only the minute's own glide home still running) looks again
+// every PREWARM_GAP_MS * 16 until it ends. `work` returns what is left; 0 is
+// done until restart(). `timers`: { setTimeout, clearTimeout, ric, cic }.
+export function createPrewarmScheduler({ work, atRest, waiting = () => false, timers }) {
+  const T = timers;
+  let restId = null, sliceId = null, sliceIdle = false, lookId = null;
+  let done = false;
+  const stopSlices = () => {
+    if (sliceId == null) return;
+    if (sliceIdle && T.cic) T.cic(sliceId); else T.clearTimeout(sliceId);
+    sliceId = null;
+  };
+  const next = () => {
+    if (T.ric) { sliceIdle = true; sliceId = T.ric(slice); }
+    else { sliceIdle = false; sliceId = T.setTimeout(() => slice(null), PREWARM_GAP_MS); }
+  };
+  function slice(deadline) {
+    sliceId = null;
+    if (!atRest()) { wake(); return; }
+    const budget = deadline ? Math.min(PREWARM_SLICE_MS, deadline.timeRemaining()) : PREWARM_SLICE_MS;
+    // Too little idle time in this callback: ask for the next one.
+    if (budget >= 1 && work(budget) === 0) { done = true; return; }
+    next();
+  }
+  function wake() {
+    if (done) return;
+    if (atRest()) {
+      if (restId != null || sliceId != null) return;
+      restId = T.setTimeout(() => {
+        restId = null;
+        if (atRest()) next(); else wake();
+      }, PREWARM_REST_MS);
+      return;
+    }
+    if (restId != null) { T.clearTimeout(restId); restId = null; }
+    stopSlices();
+    if (waiting() && lookId == null) {
+      lookId = T.setTimeout(() => { lookId = null; wake(); }, PREWARM_GAP_MS * 16);
+    }
+  }
+  function restart() {
+    done = false;
+    if (restId != null) { T.clearTimeout(restId); restId = null; }
+    stopSlices();
+    wake();
+  }
+  function dispose() {
+    done = true;
+    if (restId != null) T.clearTimeout(restId);
+    if (lookId != null) T.clearTimeout(lookId);
+    stopSlices();
+    restId = lookId = null;
+  }
+  return { wake, restart, dispose, busy: () => restId != null || sliceId != null };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1388,7 +1530,7 @@ export default function MinuteStory({ camDist }) {
   useEffect(() => {
     const eng = ref.current;
     // Anything else that takes the scene ends the minute first (store.js).
-    sceneRefs.minuteEnd = () => eng.claim();
+    sceneRefs.minuteEnd = (why) => eng.claim(why);
 
     // No tooltips over the story.
     const unsubHover = useStore.subscribe(
@@ -1418,34 +1560,46 @@ export default function MinuteStory({ camDist }) {
       requestAnimationFrame(tick);
     });
     // The seat searches that do not depend on the camera at the press run
-    // ahead, one per idle callback, once home is at rest; again after a
-    // resize or a change of layout or data.
-    const ric = typeof window.requestIdleCallback === 'function'
-      ? (cb) => window.requestIdleCallback(cb, { timeout: 2000 })
-      : (cb) => window.setTimeout(cb, 50);
-    const cic = typeof window.cancelIdleCallback === 'function' ? window.cancelIdleCallback : window.clearTimeout;
-    let idleId = null, waitId = null;
-    const atRest = () => {
+    // ahead in slices (createPrewarmScheduler), only while home is at rest,
+    // woken by the changes that matter; again after a resize or a change of
+    // layout or data.
+    let dragging = false;
+    const homeQuiet = () => {
       const st = useStore.getState();
-      return st.uiRevealed && !st.overtureActive && !minuteBlocked(st) && !useMinute.getState().active && eng.r.mode === 'idle';
+      return !!st.uiRevealed && !st.overtureActive && !minuteBlocked(st) && !useMinute.getState().active &&
+        st.selectedNode == null && !st.spotlightActive && st.activeMode == null && !dragging;
     };
-    const step = () => {
-      idleId = null;
-      if (!atRest()) { later(1000); return; }
-      if (eng.prewarm() > 0) idleId = ric(step);
-    };
-    const later = (ms) => {
-      window.clearTimeout(waitId);
-      waitId = window.setTimeout(() => { if (idleId == null) idleId = ric(step); }, ms);
-    };
-    later(800);
-    const onResize = () => later(500);
-    window.addEventListener('resize', onResize);
-    const unsubWarm = useStore.subscribe((s, p) => {
-      if (s.curPos !== p.curPos || s.diseases !== p.diseases || s.uiRevealed !== p.uiRevealed
-        || s.overtureActive !== p.overtureActive || s.layoutMode !== p.layoutMode) later(500);
+    const warm = createPrewarmScheduler({
+      work: (budget) => eng.prewarm(budget),
+      // window.__mgPrewarmOff (set before load): a measuring run without it.
+      atRest: () => !window.__mgPrewarmOff && homeQuiet() && eng.r.mode === 'idle',
+      // Only the minute's own glide home is still running: look again soon.
+      waiting: () => homeQuiet() && eng.r.mode !== 'idle',
+      timers: {
+        setTimeout: (f, ms) => window.setTimeout(f, ms),
+        clearTimeout: (id) => window.clearTimeout(id),
+        ric: typeof window.requestIdleCallback === 'function' ? (cb) => window.requestIdleCallback(cb) : null,
+        cic: typeof window.cancelIdleCallback === 'function' ? (id) => window.cancelIdleCallback(id) : null,
+      },
     });
-    const unsubWarmM = useMinute.subscribe((s, p) => { if (!s.active && p.active) later(2500); });
+    const REST_KEYS = ['uiRevealed', 'overtureActive', 'tmPhase', 'storyActive', 'roulettePhase', 'supernovaPhase',
+      'selectedNode', 'spotlightActive', 'activeMode'];
+    const unsubWarm = useStore.subscribe((s, p) => {
+      if (s.diseases !== p.diseases || s.catPos !== p.catPos || s.curPos !== p.curPos || s.layoutMode !== p.layoutMode) {
+        warm.restart();
+        return;
+      }
+      for (const k of REST_KEYS) if (s[k] !== p[k]) { warm.wake(); return; }
+    });
+    const unsubWarmM = useMinute.subscribe((s, p) => { if (s.active !== p.active) warm.wake(); });
+    const onResize = () => warm.restart();
+    const onDown = () => { dragging = true; warm.wake(); };
+    const onUp = () => { if (!dragging) return; dragging = false; warm.wake(); };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    warm.wake();
 
     window.__minute = {
       seek: (t, frames = 12) => {
@@ -1463,9 +1617,11 @@ export default function MinuteStory({ camDist }) {
       unsubHover();
       unsubWarm();
       unsubWarmM();
+      warm.dispose();
       window.removeEventListener('resize', onResize);
-      window.clearTimeout(waitId);
-      if (idleId != null) cic(idleId);
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
       window.removeEventListener('keydown', onKey);
       if (sceneRefs.minuteEnd) sceneRefs.minuteEnd = null;
       delete window.__minute;

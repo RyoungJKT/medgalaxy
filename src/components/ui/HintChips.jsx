@@ -85,6 +85,7 @@ export default function HintChips() {
 
   return (
     <div
+      data-hint-chips=""
       style={{
         // Just above the home band, whatever height it wraps to (HomeBand.jsx
         // publishes its top edge as --home-band-top).

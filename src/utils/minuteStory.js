@@ -298,7 +298,7 @@ function subjectCaption(id, d, t, end, year) {
   };
 }
 
-// The six captions: { id, t, end, lines, lineTimes, data }. Each line appears
+// The six captions (fewer only on degenerate data): { id, t, end, lines, lineTimes, data }. Each line appears
 // at its lineTimes entry and stays until `end`. counts: minuteCounts(...).
 // low: the phone tier, which draws no sparks.
 export function minuteCaptions(diseases, subjects, counts, low) {
@@ -306,12 +306,14 @@ export function minuteCaptions(diseases, subjects, counts, low) {
   const nGlobal = diseases.filter(isGlobal).length;
   const one = (id, t, end, line, data) => ({ id, t, end, lines: [line], lineTimes: [t], data });
   const { flashes, sparks, flashDiseases } = counts;
+  // A subject the data cannot supply (-1, degenerate data) has no caption.
+  const subject = (id, idx, t, end) => (idx >= 0 && diseases[idx] ? subjectCaption(id, diseases[idx], t, end, year) : null);
   return [
     one('open', MINUTE.OPEN_LINE, MINUTE.A_TRAVEL0, 'One minute, in real time.',
       low ? "A flash is one death, at each disease's own rate."
         : 'A red flash is one death. A white spark is one new paper.'),
-    subjectCaption('a', diseases[subjects.a], MINUTE.A_LINE, MINUTE.A_OUT, year),
-    subjectCaption('b', diseases[subjects.b], MINUTE.B_LINE, MINUTE.B_OUT, year),
+    subject('a', subjects.a, MINUTE.A_LINE, MINUTE.A_OUT),
+    subject('b', subjects.b, MINUTE.B_LINE, MINUTE.B_OUT),
     one('wide', MINUTE.WIDE_LINE, MINUTE.WIDE_OUT, 'The same minute, across the whole map.',
       `${count(nGlobal, 'disease')} with a global death figure. Some figures overlap.`),
     one('lit', MINUTE.LIT_LINE, MINUTE.PULL0,
@@ -320,7 +322,7 @@ export function minuteCaptions(diseases, subjects, counts, low) {
     one('total', MINUTE.PULL0, LAST_OUT,
       `In that minute: ${count(flashes, 'death')} across ${count(flashDiseases, 'disease')}, ${sparks === 1 ? '1 new paper' : `${fmtFull(sparks)} new papers`}.`,
       `Figures for different diseases can overlap. Papers: PubMed, ${year}.`),
-  ];
+  ].filter(Boolean);
 }
 
 // Discrete cues { t, id, caption? }, sorted: one per caption line (the caption
