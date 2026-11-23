@@ -4,6 +4,7 @@ import { CATS } from '../src/utils/constants';
 import { ringGroup, GROUP } from '../src/utils/lookState';
 import {
   PLAIN, CATEGORY_WORDS, glossOf, plainName, plainSource, sourceName,
+  NO_PUBLISHED_COUNT, NONE_COUNTED,
 } from '../src/content/plainWords';
 
 // Clinical words a general reader may not know. A gloss never uses them.
@@ -146,6 +147,7 @@ describe('plainSource', () => {
     for (const d of diseases) {
       const name = sourceName(d.mortalitySource);
       let want = 'No worldwide death count.';
+      if (ringGroup(d) === GROUP.ZERO_DEATHS) want = 'Deaths: none counted under this disease worldwide.';
       if (ringGroup(d) === GROUP.GLOBAL) {
         want = name.startsWith('No ')
           ? 'Deaths: an estimate. No worldwide count is published.'
@@ -153,6 +155,20 @@ describe('plainSource', () => {
       }
       expect(plainSource(d), d.id).toBe(want);
     }
+  });
+  it('a worldwide estimate of zero deaths is told as none counted, never as no count', () => {
+    expect(NONE_COUNTED).toBe('Deaths: none counted under this disease worldwide.');
+    expect(NO_PUBLISHED_COUNT).toBe('Deaths: an estimate. No worldwide count is published.');
+    const zero = diseases.filter((d) => ringGroup(d) === GROUP.ZERO_DEATHS);
+    expect(zero.length).toBeGreaterThan(0);
+    for (const d of zero) expect(plainSource(d), d.id).toBe(NONE_COUNTED);
+    // The two rows with no figure keep "no worldwide death count".
+    for (const d of diseases.filter((r) => ringGroup(r) === GROUP.NO_FIGURE || ringGroup(r) === GROUP.NOT_GLOBAL)) {
+      expect(plainSource(d), d.id).toBe('No worldwide death count.');
+    }
+    // A synthetic zero row, by the group rule (a source that is an estimate).
+    expect(plainSource({ mortality: 0, mortalitySource: 'WHO Global Health Estimates 2021' })).toBe(NONE_COUNTED);
+    expect(plainSource({ mortality: 0, mortalitySource: 'No global estimate; national registries only' })).toBe('No worldwide death count.');
   });
   it('says "an estimate" for a worldwide row whose source says none is published', () => {
     const NO_COUNT = 'Deaths: an estimate. No worldwide count is published.';

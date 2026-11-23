@@ -234,8 +234,15 @@ export function sourceName(raw) {
 // published (it starts "No ", as the data writes it).
 export const NO_PUBLISHED_COUNT = 'Deaths: an estimate. No worldwide count is published.';
 
+// A row whose worldwide estimate is zero deaths (the ZERO_DEATHS group): the
+// disease almost never kills, no deaths are attributed to it directly, or its
+// deaths are counted under other diseases. This sentence is true of each.
+export const NONE_COUNTED = 'Deaths: none counted under this disease worldwide.';
+
 export function plainSource(disease) {
-  if (ringGroup(disease) !== GROUP.GLOBAL) return 'No worldwide death count.';
+  const group = ringGroup(disease);
+  if (group === GROUP.ZERO_DEATHS) return NONE_COUNTED;
+  if (group !== GROUP.GLOBAL) return 'No worldwide death count.';
   const name = sourceName(disease.mortalitySource);
   return name.startsWith('No ') ? NO_PUBLISHED_COUNT : 'Deaths: ' + name;
 }

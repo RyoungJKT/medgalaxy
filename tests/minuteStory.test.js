@@ -43,11 +43,22 @@ describe('constants', () => {
   it('carries the agreed times, every time of the minute restated from PRE', () => {
     const P = MINUTE.PRE;
     expect(P).toBeGreaterThan(15);
-    expect(P).toBeLessThan(30);
+    expect(P).toBeLessThan(40);
+    // The ring caption holds its small line and its swap, each for its own
+    // reading time (at least the 6.3 s it held before the swap was added),
+    // rounded up to a tenth; the symbol caption and the minute follow it.
+    const sec = (text) => readMs(text) / 1000;
+    const ringHold = Math.max(6.3, Math.ceil((sec(PROLOGUE.ringData) + sec(PROLOGUE.ringSwap)) * 10 - 1e-6) / 10);
+    const RING_OUT = 10.4 + ringHold;
+    const near = (x) => Math.round(x * 1e6) / 1e6;
+    expect(near(MINUTE.RING_OUT)).toBe(near(RING_OUT));
+    expect(near(MINUTE.SYMBOL_LINE)).toBe(near(RING_OUT + 0.3));
+    expect(near(MINUTE.SYMBOL_OUT)).toBe(near(RING_OUT + 8.5));
+    expect(near(P)).toBe(near(RING_OUT + 8.8));
     expect(MINUTE).toEqual({
       PRE: P, CLOCK: 60, END: P + 68,
-      NAMES_LINE: 0.5, NAMES_OUT: 4.6, SIZE_LINE: 4.9, SIZE_OUT: 10.1, RING_LINE: 10.4, RING_OUT: 16.7,
-      SYMBOL_LINE: 17.0, SYMBOL_OUT: 25.2, APPROACH0: 10.4, APPROACH1: 14.4, EX_AFTER: 0.7,
+      NAMES_LINE: 0.5, NAMES_OUT: 4.6, SIZE_LINE: 4.9, SIZE_OUT: 10.1, RING_LINE: 10.4, RING_OUT: MINUTE.RING_OUT,
+      SYMBOL_LINE: MINUTE.SYMBOL_LINE, SYMBOL_OUT: MINUTE.SYMBOL_OUT, APPROACH0: 10.4, APPROACH1: 14.4, EX_AFTER: 0.7,
       DRAIN_END: 2.0, MORPH0: 5.4, MORPH1: 8.9,
       OPEN_LINE: P + 0.2, A_TRAVEL0: P + 5.0, A_SEAT: P + 9.0, A_LINE: P + 9.0, A_OUT: P + 17.0,
       B_SEAT: P + 21.0, B_LINE: P + 21.0, B_OUT: P + 30.0, WIDE_SEAT: P + 36.0, WIDE_LINE: P + 36.4,
@@ -394,7 +405,7 @@ describe('captions', () => {
       const until = c.swap ? c.swap.t : c.end;
       const last = c.lines.length - 1;
       expect(until - c.lineTimes[last], `${c.id} last line`).toBeGreaterThanOrEqual(sec(c.lines[last]) - 1e-9);
-      if (c.data) expect(until - c.t, `${c.id} small line`).toBeGreaterThanOrEqual(sec(c.data) - 1e-9);
+      if (c.data) expect(until - c.lineTimes[c.dataFrom || 0], `${c.id} small line`).toBeGreaterThanOrEqual(sec(c.data) - 1e-9);
       if (c.swap) expect(c.end - c.swap.t, `${c.id} swapped line`).toBeGreaterThanOrEqual(sec(c.swap.data) - 1e-9);
     }
   });
@@ -406,6 +417,13 @@ describe('captions', () => {
     expect(byId.size.data).toBe('Deaths: the latest worldwide estimate for each disease.');
     expect(byId.ring.lines).toEqual(['The thin ring around a ball shows how much it is studied.']);
     expect(byId.ring.data).toBe('More research papers, a bigger ring. Counted in PubMed, the main index of medical research.');
+    expect(byId.ring.swap.data).toBe('An empty ring: no deaths to show for that disease. A dashed ring: no worldwide death count.');
+    expect(PROLOGUE.ringSwap).toBe(byId.ring.swap.data);
+    // The swap comes once the small line has been read, and is read in turn
+    // before the ring caption ends; all of it inside the prologue.
+    expect(byId.ring.swap.t - byId.ring.t).toBeGreaterThanOrEqual(sec(byId.ring.data) - 1e-9);
+    expect(byId.ring.end - byId.ring.swap.t).toBeGreaterThanOrEqual(sec(byId.ring.swap.data) - 1e-9);
+    expect(byId.ring.end).toBeLessThanOrEqual(MINUTE.RING_OUT + 1e-9);
     expect(byId.symbol.lines).toEqual([
       'A red flash: one person has just died of that disease.',
       'A white spark on a ring: one new research paper.',
@@ -431,7 +449,10 @@ describe('captions', () => {
     expect(byId.a.lines).toEqual(subjectLines(a, false));
     expect(byId.a.data).toBe(sourceLine(a));
     expect(byId.b.lines).toEqual(subjectLines(b, true));
-    expect(byId.b.data).toBe(sourceLine(b));
+    if (ringDrawnSmall(b)) {
+      expect(byId.b.data).toBe(RING_SMALL);
+      expect(byId.b.swap.data).toBe(sourceLine(b));
+    } else expect(byId.b.data).toBe(sourceLine(b));
     const nGlobal = diseases.filter(isGlobal).length;
     expect(byId.wide.lines).toEqual(['The same minute, for every disease on the map.']);
     expect(byId.wide.data).toBe(`Each flash is one death. ${fmtFull(nGlobal)} diseases have a worldwide death count.`);
@@ -444,8 +465,13 @@ describe('captions', () => {
     const b = diseases[subj.b];
     const small = nR(b.papers) < nRM(b.mortality) && ringVisibility(nRM(b.mortality), nR(b.papers)) > 0;
     expect(ringDrawnSmall(b)).toBe(small);
-    if (small) expect(byId.b.swap).toEqual({ t: expect.any(Number), data: RING_SMALL });
-    else expect(byId.b.swap).toBeUndefined();
+    if (small) {
+      // The ring sentence is the small line from the second line on; the
+      // source line is the swap.
+      expect(byId.b.data).toBe(RING_SMALL);
+      expect(byId.b.dataFrom).toBe(1);
+      expect(byId.b.swap).toEqual({ t: expect.any(Number), data: sourceLine(b) });
+    } else expect(byId.b.swap).toBeUndefined();
     expect(RING_SMALL).toBe('Its ring is small because it is studied so little.');
     expect(byId.a.swap).toBeUndefined();
     // B with its papers raised past its deaths size: no third cue.
@@ -453,6 +479,25 @@ describe('captions', () => {
     ds[subj.b].papers = ds[subj.b].papers * 100;
     const c = minuteCaptions(ds, subj, counts).find((x) => x.id === 'b');
     expect(c.swap).toBeUndefined();
+    expect(c.data).toBe(sourceLine(ds[subj.b]));
+  });
+
+  it('the ring sentence is on screen for its reading time while the camera still holds on B', () => {
+    // Today's data and an altered copy where B's ring is drawn small.
+    const ds = clone();
+    if (!ringDrawnSmall(ds[subj.b])) ds[subj.b].papers = Math.max(1, Math.round(ds[subj.b].papers / 100));
+    for (const rows of [diseases, ds]) {
+      const s = minuteSubjects(rows);
+      const b = rows[s.b];
+      if (!ringDrawnSmall(b)) continue;
+      const c = minuteCaptions(rows, s, minuteCounts(flashSchedule(rows), sparkSchedule(rows))).find((x) => x.id === 'b');
+      const cues = minuteCues([c]);
+      // From the cues: when the ring sentence first shows and when it leaves.
+      const on = cues.find((x) => x.caption && x.caption.data === RING_SMALL);
+      const off = cues.find((x) => x.t > on.t && (!x.caption || x.caption.data !== RING_SMALL));
+      expect(on.t).toBe(c.lineTimes[1]);
+      expect(Math.min(off.t, MINUTE.B_OUT) - on.t).toBeGreaterThanOrEqual(sec(RING_SMALL) - 1e-9);
+    }
   });
 
   it('every count in the last caption equals the schedules', () => {
@@ -519,6 +564,17 @@ describe('captions', () => {
     expect(c.lines).toEqual([`${plainName(ds[s.a])} has no worldwide death count.`, `No new research papers on it in ${lastYear(ds)}.`]);
     expect(c.data).toBe(`No worldwide death count. Research papers: PubMed, ${lastYear(ds)}.`);
   });
+
+  it('a subject whose worldwide estimate is zero deaths says none are counted, not that there is no count', () => {
+    const ds = clone();
+    const s = minuteSubjects(ds);
+    const zero = diseases.find((d) => ringGroup(d) === GROUP.ZERO_DEATHS);
+    ds[s.a].mortality = 0;
+    ds[s.a].mortalitySource = zero.mortalitySource;
+    const c = minuteCaptions(ds, s, counts).find((x) => x.id === 'a');
+    expect(c.lines[0]).toBe(`${plainName(ds[s.a])} has no deaths counted under it worldwide.`);
+    expect(c.data).toBe(`Deaths: none counted under this disease worldwide. Research papers: PubMed, ${lastYear(ds)}.`);
+  });
 });
 
 describe('cues', () => {
@@ -542,7 +598,7 @@ describe('cues', () => {
       c.lineTimes.forEach((lt, k) => {
         const mid = k + 1 < c.lineTimes.length ? (lt + c.lineTimes[k + 1]) / 2 : (lt + (c.swap ? c.swap.t : c.end)) / 2;
         expect(shown(mid).lines, `${c.id} ${k}`).toEqual(c.lines.slice(0, k + 1));
-        expect(shown(mid).data).toBe(c.data);
+        expect(shown(mid).data).toBe(k >= (c.dataFrom || 0) ? c.data : undefined);
       });
       if (c.swap) {
         const s = shown((c.swap.t + c.end) / 2);

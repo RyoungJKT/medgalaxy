@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useStore from '../../store';
 import { useMinute } from '../../minuteStore';
 import { isMob } from '../../utils/helpers';
@@ -17,13 +17,14 @@ import { markStarter, clearStarter, restoreStarter } from '../../utils/returnFoc
 // Time Machine's year table, the seconds from the end of the tour as it plays
 // (its timeline with the extra holds its captions ask for, built the way the
 // running tour builds it), rounded to the nearest 5, so a data refresh or a
-// retimed tour carries through.
-export function homeBandCopy(diseases, idMap) {
+// retimed tour carries through. `reduced`: the visitor asks for less motion,
+// and the tour plays its stepped holds (TimeMachine.jsx reads the same query).
+export function homeBandCopy(diseases, idMap, reduced = false) {
   const data = buildTimeMachineData(diseases);
   const first = data.yearStart;
   const last = data.yearStart + data.nYears - 1;
   const ids = idMap || Object.fromEntries(diseases.map((d, i) => [d.id, i]));
-  const tl = buildTourTimeline(data, data.nYears - 1, false, tourExtraHolds(buildTourCaptions(diseases, ids, data)));
+  const tl = buildTourTimeline(data, data.nYears - 1, !!reduced, tourExtraHolds(buildTourCaptions(diseases, ids, data)));
   const secs = Math.round(tl.end / 5) * 5;
   return {
     tour: { label: `Play ${first} to ${last}`, line: `${data.nYears} years of research in ${secs} seconds` },
@@ -46,6 +47,10 @@ export function homeBandVisible(s, minuteActive) {
 // On a phone the band sits above the footer's two lines ("Tap to explore",
 // the data line) with at least 6 px between the band and the footer bar.
 export const BAND_BOTTOM = { desktop: 50, mobile: 50 };
+
+// prefers-reduced-motion, the query TimeMachine.jsx decides the tour by.
+const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
+const reducedQuery = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(REDUCED_QUERY) : null);
 const BAND_VAR = '--home-band-top';
 
 export const playTour = () => {
@@ -86,7 +91,17 @@ export default function HomeBand() {
   const idMap = useStore((s) => s.idMap);
   const shown = useStore((s) => homeBandVisible(s, false));
   const minuteActive = useMinute((s) => s.active);
-  const copy = useMemo(() => homeBandCopy(diseases, idMap), [diseases, idMap]);
+  // Read once at render and again on the query's change event, never per frame.
+  const [reduced, setReduced] = useState(() => { const mq = reducedQuery(); return !!(mq && mq.matches); });
+  useEffect(() => {
+    const mq = reducedQuery();
+    if (!mq || !mq.addEventListener) return undefined;
+    const onChange = () => setReduced(!!mq.matches);
+    mq.addEventListener('change', onChange);
+    onChange();
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const copy = useMemo(() => homeBandCopy(diseases, idMap, reduced), [diseases, idMap, reduced]);
   const mob = isMob();
   const bottom = mob ? BAND_BOTTOM.mobile : BAND_BOTTOM.desktop;
 

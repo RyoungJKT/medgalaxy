@@ -20,7 +20,36 @@ import { hashAt } from './assembly';
 // (readMs in storyTiming.js): every line is up for its reading time before the
 // next one comes, and the small line for its own. The minute runs from PRE to
 // PRE + 60 on the clock; every later time is the old story's time moved by PRE.
-const P = 25.5;
+
+// Reading time in seconds (storyTiming.js readMs).
+const readS = (text) => readMs(text) / 1000;
+
+// The prologue's words, fixed.
+export const PROLOGUE = {
+  names: 'Every ball on this map is one disease.',
+  namesData: 'The largest ones carry their names.',
+  size: "Now a ball's size shows how many people it kills each year.",
+  sizeData: 'Deaths: the latest worldwide estimate for each disease.',
+  ring: 'The thin ring around a ball shows how much it is studied.',
+  ringData: 'More research papers, a bigger ring. Counted in PubMed, the main index of medical research.',
+  // The ring caption's swap: what a ring with no ball and a dashed ring mean
+  // (Rings.jsx draws a ring dashed when the disease has no worldwide death
+  // figure; lookState.hasSphere gives no ball in the deaths sizes to a
+  // disease with no figure or zero deaths).
+  ringSwap: 'An empty ring: no deaths to show for that disease. A dashed ring: no worldwide death count.',
+  flash: 'A red flash: one person has just died of that disease.',
+  spark: 'A white spark on a ring: one new research paper.',
+};
+
+// The ring caption holds its small line, then its swap, each for its own
+// reading time (never less than the 6.3 s it held before), rounded up to a
+// tenth of a second. The symbol caption, its example and the minute follow.
+const RING_LINE = 10.4;
+const RING_HOLD = Math.max(6.3, Math.ceil((readS(PROLOGUE.ringData) + readS(PROLOGUE.ringSwap)) * 10 - 1e-6) / 10);
+const RING_OUT = RING_LINE + RING_HOLD;
+const SYMBOL_LINE = RING_OUT + 0.3;
+const SYMBOL_OUT = SYMBOL_LINE + 8.2;
+const P = SYMBOL_OUT + 0.3;
 export const MINUTE = {
   PRE: P,
   CLOCK: 60,
@@ -30,10 +59,10 @@ export const MINUTE = {
   NAMES_OUT: 4.6,
   SIZE_LINE: 4.9,
   SIZE_OUT: 10.1,
-  RING_LINE: 10.4,
-  RING_OUT: 16.7,
-  SYMBOL_LINE: 17.0,
-  SYMBOL_OUT: 25.2,
+  RING_LINE,
+  RING_OUT,
+  SYMBOL_LINE,
+  SYMBOL_OUT,
   // The camera eases toward the ring example during the ring caption.
   APPROACH0: 10.4,
   APPROACH1: 14.4,
@@ -73,9 +102,6 @@ export const MINUTE_ACTS = [0, MINUTE.PRE, MINUTE.A_TRAVEL0, MINUTE.A_OUT, MINUT
 
 export const FLASH = { rise: 0.18, fall: 1.1 };
 export const SPARK = { rise: 0.1, fall: 0.9 };
-
-// Reading time in seconds (storyTiming.js readMs).
-const readS = (text) => readMs(text) / 1000;
 
 // Hash salts: the phase of each disease's first death, and the pick of the
 // disease a spark lands on.
@@ -316,17 +342,6 @@ export function minuteFx(t, out) {
 const count = (n, unit) => `${fmtFull(n)} ${unit}${n === 1 ? '' : 's'}`;
 const noStop = (text) => String(text).replace(/\.+$/, '');
 
-// The prologue's words, fixed.
-export const PROLOGUE = {
-  names: 'Every ball on this map is one disease.',
-  namesData: 'The largest ones carry their names.',
-  size: "Now a ball's size shows how many people it kills each year.",
-  sizeData: 'Deaths: the latest worldwide estimate for each disease.',
-  ring: 'The thin ring around a ball shows how much it is studied.',
-  ringData: 'More research papers, a bigger ring. Counted in PubMed, the main index of medical research.',
-  flash: 'A red flash: one person has just died of that disease.',
-  spark: 'A white spark on a ring: one new research paper.',
-};
 export const RING_SMALL = 'Its ring is small because it is studied so little.';
 
 // A caption whose lines come one after another at reading pace: line k
@@ -371,16 +386,23 @@ export function ringDrawnSmall(d) {
   return ring < ball && ringVisibility(ball, ring) > 0;
 }
 
+// A close subject's caption. `small`: its ring is drawn smaller than its
+// ball, and the sentence that says why is the small line from the second line
+// on (read while the camera still holds on the subject), the source line its
+// swap.
 function subjectCaption(id, d, t, end, year, only, small) {
   const name = plainName(d);
   const dw = isGlobal(d) ? intervalWords(deathInterval(d)) : null;
   const pw = intervalWords(paperInterval(d));
-  const first = dw ? `${name} kills one person every ${dw}.` : `${name} has no worldwide death count.`;
+  const none = ringGroup(d) === GROUP.ZERO_DEATHS ? 'has no deaths counted under it worldwide' : 'has no worldwide death count';
+  const first = dw ? `${name} kills one person every ${dw}.` : `${name} ${none}.`;
   const second = pw
     ? `A new research paper on it appears ${only ? 'only ' : ''}every ${pw}.`
     : `No new research papers on it in ${year}.`;
-  const data = `${noStop(plainSource(d))}. Research papers: PubMed, ${year}.`;
-  return paced(id, t, end, [first, second], data, small ? RING_SMALL : null);
+  const source = `${noStop(plainSource(d))}. Research papers: PubMed, ${year}.`;
+  return small
+    ? paced(id, t, end, [first, second], RING_SMALL, source, { dataFrom: 1 })
+    : paced(id, t, end, [first, second], source, null);
 }
 
 // The captions in order: the prologue's four, then the minute's six (fewer
@@ -396,7 +418,7 @@ export function minuteCaptions(diseases, subjects, counts) {
   const specs = [
     ['names', M.NAMES_LINE, M.NAMES_OUT, [PROLOGUE.names], `${count(diseases.length, 'disease')}. ${PROLOGUE.namesData}`],
     ['size', M.SIZE_LINE, M.SIZE_OUT, [PROLOGUE.size], PROLOGUE.sizeData],
-    ['ring', M.RING_LINE, M.RING_OUT, [PROLOGUE.ring], PROLOGUE.ringData],
+    ['ring', M.RING_LINE, M.RING_OUT, [PROLOGUE.ring], PROLOGUE.ringData, PROLOGUE.ringSwap],
     ['symbol', M.SYMBOL_LINE, M.SYMBOL_OUT, [PROLOGUE.flash, PROLOGUE.spark], null],
     ['open', M.OPEN_LINE, M.A_TRAVEL0, ['One real minute starts now.'], null],
     ['a', M.A_LINE, M.A_OUT],
@@ -413,7 +435,7 @@ export function minuteCaptions(diseases, subjects, counts) {
   ];
   const out = [];
   let prevEnd = -Infinity;
-  for (const [id, t0, end, lines, data] of specs) {
+  for (const [id, t0, end, lines, data, swap] of specs) {
     const t = Math.max(t0, prevEnd);
     let c;
     if (id === 'a' || id === 'b') {
@@ -423,7 +445,7 @@ export function minuteCaptions(diseases, subjects, counts) {
       const d = diseases[idx];
       c = subjectCaption(id, d, t, Math.max(end, t), year, id === 'b', id === 'b' && ringDrawnSmall(d));
     } else {
-      c = paced(id, t, Math.max(end, t), lines, data);
+      c = paced(id, t, Math.max(end, t), lines, data, swap);
     }
     out.push(c);
     prevEnd = c.end;

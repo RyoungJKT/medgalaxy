@@ -82,11 +82,16 @@ export function topByPapers(diseases, n = 4) {
 // fewer papers than deaths; "about 1 research paper for every death" when
 // either side rounds to 1. `first` says "research papers" (the first mention
 // in a story), later mentions say "papers". A row with no deaths figure says
-// "no worldwide death count", one with no papers "no research papers on record".
+// "no worldwide death count", one whose worldwide estimate is zero deaths (the
+// ZERO_DEATHS group) "no deaths counted under it worldwide", one with no
+// papers "no research papers on record".
+export const NO_COUNT_WORDS = 'no worldwide death count';
+export const NONE_COUNTED_WORDS = 'no deaths counted under it worldwide';
+const isZeroEstimate = (d) => d.mortality === 0 && !!d.mortalitySource && ringGroup(d) === GROUP.ZERO_DEATHS;
 export function perDeath(d, first) {
   const many = first ? 'research papers' : 'papers';
   const one = first ? 'research paper' : 'paper';
-  if (!d || !(d.mortality > 0)) return 'no worldwide death count';
+  if (!d || !(d.mortality > 0)) return d && isZeroEstimate(d) ? NONE_COUNTED_WORDS : NO_COUNT_WORDS;
   if (!(d.papers > 0)) return 'no research papers on record';
   const r = d.papers / d.mortality;
   const n = Math.round(r >= 1 ? r : 1 / r);
@@ -120,19 +125,29 @@ export function forgottenClosing(rows) {
   return ok ? FORGOTTEN_CLOSING : FORGOTTEN_FALLBACK;
 }
 
+// A small count as a word ("three", "four"); digits from thirteen on.
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+export const numberWord = (n) => NUMBER_WORDS[n] || String(n);
+
 // The Rich vs Poor closing line. "Poorer countries" is the site's own text
 // (data/disease-insights.json, tuberculosis and malaria; tests pin those
 // sentences), and the second line stands only while tuberculosis and malaria
 // are the two of the story's subjects with the fewest papers for every death.
-export const RICHPOOR_CLOSING = 'Tuberculosis and malaria hit poorer countries hardest.\nOf these four, they get the fewest papers for every death.';
+// "Of these four" says the number of subjects there are.
+const richPoorLine = (n) => `Tuberculosis and malaria hit poorer countries hardest.\nOf these ${numberWord(n)}, they get the fewest papers for every death.`;
+export const RICHPOOR_CLOSING = richPoorLine(4);
 export const RICHPOOR_FALLBACK = 'Research papers for every death, side by side.';
 export function richPoorClosing(subjects) {
   const rated = subjects.filter((d) => d && d.mortality > 0 && d.papers > 0);
   if (rated.length !== subjects.length || rated.length < 3) return RICHPOOR_FALLBACK;
   const low = rated.slice().sort((a, b) => a.papers / a.mortality - b.papers / b.mortality)
     .slice(0, 2).map((d) => d.id).sort().join();
-  return low === 'malaria,tuberculosis' ? RICHPOOR_CLOSING : RICHPOOR_FALLBACK;
+  return low === 'malaria,tuberculosis' ? richPoorLine(rated.length) : RICHPOOR_FALLBACK;
 }
+
+// A Rich vs Poor step: the ratio, then how many die each year when there is
+// a deaths figure; the ratio's own words alone when there is none.
+const ratioDies = (r) => (r.mortality > 0 ? `${perDeath(r, false)}, ${fmtWord(r.mortality)} die each year` : perDeath(r, false));
 
 // The Most Researched closing line: it says "these four" only while the four
 // subjects are the four diseases with the most papers in the data.
@@ -190,8 +205,8 @@ export function buildSequences(idMap, diseases) {
     richpoor: steps([
       step('cystic-fibrosis', 'ratio', (r) => perDeath(r, true)),
       step('multiple-sclerosis', 'ratio', (r) => perDeath(r, false)),
-      step('tuberculosis', 'ratio', (r) => `${perDeath(r, false)}, ${fmtWord(r.mortality)} die each year`),
-      step('malaria', 'ratio', (r) => `${perDeath(r, false)}, ${fmtWord(r.mortality)} die each year`),
+      step('tuberculosis', 'ratio', ratioDies),
+      step('malaria', 'ratio', ratioDies),
     ], richPoorClosing(present(['cystic-fibrosis', 'multiple-sclerosis', 'tuberculosis', 'malaria']))),
     mismatch: steps([
       step('cystic-fibrosis', 'ratio', (r) => `${fmtFull(r.papers)} research papers for ${fmtFull(r.mortality)} deaths`),

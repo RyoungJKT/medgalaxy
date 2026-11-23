@@ -12,7 +12,7 @@ import { ringGroup, hasSphere, GROUP } from './lookState';
 import { readMs } from './storyTiming';
 import { plainName, plainSource } from '../content/plainWords';
 import { fmtFull, fmtWord } from './captions';
-import { paced, minuteCues, minuteSubjects } from './minuteStory';
+import { paced, minuteCues, minuteSubjects, PROLOGUE } from './minuteStory';
 import { FILM_HERO_ID } from './filmTimeline';
 
 // The story's clock: the lengths it is built from, in seconds. Every time of
@@ -50,6 +50,9 @@ export const EDGE_WORDS = {
   notDeaths: 'It is not how many people it kills.',
   deathsData: 'Deaths: the latest worldwide estimate for each disease.',
   ring: 'The ring around each ball shows its research papers.',
+  // What a ring with no ball and a dashed ring mean: the prologue's of "One
+  // minute", one copy.
+  emptyRing: PROLOGUE.ringSwap,
 };
 
 // An English ordinal: 1st, 2nd, 3rd, 4th, ... 11th, 12th, 13th, 21st, 101st,
@@ -180,11 +183,17 @@ export function edgeTimeline(diseases, stops) {
   T.lookSeat = leg(t, E.LOOK_TRAVEL);
   const far = paced('far', T.lookSeat, 0, [EDGE_WORDS.far], null);
   captions.push(far);
-  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths, EDGE_WORDS.distance, EDGE_WORDS.notDeaths], EDGE_WORDS.deathsData, EDGE_WORDS.ring);
+  // The look back in two captions. The first comes as the sizes start to
+  // change, with the ring explained as the rings appear (its small line from
+  // the first line), then what an empty ring and a dashed ring mean (its
+  // swap). The second says what distance means.
+  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths], EDGE_WORDS.ring, EDGE_WORDS.emptyRing);
   captions.push(deaths);
+  const distance = paced('distance', deaths.end + E.GAP, 0, [EDGE_WORDS.distance, EDGE_WORDS.notDeaths], EDGE_WORDS.deathsData);
+  captions.push(distance);
   T.morph0 = deaths.t + E.MORPH_AFTER;
   T.morph1 = T.morph0 + E.MORPH_DUR;
-  T.pull0 = Math.max(deaths.end + E.GAP, T.morph1);
+  T.pull0 = Math.max(distance.end + E.GAP, T.morph1);
   T.unmorph0 = T.pull0 + E.UNMORPH0;
   T.unmorph1 = T.pull0 + E.UNMORPH1;
   T.pull1 = T.pull0 + E.PULL;
@@ -200,12 +209,14 @@ export function edgeCaptions(diseases, stops) {
 
 // The cues, as the minute's: one per caption line, the swapped small line, a
 // clear at each end, and 'end' at the story's end (`end`; from the captions'
-// own timeline when absent, the look back's caption being the last).
+// own timeline when absent: the look back's last caption, and the size
+// change that starts with its first, 'deaths').
 export function edgeCues(captions, end) {
   let e = end;
   if (e == null) {
     const last = captions[captions.length - 1];
-    e = (last ? Math.max(last.end + EDGE.GAP, last.t + EDGE.MORPH_AFTER + EDGE.MORPH_DUR) : 0) + EDGE.PULL + EDGE.TAIL;
+    const sizes = captions.find((c) => c.id === 'deaths') || last;
+    e = (last ? Math.max(last.end + EDGE.GAP, sizes.t + EDGE.MORPH_AFTER + EDGE.MORPH_DUR) : 0) + EDGE.PULL + EDGE.TAIL;
   }
   return minuteCues(captions, e);
 }
@@ -228,12 +239,13 @@ const DISSOLVE = 0.3;
 export function edgeFx(t, o = {}, T, base = 0, reduced = false) {
   o.desat = 0; o.glowSuppress = 0; o.ember = 1;
   if (!T || !(t > 0) || t >= T.end) { o.morph = null; return o; }
+  // Plain numbers, no closure: this runs every frame.
   const r = reduced ? lramp : sramp;
-  const len = (D) => (reduced ? DISSOLVE : D);
-  if (t >= T.unmorph0 + len(T.unmorph1 - T.unmorph0)) o.morph = null;
-  else if (t >= T.unmorph0) o.morph = 1 + (base - 1) * r(t, T.unmorph0, T.unmorph0 + len(T.unmorph1 - T.unmorph0));
-  else if (t >= T.morph0) o.morph = r(t, T.morph0, T.morph0 + len(T.morph1 - T.morph0));
-  else o.morph = base * (1 - r(t, 0, len(EDGE.SIZE_IN)));
+  const back1 = T.unmorph0 + (reduced ? DISSOLVE : T.unmorph1 - T.unmorph0);
+  if (t >= back1) o.morph = null;
+  else if (t >= T.unmorph0) o.morph = 1 + (base - 1) * r(t, T.unmorph0, back1);
+  else if (t >= T.morph0) o.morph = r(t, T.morph0, T.morph0 + (reduced ? DISSOLVE : T.morph1 - T.morph0));
+  else o.morph = base * (1 - r(t, 0, reduced ? DISSOLVE : EDGE.SIZE_IN));
   return o;
 }
 

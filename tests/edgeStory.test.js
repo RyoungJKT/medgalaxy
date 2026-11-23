@@ -10,7 +10,7 @@ import {
 import { FILM_HERO_ID } from '../src/utils/filmTimeline';
 import { FILM_HERO_ID as FILM_HERO_REEXPORT } from '../src/components/OvertureSequence';
 import { readFileSync } from 'node:fs';
-import { minuteSubjects, labelIndexAt } from '../src/utils/minuteStory';
+import { minuteSubjects, labelIndexAt, PROLOGUE } from '../src/utils/minuteStory';
 import { ringGroup, hasSphere, GROUP } from '../src/utils/lookState';
 import { readMs } from '../src/utils/storyTiming';
 import { plainName, plainSource } from '../src/content/plainWords';
@@ -124,7 +124,7 @@ describe('the words', () => {
   const roles = stops.map((s) => s.role);
 
   it('read as the script says, every number recomputed', () => {
-    const ids = [roles[0], ...(roles.length > 1 ? ['outward'] : []), ...roles.slice(1), 'far', 'deaths'];
+    const ids = [roles[0], ...(roles.length > 1 ? ['outward'] : []), ...roles.slice(1), 'far', 'deaths', 'distance'];
     expect(captions.map((c) => c.id)).toEqual(ids);
     expect(byId.centre.lines).toEqual(['This map is arranged by how much each disease is studied.', 'At its centre: the disease the world studies most.']);
     expect(byId.centre.data).toBe(`${plainName(d('centre'))}: ${papersWords(d('centre').papers)}.`);
@@ -143,14 +143,49 @@ describe('the words', () => {
       expect(byId.edge.data).toBe(`${noStop(plainSource(d('edge')))}.`);
     }
     expect(byId.far.lines).toEqual(['From out here, the centre of the map is far away.']);
-    expect(byId.deaths.lines).toEqual([
-      'Now size every disease by the people it kills.',
+    // The look back in two captions: the ring is explained as the rings
+    // appear, then what distance means.
+    expect(byId.deaths.lines).toEqual(['Now size every disease by the people it kills.']);
+    expect(byId.deaths.data).toBe('The ring around each ball shows its research papers.');
+    expect(byId.deaths.data).toBe(EDGE_WORDS.ring);
+    expect(byId.deaths.dataFrom).toBeUndefined();
+    expect(byId.deaths.swap.data).toBe('An empty ring: no deaths to show for that disease. A dashed ring: no worldwide death count.');
+    expect(byId.deaths.swap.data).toBe(EDGE_WORDS.emptyRing);
+    expect(EDGE_WORDS.emptyRing).toBe(PROLOGUE.ringSwap);
+    expect(byId.distance.lines).toEqual([
       'Distance from the centre shows how little a disease is studied.',
       'It is not how many people it kills.',
     ]);
-    expect(byId.deaths.data).toBe('Deaths: the latest worldwide estimate for each disease.');
-    expect(byId.deaths.swap.data).toBe('The ring around each ball shows its research papers.');
-    expect(byId.deaths.swap.data).toBe(EDGE_WORDS.ring);
+    expect(byId.distance.data).toBe('Deaths: the latest worldwide estimate for each disease.');
+    expect(byId.distance.swap).toBeUndefined();
+  });
+
+  it('the rim stop says the truth about its deaths figure: none counted, no figure, or the source', () => {
+    if (!stopOf('edge')) return;
+    const e = d('edge');
+    const g = ringGroup(e);
+    const want = g === GROUP.ZERO_DEATHS ? 'Deaths: none counted under this disease worldwide.'
+      : g === GROUP.GLOBAL ? `${noStop(plainSource(e))}.` : 'No worldwide death count.';
+    expect(byId.edge.data).toBe(want);
+    // The same stop made a zero row and a no-figure row.
+    const zeroSrc = diseases.find((r) => ringGroup(r) === GROUP.ZERO_DEATHS).mortalitySource;
+    const noneSrc = diseases.find((r) => ringGroup(r) === GROUP.NO_FIGURE).mortalitySource;
+    const at = stopOf('edge').i;
+    for (const [src, text] of [[zeroSrc, 'Deaths: none counted under this disease worldwide.'], [noneSrc, 'No worldwide death count.']]) {
+      const rows = diseases.map((r, i) => (i === at ? { ...r, mortality: 0, mortalitySource: src } : r));
+      expect(edgeCaptions(rows, stops).find((c) => c.id === 'edge').data).toBe(text);
+    }
+  });
+
+  it('the ring is explained from the moment the sizes start to change', () => {
+    expect(byId.deaths.t).toBeLessThanOrEqual(T.morph0);
+    // The ring line is the small line from the first line of the look back.
+    const cues = edgeCues(captions, T.end);
+    const first = cues.find((x) => x.t === byId.deaths.t && x.caption);
+    expect(first.caption).toEqual({ lines: [EDGE_WORDS.deaths], data: EDGE_WORDS.ring });
+    expect(byId.distance.t).toBeGreaterThanOrEqual(byId.deaths.end);
+    expect(byId.distance.end).toBeLessThanOrEqual(T.pull0);
+    expect(T.pull0).toBeCloseTo(Math.max(byId.distance.end + EDGE.GAP, T.morph1), 9);
   });
 
   it('say "research paper" in full the first time, and carry no em dash, section sign or "papers per death"', () => {
@@ -191,6 +226,7 @@ describe('the words', () => {
     expect(byId.outward.end).toBeLessThanOrEqual(T.seats[1]);
     expect(byId.far.t).toBe(T.lookSeat);
     expect(byId.deaths.end).toBeLessThanOrEqual(T.pull0);
+    expect(byId.distance.end).toBeLessThanOrEqual(T.pull0);
     for (let k = 0; k < T.seats.length; k++) expect(T.outs[k] - T.seats[k]).toBeGreaterThanOrEqual(EDGE.HOLD_MIN - 1e-9);
     for (let k = 1; k < T.seats.length; k++) expect(T.seats[k] - T.outs[k - 1]).toBeGreaterThanOrEqual(EDGE.LEG - 1e-9);
     expect(T.lookSeat - T.look0).toBeGreaterThanOrEqual(EDGE.LOOK_TRAVEL - 1e-9);
@@ -223,11 +259,12 @@ describe('the cues', () => {
     expect(c[1].caption.data).toBe(captions[0].data);
   });
 
-  it('the last shot swaps its small line for the ring line once the lines are read', () => {
+  it('the look back swaps the ring line for the empty and dashed rings once it is read', () => {
     const d = captions.find((c) => c.id === 'deaths');
-    const swap = cues.find((x) => x.caption && x.caption.data === EDGE_WORDS.ring);
+    const swap = cues.find((x) => x.caption && x.caption.data === EDGE_WORDS.emptyRing);
     expect(swap.t).toBe(d.swap.t);
     expect(swap.caption.lines).toEqual(d.lines);
+    expect(d.swap.t - d.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.ring) - 1e-9);
   });
 });
 
@@ -257,6 +294,11 @@ describe('the grade', () => {
     expect(edgeFx(0.001, o, T, 1).morph).toBeCloseTo(1, 3);
     expect(edgeFx(EDGE.SIZE_IN + 0.01, o, T, 1).morph).toBe(0);
     expect(edgeFx(T.unmorph1 - 1e-6, o, T, 1).morph).toBeCloseTo(1, 3);
+  });
+
+  it('allocates no function per frame', () => {
+    const src = edgeFx.toString();
+    expect(src).not.toMatch(/=>|function\s*\(/);
   });
 
   it('reduced motion: 300 ms dissolves', () => {

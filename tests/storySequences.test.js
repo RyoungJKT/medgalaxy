@@ -6,7 +6,8 @@ import {
   perDeath, decadeTrend, researchedClosing,
 } from '../src/utils/storyTiming';
 import { storyProvenance } from '../src/utils/storyProvenance';
-import { isNoGlobalEstimate } from '../src/utils/mortalityLabel';
+import { isNoGlobalEstimate, mortalitySourceLabel } from '../src/utils/mortalityLabel';
+import { sourceName } from '../src/content/plainWords';
 import { fmtFull, fmtWord } from '../src/utils/captions';
 import insights from '../data/disease-insights.json';
 
@@ -62,7 +63,10 @@ describe('buildSequences', () => {
   it('opens Biggest Killers on Sepsis with its source line from the data', () => {
     const first = seqs.killers[0];
     expect(first.caption.split('\n')[0]).toBe('Sepsis');
-    expect(storyProvenance(first.kind, diseases[first.id])).toBe('GBD 2017, sepsis-associated');
+    // Its source is a citation, so the line spells out the short label.
+    const d = diseases[first.id];
+    expect(storyProvenance(first.kind, d)).toBe(sourceName(mortalitySourceLabel(d.mortalitySource, d.mortalityYear)));
+    expect(storyProvenance(first.kind, d)).not.toMatch(/\bGBD\b|et al/);
   });
 
   const topPapers = (rows) => rows.slice().sort((a, b) => b.papers - a.papers).slice(0, 4).map((d) => d.id);
@@ -111,7 +115,11 @@ describe('buildSequences', () => {
 function perDeathWant(d, first) {
   const many = first ? 'research papers' : 'papers';
   const one = first ? 'research paper' : 'paper';
-  if (!(d.mortality > 0)) return 'no worldwide death count';
+  if (!(d.mortality > 0)) {
+    // A worldwide estimate of zero: the row's source is an estimate.
+    const zero = d.mortality === 0 && !!d.mortalitySource && !isNoGlobalEstimate(d.mortalitySource);
+    return zero ? 'no deaths counted under it worldwide' : 'no worldwide death count';
+  }
   if (!(d.papers > 0)) return 'no research papers on record';
   const more = d.papers >= d.mortality;
   const n = Math.round(more ? d.papers / d.mortality : d.mortality / d.papers);
@@ -275,6 +283,42 @@ describe('the six stories in plain words (every figure recomputed)', () => {
     expect(perDeath(d(100, 0), true)).toBe('no worldwide death count');
     expect(perDeath(d(100, undefined), true)).toBe('no worldwide death count');
     expect(perDeath(d(0, 100), true)).toBe('no research papers on record');
+  });
+
+  it('a worldwide estimate of zero deaths is told apart from no figure', () => {
+    const zero = diseases.filter((r) => r.mortality === 0 && !isNoGlobalEstimate(r.mortalitySource));
+    const none = diseases.filter((r) => !(r.mortality > 0) && isNoGlobalEstimate(r.mortalitySource));
+    expect(zero.length).toBeGreaterThan(0);
+    expect(none.length).toBeGreaterThan(0);
+    for (const r of zero) expect(perDeath(r, true), r.id).toBe('no deaths counted under it worldwide');
+    for (const r of none) expect(perDeath(r, true), r.id).toBe('no worldwide death count');
+  });
+
+  it('Rich vs Poor reads right for a subject with no deaths figure and for one with zero', () => {
+    const zeroSrc = diseases.find((r) => r.mortality === 0 && !isNoGlobalEstimate(r.mortalitySource)).mortalitySource;
+    const noneSrc = diseases.find((r) => !(r.mortality > 0) && isNoGlobalEstimate(r.mortalitySource)).mortalitySource;
+    const rows = copy();
+    Object.assign(alt(rows, 'tuberculosis'), { mortality: 0, mortalitySource: zeroSrc });
+    Object.assign(alt(rows, 'malaria'), { mortality: 0, mortalitySource: noneSrc });
+    const rp = buildSequences(idMap, rows).richpoor;
+    expect(rp[2].caption).toBe(`${row('tuberculosis').label}\nno deaths counted under it worldwide`);
+    expect(rp[3].caption).toBe(`${row('malaria').label}\nno worldwide death count`);
+    for (const st of rp) expect(st.caption).not.toMatch(/\b0 die|die each year/);
+  });
+
+  it('the Rich vs Poor closing says how many subjects it compares, as a word', () => {
+    const rows = copy();
+    Object.assign(alt(rows, 'cystic-fibrosis'), { papers: 1000, mortality: 10 });
+    Object.assign(alt(rows, 'tuberculosis'), { papers: 10, mortality: 1000 });
+    Object.assign(alt(rows, 'malaria'), { papers: 20, mortality: 1000 });
+    Object.assign(alt(rows, 'multiple-sclerosis'), { papers: 1000, mortality: 100 });
+    const four = buildSequences(idMap, rows).richpoor.at(-1).caption;
+    expect(four).toBe('Tuberculosis and malaria hit poorer countries hardest.\nOf these four, they get the fewest papers for every death.');
+    const map = { ...idMap };
+    delete map['multiple-sclerosis'];
+    const three = buildSequences(map, rows).richpoor;
+    expect(three.filter((x) => x.id !== undefined)).toHaveLength(3);
+    expect(three.at(-1).caption).toBe('Tuberculosis and malaria hit poorer countries hardest.\nOf these three, they get the fewest papers for every death.');
   });
 
   it('drops the step of a subject missing from the data instead of throwing', () => {

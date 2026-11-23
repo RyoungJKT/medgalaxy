@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import diseases from '../data/diseases.json';
+import { readFileSync } from 'node:fs';
 import { buildTimeMachineData } from '../src/utils/timeMachineData';
 import { buildTourTimeline, buildTourCaptions, tourExtraHolds } from '../src/components/TimeMachine';
 
@@ -50,12 +51,12 @@ beforeEach(() => {
 // The expected copy, computed from the same modules by the same rule: the
 // tour's length as it plays, with the extra holds its captions ask for (the
 // way TimeMachine.jsx builds the running tour).
-function expected() {
+function expected(reduced = false) {
   const data = buildTimeMachineData(diseases);
   const first = data.yearStart;
   const last = data.yearStart + data.nYears - 1;
   const caps = buildTourCaptions(diseases, idMap, data);
-  const tl = buildTourTimeline(data, data.nYears - 1, false, tourExtraHolds(caps));
+  const tl = buildTourTimeline(data, data.nYears - 1, reduced, tourExtraHolds(caps));
   const secs = Math.round(tl.end / 5) * 5;
   return {
     tour: `Play ${first} to ${last}`,
@@ -85,6 +86,35 @@ describe('HomeBand copy', () => {
     expect(played).toBeGreaterThanOrEqual(bare);
     expect(homeBandCopy(diseases, idMap).tour.line).toContain(`in ${Math.round(played / 5) * 5} seconds`);
     expect(homeBandCopy(diseases).tour.line).toBe(homeBandCopy(diseases, idMap).tour.line);
+  });
+
+  it('counts the tour as reduced motion plays it when the visitor asks for less motion', () => {
+    const e = expected(true);
+    expect(homeBandCopy(diseases, idMap, true).tour.line).toBe(e.tourLine);
+    expect(homeBandCopy(diseases, idMap, false).tour.line).toBe(expected(false).tourLine);
+  });
+
+  it('renders the reduced-motion seconds when the media query says reduce, read on render and on its change event', () => {
+    const listeners = [];
+    const mq = (q) => ({
+      matches: q === '(prefers-reduced-motion: reduce)',
+      media: q,
+      addEventListener: (type, fn) => listeners.push([q, type, fn]),
+      removeEventListener: () => {},
+    });
+    globalThis.window = { matchMedia: mq, innerWidth: 1440 };
+    globalThis.matchMedia = mq;
+    try {
+      const html = renderToStaticMarkup(React.createElement(HomeBand));
+      expect(buttons(html)[0]).toBe(`${expected(true).tour} ${expected(true).tourLine}`);
+    } finally {
+      delete globalThis.window;
+      delete globalThis.matchMedia;
+    }
+    // The change event is how a later preference reaches the button: never per frame.
+    const src = readFileSync(new URL('../src/components/ui/HomeBand.jsx', import.meta.url), 'utf8');
+    expect(src).toContain("'(prefers-reduced-motion: reduce)'");
+    expect(src).toMatch(/addEventListener\(\s*'change'/);
   });
 
   it('carries no em dash or section sign', () => {
