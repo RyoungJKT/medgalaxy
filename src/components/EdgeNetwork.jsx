@@ -13,8 +13,8 @@ import edgeFrag from '../shaders/edge.frag.glsl?raw';
 
 // ── Config ──
 const SEGS = 10;             // segments per curve
-const MIN_W = 0.15;          // ribbon width at endpoints
-const MAX_W = 0.8;           // ribbon width at midpoint
+const MIN_W = 0.1;           // ribbon width at endpoints
+const MAX_W = 0.5;           // ribbon width at midpoint
 const CURVE_AMOUNT = 0.12;   // arc offset as fraction of edge length
 // Standing alpha of every link at rest, only with ?links=1 (an option the
 // owner chooses between by still). A floor under the hover alpha, never added.

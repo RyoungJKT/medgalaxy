@@ -3,28 +3,32 @@ import useStore from '../../store';
 import { isMob } from '../../utils/helpers';
 import { sceneRefs } from '../../sceneRefs';
 import { TM_EXIT, exitDelay } from '../../utils/motion';
+import { useMinute } from '../../minuteStore';
 
 const HINTS = [
   { key: 'orbit', label: 'Drag to orbit' },
   { key: 'select', label: 'Click any disease' },
-  { key: 'timeMachine', label: 'Try the Time Machine' },
 ];
 
-// Bottom-center hint row shown above StoryChips once hintsShown flips on.
-// Each chip disappears when its key enters hintsDismissed: on the interaction
-// it teaches (first orbit drag, first selection, first Time Machine move), or
-// on a click of the chip itself.
+// Bottom-center hint row shown above the home band (HomeBand.jsx) once
+// hintsShown flips on. Each chip disappears when its key enters
+// hintsDismissed: on the interaction it teaches (first orbit drag, first
+// selection), or on a click of the chip itself. The Time Machine has its own
+// primary button in the band, so it has no hint chip.
 export default function HintChips() {
   const hintsShown = useStore((s) => s.hintsShown ?? false);
   const hintsDismissed = useStore((s) => s.hintsDismissed ?? null);
   const hintDismiss = useStore((s) => s.hintDismiss);
-  const startTimeMachine = useStore((s) => s.startTimeMachine);
+  const overtureActive = useStore((s) => s.overtureActive ?? false);
+  const uiRevealed = useStore((s) => s.uiRevealed ?? true);
+  const storyActive = useStore((s) => s.storyActive ?? null);
+  const selectedNode = useStore((s) => s.selectedNode ?? null);
+  const minuteActive = useMinute((s) => s.active);
   // The Time Machine owns bottom center while it is up; the chips that are
   // still standing step aside for it and come back when it closes.
   const tmPhase = useStore((s) => s.tmPhase ?? 'idle');
   // The exit's hint channel (ADDENDUM 1 section 1, t = 1.60): orbit and select
-  // return if undismissed. `timeMachine` is force-dismissed by the engine — the
-  // viewer just watched it — so it is simply gone from `visibleHints` here.
+  // return if undismissed.
   const tmExitAt = useStore((s) => s.tmExitAt ?? 0);
   const tmExitMode = useStore((s) => s.tmExitMode ?? null);
 
@@ -47,35 +51,27 @@ export default function HintChips() {
     };
   }, [hintsShown]);
 
-  // "Click any disease" — first selection. "Try the Time Machine" — first move
-  // of the scrubber (tmPhase lands with the Time Machine itself).
+  // "Click any disease" — first selection.
   useEffect(() => {
     if (!hintsShown) return;
     const unsubSel = useStore.subscribe(
       (s) => s.selectedNode,
       (sel) => { if (sel) useStore.getState().hintDismiss('select'); }
     );
-    const unsubTm = useStore.subscribe(
-      (s) => s.tmPhase,
-      (phase) => { if (phase && phase !== 'idle') useStore.getState().hintDismiss('timeMachine'); }
-    );
-    return () => { unsubSel(); unsubTm(); };
+    return () => { unsubSel(); };
   }, [hintsShown]);
 
-  // A chip that names an instrument opens it (review gate F1a): "Try the Time
-  // Machine" used to be the one invitation in the app that did nothing but
-  // disappear when taken. It opens the narrated tour, the same one the header
-  // button opens first, so the viewer who accepts gets the decade story
-  // rather than a bare scrubber. Every other chip teaches a gesture it cannot
-  // perform for you, so dismissal remains all they do.
+  // Each chip teaches a gesture it cannot perform for you, so dismissal is
+  // all a click does.
   const onChip = (key) => {
-    if (key === 'timeMachine' && startTimeMachine) startTimeMachine(true);
     if (hintDismiss) hintDismiss(key);
   };
 
   const visibleHints = HINTS.filter((h) => !(hintsDismissed && hintsDismissed.has(h.key)));
 
-  if (!hintsShown || visibleHints.length === 0 || tmPhase !== 'idle') return null;
+  // Home only, like the band under it.
+  if (!hintsShown || visibleHints.length === 0 || tmPhase !== 'idle' || overtureActive ||
+      !uiRevealed || storyActive || selectedNode || minuteActive) return null;
 
   const mob = isMob();
   // Recomputed against the live clock on every render rather than baked in
@@ -87,7 +83,10 @@ export default function HintChips() {
   return (
     <div
       style={{
-        position: 'absolute', bottom: mob ? 176 : 200, left: '50%', transform: 'translateX(-50%)',
+        // Just above the home band, whatever height it wraps to (HomeBand.jsx
+        // publishes its top edge as --home-band-top).
+        position: 'absolute', bottom: `calc(var(--home-band-top, ${mob ? 230 : 180}px) + ${mob ? 8 : 12}px)`,
+        left: '50%', transform: 'translateX(-50%)',
         zIndex: 45, display: 'flex', gap: mob ? 3 : 10,
         // Chromium's shrink-to-fit width for an absolutely positioned flex
         // container anchored by `left:50%` (no explicit width) resolves to

@@ -9,6 +9,7 @@ import { sceneRefs } from './sceneRefs';
 import { TM_EXIT } from './utils/motion';
 import { groundFor } from './utils/stage';
 import { FLAGS } from './utils/urlFlags';
+import { frameDistance, selectionFrame } from './utils/framing';
 import { PLAY_FILM, writeFilmSeen } from './utils/filmSeen';
 
 const TM_EXIT_TOTAL = TM_EXIT.total;
@@ -205,9 +206,10 @@ const useStore = create(
       const { diseases: ds, catPos: cp2 } = get();
       if (idx == null || idx < 0 || idx >= ds.length) return;
       const pos = cp2[idx];
-      // Consistent zoom: camera stops at nodeRadius * multiplier from center
-      const nodeRadius = nR(ds[idx].papers);
-      const zoomDist = nodeRadius * (isMob() ? 12.0 : 5.0);
+      // The sphere as drawn in this view, and its papers ring when drawn,
+      // both in frame (src/utils/framing.js).
+      const { rDrawn, ringR } = selectionFrame(idx, ds[idx]);
+      const zoomDist = frameDistance({ rDrawn, ringR, mobile: isMob() });
       set({
         selectedNode: { index: idx, disease: ds[idx] },
         flyTarget: { position: [pos[0], pos[1], pos[2]], radius: zoomDist },

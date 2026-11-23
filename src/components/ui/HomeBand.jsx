@@ -1,0 +1,120 @@
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import useStore from '../../store';
+import { useMinute } from '../../minuteStore';
+import { isMob } from '../../utils/helpers';
+import { DUR, EASE } from '../../utils/motion';
+import { buildTimeMachineData } from '../../utils/timeMachineData';
+import { buildTourTimeline } from '../TimeMachine';
+import StoryChips from './StoryChips';
+
+// Home's bottom band: the page's two primary actions (the Time Machine's
+// self-playing tour and the "One minute" story), then the story row under its
+// heading. On screen only on home: not during the title or the opening film,
+// a story, the Time Machine, the minute story, or while a disease is selected.
+
+// The copy on the two buttons. The years and their count come from the Time
+// Machine's year table, the seconds from the tour timeline's end rounded to
+// the nearest 5, so a data refresh or a retimed tour carries through.
+export function homeBandCopy(diseases) {
+  const data = buildTimeMachineData(diseases);
+  const first = data.yearStart;
+  const last = data.yearStart + data.nYears - 1;
+  const tl = buildTourTimeline(data, data.nYears - 1);
+  const secs = Math.round(tl.end / 5) * 5;
+  return {
+    tour: { label: `Play ${first} to ${last}`, line: `${data.nYears} years of papers in ${secs} seconds` },
+    minute: { label: 'Play one minute', line: 'Deaths and new papers at their real rate' },
+  };
+}
+
+// Home, with the chrome arrived (`uiRevealed`, and `hintsShown` once the
+// film's release caption has left the band), the story row not handed to
+// another owner (`storyVisible`), and nothing else running.
+export function homeBandVisible(s, minuteActive) {
+  return !s.overtureActive && !!s.uiRevealed && !!s.hintsShown && !!s.storyVisible &&
+    !s.storyActive && s.selectedNode == null && (s.tmPhase ?? 'idle') === 'idle' && !minuteActive;
+}
+
+// The band's top edge, as px above the page's bottom, published as the CSS
+// variable --home-band-top so the hint chips (HintChips.jsx) sit just above
+// it at whatever height the band wraps to. Written on a size change only.
+export const BAND_BOTTOM = { desktop: 50, mobile: 32 };
+const BAND_VAR = '--home-band-top';
+
+export const playTour = () => {
+  const s = useStore.getState();
+  if (s.startTimeMachine) s.startTimeMachine(true);
+};
+export const playMinute = () => useMinute.getState().start();
+
+const primaryStyle = {
+  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+  borderRadius: 8, border: '1px solid #e2e8f0', background: '#e2e8f0', color: '#0a101e',
+  cursor: 'pointer', fontFamily: "'IBM Plex Mono', monospace",
+  transition: `background ${DUR.fast}ms ${EASE.ui}, border-color ${DUR.fast}ms ${EASE.ui}`,
+};
+
+function Primary({ copy, onClick, mob }) {
+  return (
+    <button
+      className="home-band-primary"
+      onClick={onClick}
+      style={{ ...primaryStyle, padding: mob ? '5px 12px' : '9px 22px', width: mob ? '100%' : undefined }}
+    >
+      <span style={{ fontSize: mob ? 13 : 14, fontWeight: 600, lineHeight: 1.2 }}>{copy.label}</span>
+      <span style={{ fontSize: mob ? 10 : 11, color: '#334155', lineHeight: 1.2 }}>{copy.line}</span>
+    </button>
+  );
+}
+
+export default function HomeBand() {
+  const diseases = useStore((s) => s.diseases);
+  const shown = useStore((s) => homeBandVisible(s, false));
+  const minuteActive = useMinute((s) => s.active);
+  const copy = useMemo(() => homeBandCopy(diseases), [diseases]);
+  const mob = isMob();
+  const bottom = mob ? BAND_BOTTOM.mobile : BAND_BOTTOM.desktop;
+
+  const ro = useRef(null);
+  const bandRef = useCallback((el) => {
+    if (ro.current) { ro.current.disconnect(); ro.current = null; }
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const write = () => document.documentElement.style.setProperty(BAND_VAR, `${Math.round(el.offsetHeight + bottom)}px`);
+    write();
+    ro.current = new ResizeObserver(write);
+    ro.current.observe(el);
+  }, [bottom]);
+  useEffect(() => () => { if (ro.current) ro.current.disconnect(); }, []);
+
+  if (!shown || minuteActive) return null;
+
+  return (
+    <div
+      ref={bandRef}
+      className="home-band"
+      style={{
+        position: 'absolute', bottom, zIndex: 45,
+        ...(mob
+          ? { left: 16, right: 16 }
+          // Centred without a transform, so the entrance keyframe owns it.
+          : { left: 0, right: 0, margin: '0 auto', width: 'max-content', maxWidth: 'calc(100% - 32px)' }),
+        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: mob ? 6 : 8,
+        fontFamily: "'IBM Plex Mono', monospace", pointerEvents: 'auto',
+        animation: `homeBandIn ${DUR.slow}ms ${EASE.ui} both`,
+      }}
+    >
+      <div style={{
+        display: 'flex', flexDirection: mob ? 'column' : 'row', gap: mob ? 6 : 12,
+        width: mob ? '100%' : undefined,
+      }}>
+        <Primary copy={copy.tour} onClick={playTour} mob={mob} />
+        <Primary copy={copy.minute} onClick={playMinute} mob={mob} />
+      </div>
+      <div style={{
+        fontSize: mob ? 9 : 10, color: '#94a3b8', letterSpacing: '0.08em',
+        textTransform: 'uppercase', marginTop: mob ? 2 : 4,
+      }}>Stories in the data</div>
+      <StoryChips mob={mob} />
+    </div>
+  );
+}

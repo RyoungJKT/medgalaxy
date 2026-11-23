@@ -5,7 +5,7 @@ import FilterBar from './ui/FilterBar';
 import Legend from './ui/Legend';
 import Tooltip from './ui/Tooltip';
 import Sidebar from './ui/Sidebar';
-import StoryChips from './ui/StoryChips';
+import HomeBand from './ui/HomeBand';
 import StoryCaption from './ui/StoryCaption';
 import SpotlightCaption from './ui/SpotlightCaption';
 import RouletteCaption from './ui/RouletteCaption';
@@ -36,12 +36,13 @@ export default function HtmlOverlay() {
     >
       <NodeLabels />
       <Header />
+      {/* Right after the header: its two buttons are next in the tab order. */}
+      <HomeBand />
       <FilterBar />
       <Legend />
       <Tooltip />
       <CompareCards />
       <Sidebar />
-      <StoryChips />
       <StoryCaption />
       <SpotlightCaption />
       <RouletteCaption />
