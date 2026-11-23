@@ -8,6 +8,7 @@ import {
 } from '../utils/timeMachineData';
 import { fmtFull, fmtWord, captionNames } from '../utils/captions';
 import { glossOf, plainName } from '../content/plainWords';
+import { READ_PER_CHAR_MS } from '../utils/storyTiming';
 import { fireRipple } from './SelectionRipple';
 import {
   DUR, springStep, staggeredArrival, settleScale,
@@ -236,7 +237,7 @@ const easeBackOut = (p) => 1 + BACK_C3 * Math.pow(p - 1, 3) + BACK_C1 * Math.pow
  * pause is skipped, so a shorter (decade-only) file still produces a strictly
  * increasing board that opens on its first year and closes on its last.
  */
-export function buildTourPauses(data) {
+export function buildTourPauses(data, extra = null) {
   const first = data.yearStart;
   const last = data.yearStart + data.nYears - 1;
   const spec = [
@@ -250,7 +251,7 @@ export function buildTourPauses(data) {
   const out = [];
   for (let i = 0; i < spec.length; i++) {
     const [year, kind] = spec[i];
-    const hold = TOUR_HOLDS[i];
+    const hold = TOUR_HOLDS[i] + ((extra && extra[kind]) || 0);
     if (year < first || year > last) continue;
     const prev = out[out.length - 1];
     if (prev && year <= prev.year) {
@@ -366,8 +367,8 @@ export function tourRateAt(segs, t) {
  *   Pause holds, captions and the shockwave/flash cues are untouched — only
  *   the travel between pauses stops tweening.
  */
-export function buildTourTimeline(data, startYearIdx, reduced = false) {
-  const pauses = buildTourPauses(data);
+export function buildTourTimeline(data, startYearIdx, reduced = false, extra = null) {
+  const pauses = buildTourPauses(data, extra);
   const segs = [];
   const cues = [];
   const pauseAt = [];
@@ -540,7 +541,25 @@ export function midSentence(label) {
 }
 
 // A disease's name and its plain description, for the micro line.
-const plainLine = (d) => `${plainName(d)}: ${glossOf(d)}.`;
+// A disease's plain description for the micro line: the description alone
+// when the line above already starts with the name, else "{name}: {description}."
+const plainLine = (d, above) => {
+  const name = plainName(d);
+  return above && above.startsWith(name) ? `${cap1(glossOf(d))}.` : `${name}: ${glossOf(d)}.`;
+};
+
+// The pauses whose micro line this plan added, and the seconds each one's
+// hold gains so the new line costs no reading time: the reading rate readMs
+// uses, times the line's length.
+const MICRO_ADDED = ['hivSurge', 'detonation'];
+export function tourExtraHolds(caps) {
+  const out = {};
+  for (const k of MICRO_ADDED) {
+    const m = caps && caps[k] && caps[k].micro;
+    if (m) out[k] = (READ_PER_CHAR_MS * m.length) / 1000;
+  }
+  return out;
+}
 const cap1 = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 const valueAt = (d, year) => {
@@ -583,9 +602,9 @@ export function buildTourCaptions(diseases, idMap, data) {
     caps.hivSurge = {
       lines: ['HIV research climbed with the epidemic.'],
       data: `${hiv.label}: ${fmtFull(valueAt(hiv, first))} papers in ${first}, ${fmtFull(valueAt(hiv, surgeYear))} in ${surgeYear}.`,
-      // The pause that first names a disease says what it is (plan 6).
-      micro: plainLine(hiv),
     };
+    // The pause that first names a disease says what it is (plan 6).
+    caps.hivSurge.micro = plainLine(hiv, caps.hivSurge.data);
     const pk = peakOf(hiv);
     // Round 3 (finding 3): the caption used to pair the peak against the
     // fixed pause year (2019), a 9.1% dip that undersells the argument while
@@ -622,8 +641,8 @@ export function buildTourCaptions(diseases, idMap, data) {
     caps.detonation = {
       lines: ['Then a new disease detonated.'],
       data: `${covid.label}: ${fmtFull(valueAt(covid, 2019))} papers in 2019, ${fmtFull(valueAt(covid, 2020))} in 2020.`,
-      micro: plainLine(covid),
     };
+    caps.detonation.micro = plainLine(covid, caps.detonation.data);
     caps.peak = {
       lines: ['Attention can move this fast.'],
       data: `${fmtFull(pk.value)} ${covid.label} papers in ${pk.year} alone.`,
@@ -1601,7 +1620,7 @@ export default function TimeMachine({ camDist = 900 }) {
 
       if (!r.tl) {
         r.caps = buildTourCaptions(store.diseases, store.idMap, tm.data);
-        r.tl = buildTourTimeline(tm.data, Math.round(tm.yearFloat), reducedRef.current);
+        r.tl = buildTourTimeline(tm.data, Math.round(tm.yearFloat), reducedRef.current, tourExtraHolds(r.caps));
         r.t0 = clock;
         r.fired = new Set();
         r.paused = null;

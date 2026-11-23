@@ -169,10 +169,24 @@ function captionCue(t, CAP, cap) {
   return { t, id: 'caption', cap, caption, run: (s) => s.setOvertureCaption(copyCap(caption)) };
 }
 
+// The hero's name and plain description beside its sphere (plan 6), through
+// the name layer's story mode: set at the hero cue, cleared at beat 3, at the
+// finish and when the film unmounts. One object, reused.
+const FILM_LABELS = { subject: -1, pinned: [], cap: 0, capPhone: 0 };
+export function filmLabelsOn(s) {
+  const i = s && s.idMap ? s.idMap.sepsis : undefined;
+  if (i == null || i < 0) return;
+  FILM_LABELS.subject = i;
+  sceneRefs.storyLabels = FILM_LABELS;
+}
+export function filmLabelsOff() {
+  if (sceneRefs.storyLabels === FILM_LABELS) sceneRefs.storyLabels = null;
+}
+
 function heroCue(t, CAP) {
   return {
     t, id: 'caption', cap: 'hero', caption: CAP.hero, sound: 'ignition',
-    run: (s) => { s.setOvertureCaption(copyCap(CAP.hero)); playSound('ignition'); },
+    run: (s) => { s.setOvertureCaption(copyCap(CAP.hero)); filmLabelsOn(s); playSound('ignition'); },
   };
 }
 
@@ -180,7 +194,7 @@ function releaseCues(CAP, r0) {
   return [
     {
       t: r0, id: 'beat3', sound: 'release',
-      run: (s) => { s.setOvertureBeat(3); s.setUiRevealed(true); playSound('release'); },
+      run: (s) => { s.setOvertureBeat(3); s.setUiRevealed(true); filmLabelsOff(); playSound('release'); },
     },
     captionCue(r0 + REL.EXPLORE_IN, CAP, 'explore'),
     captionCue(r0 + REL.EXPLORE_OUT, CAP, null),
@@ -193,6 +207,7 @@ function releaseCues(CAP, r0) {
 }
 
 function finishFilm(s) {
+  filmLabelsOff();
   s.finishOverture();
   sceneRefs.fx.pulse = 0;
   if (sceneRefs.filmDip) sceneRefs.filmDip.a = 0;
@@ -914,6 +929,9 @@ export default function OvertureSequence({ camDist }) {
     );
   }, []);
 
+  // The film's names never outlive it.
+  useEffect(() => () => filmLabelsOff(), []);
+
   // Dev hook: deterministic capture for the harness.
   //   await window.__overture.seek(12)  → hold the film clock at 12 s
   //   window.__overture.resume()        → let it play on from there
@@ -1101,6 +1119,8 @@ export default function OvertureSequence({ camDist }) {
       r.hArmed = false;
       r.dipFall = null;
       sceneRefs.handover.speed = null;
+      // The replayed cues set the names again if the seek lands after the hero.
+      filmLabelsOff();
       for (const i of dueCues(tl.cues, new Set(), target)) {
         if (tl.cues[i].t < tl.end) { r.fired.add(i); tl.cues[i].run(useStore.getState()); }
       }

@@ -18,7 +18,9 @@ import {
   layoutRadius,
   tourSubjectAt,
   FINALE_SPLIT,
+  tourExtraHolds,
 } from '../src/components/TimeMachine';
+import { READ_PER_CHAR_MS } from '../src/utils/storyTiming';
 import { ACCENT_MAX_RATE } from '../src/utils/timeMachineData';
 import { captionNames } from '../src/utils/captions';
 import { glossOf, plainName } from '../src/content/plainWords';
@@ -172,10 +174,32 @@ describe('buildTourTimeline', () => {
 // The tour ratchets instead of lerping. Asserted on the built timeline, not
 // observed: "the 1996 to 2019 leg is a 1.30 s sweep followed by six 360 ms
 // stairs" is a property of the data structure or it is nothing.
+describe('the tour as played: the two pauses with a new micro line hold for its reading time', () => {
+  const base = buildTourTimeline(data, data.nYears - 1);
+  const extra = tourExtraHolds(caps);
+  const played = buildTourTimeline(data, data.nYears - 1, false, extra);
+
+  it('adds the reading rate times the micro line length to those two pauses only', () => {
+    expect(Object.keys(extra).sort()).toEqual(['detonation', 'hivSurge']);
+    expect(extra.hivSurge).toBeCloseTo(READ_PER_CHAR_MS * caps.hivSurge.micro.length / 1000, 9);
+    expect(extra.detonation).toBeCloseTo(READ_PER_CHAR_MS * caps.detonation.micro.length / 1000, 9);
+    const want = TOUR_HOLDS.map((h, i) => h + (extra[base.pauses[i].kind] || 0));
+    expect(played.pauses.map((p) => p.hold)).toEqual(want);
+  });
+
+  it('is longer than the boarded tour by exactly those seconds, normal and reduced', () => {
+    const add = extra.hivSurge + extra.detonation;
+    expect(played.end).toBeCloseTo(base.end + add, 6);
+    const rBase = buildTourTimeline(data, data.nYears - 1, true);
+    const rPlayed = buildTourTimeline(data, data.nYears - 1, true, extra);
+    expect(rPlayed.end).toBeCloseTo(rBase.end + add, 6);
+  });
+});
+
 describe('the staircase (addendum 1 section 2.2)', () => {
   const tl = buildTourTimeline(data, data.nYears - 1);
 
-  it('runs the whole tour in 31.0 s or less', () => {
+  it('runs the boarded tour (before the micro lines\' reading time) in 31.0 s or less', () => {
     expect(tl.end).toBeLessThanOrEqual(31.0);
     // The boarded total: 1.30 rewind + 2.16 + 3.46 + 0.65 + 0.65 + 1.08 legs
     // + 21.00 of holds, against the shipped 33.35.
@@ -528,8 +552,13 @@ describe('buildTourCaptions', () => {
   });
 
   it('describes each disease in plain words at the pause that first names it', () => {
-    expect(caps.hivSurge.micro).toBe(`${plainName(hiv)}: ${glossOf(hiv)}.`);
-    expect(caps.detonation.micro).toBe(`${plainName(covid)}: ${glossOf(covid)}.`);
+    // The line above already starts with the name, so the micro line is the
+    // description alone, capitalised, with a full stop.
+    const cap = (g) => g[0].toUpperCase() + g.slice(1) + '.';
+    expect(caps.hivSurge.data.startsWith(plainName(hiv))).toBe(true);
+    expect(caps.hivSurge.micro).toBe(cap(glossOf(hiv)));
+    expect(caps.detonation.data.startsWith(plainName(covid))).toBe(true);
+    expect(caps.detonation.micro).toBe(cap(glossOf(covid)));
     // The later pauses about the same disease do not repeat it.
     expect(caps.hivFade.micro).toBeUndefined();
     expect(caps.peak.micro).toBeUndefined();

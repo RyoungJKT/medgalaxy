@@ -58,6 +58,11 @@
 //                    with film=1 and the title is up
 //   resize           1440x900 to 600x900 at film time 3: at 12.0 Sepsis is
 //                    wholly in the frame and inside the portrait band
+//   names            in the watched film: no disease name on screen before the
+//                    hero cue or from beat 3; from FILM.HERO + 0.5 to FILM.B3
+//                    the hero's name and its plain description (glossOf, read
+//                    from the page) are on screen, alone, and touch neither the
+//                    caption block nor the frame's edge
 import puppeteer from 'puppeteer-core';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
@@ -70,7 +75,7 @@ const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
 const usage = 'usage: node tools/verify-film.mjs [--mobile] [--only name,name]';
 const ALL = ['title', 'length', 'click-mid-flight', 'double-click', 'captions', 'seat', 'still', 'alone',
-  'pulse', 'no-tour', 'skip', 'reduced', 'returning', 'seen', 'replay', 'resize'];
+  'pulse', 'no-tour', 'skip', 'reduced', 'returning', 'seen', 'replay', 'resize', 'names'];
 let ONLY = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
@@ -218,6 +223,26 @@ function RECORDER(opts) {
     const items = [...cap.querySelectorAll('.mg-overture-line')].map((e) => e.textContent);
     return { vis: cap.style.opacity !== '0', items, odo: !!cap.querySelector('.mg-odometer-col') };
   };
+  // The name layer while the film runs: every label shown, with its name, its
+  // description (when shown) and their box, and the caption block's box.
+  const box = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
+  const labRead = () => {
+    const names = document.querySelectorAll('.lbl-name');
+    if (!names.length) return { on: [], cap: null };
+    const layer = names[0].parentElement.parentElement;
+    const out = [];
+    if (layer.style.visibility !== 'hidden' && layer.style.opacity !== '0') {
+      for (const n of names) {
+        const el = n.parentElement;
+        if (el.style.display === 'none') continue;
+        const g = el.querySelector('.lbl-gloss');
+        const gOn = g && g.style.display !== 'none';
+        out.push({ name: n.textContent, gloss: gOn ? g.textContent : null, box: box(el.getBoundingClientRect()) });
+      }
+    }
+    const cap = document.querySelector('[data-mg-overture-caption]');
+    return { on: out, cap: cap ? box(cap.getBoundingClientRect()) : null, vw: innerWidth, vh: innerHeight };
+  };
   let subscribed = false;
   const tick = (ts) => {
     const st = window._store, sc = window.__scene;
@@ -250,6 +275,7 @@ function RECORDER(opts) {
         asm: a ? { active: a.active, inFlight: a.inFlight, landed: a.landed } : null,
         bloom: sc.postfx ? !!sc.postfx.bloomOn : null,
         cap: capRead(),
+        lab: s.overtureActive ? labRead() : null,
       };
       rec.push(fr);
       if (opts.marker) {
@@ -470,6 +496,12 @@ async function runFull() {
     await page.waitForFunction('window._store.getState().introPhase >= 5', { timeout: 40000, polling: 16 });
     const landedAt = await page.evaluate(() => performance.now());
     const ASM = await page.evaluate(async () => { const m = await import('/src/utils/assembly.js'); return { total: m.ASM.total }; });
+    const heroWords = await page.evaluate(async () => {
+      const m = await import('/src/content/plainWords.js');
+      const s = window._store.getState();
+      const d = s.diseases[s.idMap.sepsis];
+      return { name: m.plainName(d), gloss: m.glossOf(d) };
+    });
     await wait(6500);
     const clickW = await clickTitle(page);
     await waitDone(page, 60000);
@@ -485,7 +517,7 @@ async function runFull() {
       const r2 = await getRec(page);
       reload = { first: r2[0], st: await stamps(page), titleNow: r2.some((x) => x.title) };
     }
-    return { rec, st, camDist, ASM, landedAt, clickW, errors: s.errors, reload };
+    return { rec, st, camDist, ASM, landedAt, clickW, errors: s.errors, reload, heroWords };
   } finally { await s.close(); }
 }
 
@@ -689,12 +721,47 @@ console.log(`verify-film (${DEV}) on ${BASE}`);
 console.log(`  film strings (filmCaptions source + data): ${[S.ATT, S.DATA, S.DIES, S.HERO, S.EVERY, S.EXPLORE].map((x) => JSON.stringify(x)).join(' / ')}`);
 const filmFrames = (rec, fromW) => rec.filter((x) => x.w >= fromW);
 
+// The hero's name beside its sphere (plan 6): nothing named before the hero
+// cue or from beat 3; between, the hero's name and description, alone, clear
+// of the caption block and inside the frame.
+function namesCheck(rec, hero) {
+  const film = rec.filter((x) => x.act && x.kind === 'normal' && x.ft != null && x.lab);
+  const early = film.filter((x) => x.ft < FILM.HERO - 0.05 && x.lab.on.length);
+  // The layer reads sceneRefs.storyLabels in its own frame loop, so on the
+  // frame the beat 3 cue fires this recorder (whose loop may run first) can
+  // still see the names: one such frame is allowed, no more.
+  const lateAll = film.filter((x) => (x.beat === 3 || x.ft >= FILM.B3 + 0.1) && x.lab.on.length);
+  const firstB3 = film.findIndex((x) => x.beat === 3 || x.ft >= FILM.B3);
+  const late = lateAll.filter((x) => film.indexOf(x) > firstB3);
+  const mid = film.filter((x) => x.ft >= FILM.HERO + 0.5 && x.ft <= FILM.B3 - 0.1 && x.beat !== 3);
+  const touch = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  let missing = 0, wrong = 0, others = 0, onCap = 0, outside = 0, first = null;
+  for (const x of mid) {
+    const on = x.lab.on;
+    const h = on.find((o) => o.name === hero.name);
+    if (!h) { missing++; continue; }
+    if (h.gloss !== hero.gloss) wrong++;
+    if (on.length > 1) others++;
+    if (x.lab.cap && touch(h.box, x.lab.cap)) onCap++;
+    if (h.box.l < 0 || h.box.t < 0 || h.box.r > x.lab.vw || h.box.b > x.lab.vh) outside++;
+    if (!first) first = { ft: x.ft, box: h.box, cap: x.lab.cap };
+  }
+  const ok = mid.length > 30 && !early.length && !late.length && !missing && !wrong && !others && !onCap && !outside;
+  const bx = (b) => (b ? `${f(b.l, 0)},${f(b.t, 0)} to ${f(b.r, 0)},${f(b.b, 0)}` : 'none');
+  return check('names', ok,
+    `${mid.length} frames from the hero cue to beat 3: "${hero.name}" with "${hero.gloss}" missing in ${missing}, wrong description in ${wrong}, with another name in ${others}, touching the caption in ${onCap}, outside the frame in ${outside}`
+    + `; named before the hero cue in ${early.length} frames${early.length ? ` (first at ${f(early[0].ft, 2)} s: ${early[0].lab.on.map((o) => o.name).join(', ')})` : ''}`
+    + `; named from beat 3 in ${late.length} frames after the first (${lateAll.length - late.length} on the cue's own frame)${late.length ? ` (first at ${f(late[0].ft, 2)} s)` : ''}`
+    + (first ? `; at ${f(first.ft, 2)} s the label box ${bx(first.box)}, caption ${bx(first.cap)}` : ''));
+}
+
 async function checkGroupFull() {
-  if (!['title', 'length', 'captions', 'still', 'no-tour', 'seen'].some(want)) return;
+  if (!['title', 'length', 'captions', 'still', 'no-tour', 'seen', 'names'].some(want)) return;
   console.log('run: first visit, watched to the end');
   let R;
-  try { R = await get('full', runFull); } catch (e) { for (const n of ['title', 'length', 'captions', 'still', 'no-tour', 'seen'].filter(want)) check(n === 'seen' ? 'seen (watched, then reload)' : n, false, `run failed: ${e.message}`); return; }
+  try { R = await get('full', runFull); } catch (e) { for (const n of ['title', 'length', 'captions', 'still', 'no-tour', 'seen', 'names'].filter(want)) check(n === 'seen' ? 'seen (watched, then reload)' : n, false, `run failed: ${e.message}`); return; }
   const { rec, st, camDist, ASM, landedAt, clickW } = R;
+  if (want('names')) namesCheck(rec, R.heroWords);
   if (want('title')) {
     const introAt = st.introAt;
     const pre = rec.filter((x) => x.w < clickW);

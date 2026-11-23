@@ -86,6 +86,16 @@ describe('storyLabelPlan', () => {
     expect(storyLabelPlan({ subject: 2, pinned: [4], cap: 0, live: [3], ...f, keepOut: [] })).toEqual([2, 4, 3]);
   });
 
+  it("the film's names (subject only, cap 0, caption not measured): the hero alone, clear of the shade band", () => {
+    const f = field(6);
+    for (let i = 0; i < 6; i++) f.boxes[i] = B(150 + i * 200, 250);
+    const keepOut = storyKeepOut({ width: 1440, height: 900, captionRect: undefined, clockRect: null });
+    const out = storyLabelPlan({ subject: 4, pinned: [], cap: 0, live: [], ...f, keepOut });
+    expect(out).toEqual([4]);
+    const b = f.boxes[4];
+    expect(keepOut.some((k) => rectsOverlap(b, k))).toBe(false);
+  });
+
   it('drops a box inside the caption rectangle', () => {
     const f = field(3);
     const keepOut = storyKeepOut({ width: 1440, height: 900, captionRect: { left: 400, top: 650, width: 640, height: 140 }, clockRect: null });

@@ -2,7 +2,7 @@
 // closing lines that are checked against the data at run time. Every numeral
 // in a caption is computed here from the live rows (papers, mortality, trend),
 // so a weekly refresh never leaves a stale figure in a string.
-import { fmtFull, fmtWord, ppd, deathsPerPaper, trendLabel, ratioStr } from './captions';
+import { fmtFull, fmtWord } from './captions';
 import { ringGroup, GROUP } from './lookState';
 
 // A subject step's reveal: the supernova's prefocus 1200 ms, charge 1000 ms
@@ -76,92 +76,134 @@ export function topByPapers(diseases, n = 4) {
     .slice(0, n);
 }
 
-// Plain words for a ratio (plan 6): "{n} research papers for every death", or
-// "1 research paper for every {n} deaths" when it is under 1. `first` says
-// "research papers" (the first mention in a story); later mentions say
-// "papers". Null when the row has no deaths to divide by.
+// Plain words for a ratio in a story (plan 6), whole numbers only (the shared
+// ratioStr keeps its decimals for the sidebar): "{n} research papers for
+// every death", or "1 research paper for every {n} deaths" when there are
+// fewer papers than deaths; "about 1 research paper for every death" when
+// either side rounds to 1. `first` says "research papers" (the first mention
+// in a story), later mentions say "papers". A row with no deaths figure says
+// "no worldwide death count", one with no papers "no research papers on record".
 export function perDeath(d, first) {
-  const r = ppd(d);
-  if (r == null) return null;
   const many = first ? 'research papers' : 'papers';
   const one = first ? 'research paper' : 'paper';
-  if (r >= 1) return `${ratioStr(r)} ${many} for every death`;
-  return `1 ${one} for every ${ratioStr(deathsPerPaper(d))} deaths`;
+  if (!d || !(d.mortality > 0)) return 'no worldwide death count';
+  if (!(d.papers > 0)) return 'no research papers on record';
+  const r = d.papers / d.mortality;
+  const n = Math.round(r >= 1 ? r : 1 / r);
+  if (n <= 1) return `about 1 ${one} for every death`;
+  return r >= 1 ? `${fmtFull(n)} ${many} for every death` : `1 ${one} for every ${fmtFull(n)} deaths`;
 }
 
 // A row's trend is the change in papers over ten years; the story says so.
-export function decadeTrend(t) {
-  return t === 0 ? 'research steady over ten years' : `${trendLabel(t)} in ten years`;
+// `noun` is what changed ("research papers" the first time in a story,
+// "papers" after). A missing trend gives '' and the caller drops the clause.
+export function decadeTrend(t, noun = 'research papers') {
+  if (t == null || !Number.isFinite(t)) return '';
+  if (t >= 999) return `${noun} surged from zero in ten years`;
+  if (t > 0) return `${noun} up ${t}% in ten years`;
+  if (t < 0) return `${noun} down ${-t}% in ten years`;
+  return `${noun} steady over ten years`;
 }
 
-// The Rich vs Poor closing line: it stands only while the two subjects with
-// the most deaths are also the two with the fewest papers for every death.
-export const RICHPOOR_CLOSING = 'The two that kill the most\nget the fewest papers for every death.';
+// "{first}, {trend}", or "{first}" alone when there is no trend.
+const withTrend = (head, t, noun) => {
+  const tr = decadeTrend(t, noun);
+  return tr ? `${head}, ${tr}` : head;
+};
+
+// The Forgotten closing line: it stands only while every subject's papers are
+// falling.
+export const FORGOTTEN_CLOSING = 'People still die. Research is falling.';
+export const FORGOTTEN_FALLBACK = 'Deaths a year, and research over ten years.';
+export function forgottenClosing(rows) {
+  const ok = rows.length > 0 && rows.every((d) => Number.isFinite(d.trend) && d.trend < 0);
+  return ok ? FORGOTTEN_CLOSING : FORGOTTEN_FALLBACK;
+}
+
+// The Rich vs Poor closing line. "Poorer countries" is the site's own text
+// (data/disease-insights.json, tuberculosis and malaria; tests pin those
+// sentences), and the second line stands only while tuberculosis and malaria
+// are the two of the story's subjects with the fewest papers for every death.
+export const RICHPOOR_CLOSING = 'Tuberculosis and malaria hit poorer countries hardest.\nThey get the fewest papers for every death.';
 export const RICHPOOR_FALLBACK = 'Research papers for every death, side by side.';
 export function richPoorClosing(subjects) {
-  const two = (rows, key) => rows.slice().sort(key).slice(0, 2).map((d) => d.id).sort().join();
-  const ok = subjects.length >= 4 && subjects.every((d) => ppd(d) != null) &&
-    two(subjects, (a, b) => b.mortality - a.mortality) === two(subjects, (a, b) => ppd(a) - ppd(b));
-  return ok ? RICHPOOR_CLOSING : RICHPOOR_FALLBACK;
+  const rated = subjects.filter((d) => d && d.mortality > 0 && d.papers > 0);
+  if (rated.length !== subjects.length || rated.length < 3) return RICHPOOR_FALLBACK;
+  const low = rated.slice().sort((a, b) => a.papers / a.mortality - b.papers / b.mortality)
+    .slice(0, 2).map((d) => d.id).sort().join();
+  return low === 'malaria,tuberculosis' ? RICHPOOR_CLOSING : RICHPOOR_FALLBACK;
+}
+
+// The Most Researched closing line: it says "these four" only while the four
+// subjects are the four diseases with the most papers in the data.
+export function researchedClosing(diseases, subjects) {
+  const n = diseases.length;
+  const top = topByPapers(diseases, 4).map((i) => diseases[i].id).sort().join();
+  const mine = subjects.map((d) => d.id).sort().join();
+  return subjects.length === 4 && top === mine
+    ? `These four have the most papers of all ${n} diseases.`
+    : `Research papers on record, for ${n} diseases.`;
 }
 
 // Story sequences keyed by chip id. A subject step is
 // { id, supernova: true, kind, caption }; a closing line is { kind: 'none', caption }.
 export function buildSequences(idMap, diseases) {
-  const find = (id) => idMap[id];
-  const d = (id) => diseases[idMap[id]];
-  const papersStep = (i) => ({
-    id: i, supernova: true, kind: 'papers',
-    caption: `${diseases[i].label}\n${fmtFull(diseases[i].papers)} research papers`,
-  });
+  const d = (id) => (idMap[id] != null && diseases[idMap[id]] ? diseases[idMap[id]] : null);
+  // A subject step, or null when the disease is missing from the data (the
+  // step is dropped rather than the story throwing).
+  const step = (id, kind, text) => {
+    const row = d(id);
+    return row ? { id: idMap[id], supernova: true, kind, caption: `${row.label}\n${text(row)}` } : null;
+  };
+  const steps = (list, closing) => [...list.filter(Boolean), { kind: 'none', caption: closing }];
 
   const researched = topByPapers(diseases, 4);
-
   const killerIdx = topByDeaths(diseases, 4);
-  const killers = killerIdx.map((i) => ({
-    id: i, supernova: true, kind: 'deaths',
-    caption: `${diseases[i].label}\n${fmtWord(diseases[i].mortality)} deaths every year`,
-  }));
-
-  const cf = d('cystic-fibrosis');
-  const rhd = d('rheumatic-heart-disease');
-  const ms = d('multiple-sclerosis');
-  const tb = d('tuberculosis');
-  const ma = d('malaria');
+  const present = (ids) => ids.map(d).filter(Boolean);
 
   return {
-    researched: [
-      ...researched.map(papersStep),
-      { kind: 'none', caption: `The most papers of all ${diseases.length} diseases.` },
-    ],
-    killers: [
-      ...killers,
-      { kind: 'none', caption: killersClosing(diseases, killerIdx.map((i) => diseases[i])) },
-    ],
-    forgotten: [
-      { id: find('rotavirus'), supernova: true, kind: 'deaths', caption: `Rotavirus\n${fmtFull(d('rotavirus').mortality)} children die yearly, ${decadeTrend(d('rotavirus').trend)}` },
-      { id: find('tetanus'), supernova: true, kind: 'deaths', caption: `Tetanus\n${fmtFull(d('tetanus').mortality)} deaths yearly, ${decadeTrend(d('tetanus').trend)}` },
-      { id: find('hepatitis-c'), supernova: true, kind: 'deaths', caption: `Hepatitis C\n${fmtFull(d('hepatitis-c').mortality)} deaths yearly, ${decadeTrend(d('hepatitis-c').trend)}` },
-      { kind: 'none', caption: 'People still die. Research is falling.' },
-    ],
-    silent: [
-      { id: find('rheumatic-heart-disease'), supernova: true, kind: 'deaths', caption: `Rheumatic Heart Disease\n${fmtFull(rhd.mortality)} deaths a year, only ${fmtFull(rhd.papers)} research papers` },
-      { id: find('norovirus'), supernova: true, kind: 'deaths', caption: `Norovirus\n${fmtFull(d('norovirus').mortality)} deaths a year, only ${fmtFull(d('norovirus').papers)} papers` },
-      { id: find('pertussis'), supernova: true, kind: 'deaths', caption: `Pertussis\n${fmtFull(d('pertussis').mortality)} deaths a year, only ${fmtFull(d('pertussis').papers)} papers` },
-      { id: find('rotavirus'), supernova: true, kind: 'deaths', caption: `Rotavirus\n${fmtFull(d('rotavirus').mortality)} child deaths a year, ${decadeTrend(d('rotavirus').trend)}` },
-      { kind: 'none', caption: 'Many deaths, few research papers.' },
-    ],
-    richpoor: [
-      { id: find('cystic-fibrosis'), supernova: true, kind: 'ratio', caption: `Cystic Fibrosis\n${perDeath(cf, true)}` },
-      { id: find('multiple-sclerosis'), supernova: true, kind: 'ratio', caption: `Multiple Sclerosis\n${perDeath(ms, false)}` },
-      { id: find('tuberculosis'), supernova: true, kind: 'ratio', caption: `Tuberculosis\n${perDeath(tb, false)}, ${fmtWord(tb.mortality)} die yearly` },
-      { id: find('malaria'), supernova: true, kind: 'ratio', caption: `Malaria\n${perDeath(ma, false)}, ${fmtWord(ma.mortality)} die yearly` },
-      { kind: 'none', caption: richPoorClosing([cf, ms, tb, ma]) },
-    ],
-    mismatch: [
-      { id: find('cystic-fibrosis'), supernova: true, kind: 'ratio', caption: `Cystic Fibrosis\n${fmtFull(cf.papers)} research papers for ${fmtFull(cf.mortality)} deaths` },
-      { id: find('rheumatic-heart-disease'), supernova: true, kind: 'ratio', caption: `Rheumatic Heart Disease\n${fmtFull(rhd.papers)} papers for ${fmtFull(rhd.mortality)} deaths` },
-      { kind: 'none', caption: `${cf.label}: ${perDeath(cf, true)}.\n${rhd.label}: ${perDeath(rhd, false)}.` },
-    ],
+    researched: steps(
+      researched.map((i) => ({
+        id: i, supernova: true, kind: 'papers',
+        caption: `${diseases[i].label}\n${fmtFull(diseases[i].papers)} research papers`,
+      })),
+      researchedClosing(diseases, researched.map((i) => diseases[i])),
+    ),
+    killers: steps(
+      killerIdx.map((i) => ({
+        id: i, supernova: true, kind: 'deaths',
+        caption: `${diseases[i].label}\n${fmtWord(diseases[i].mortality)} deaths a year`,
+      })),
+      killersClosing(diseases, killerIdx.map((i) => diseases[i])),
+    ),
+    forgotten: steps([
+      step('rotavirus', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} children die each year`, r.trend, 'research papers')),
+      step('tetanus', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} deaths a year`, r.trend, 'papers')),
+      step('hepatitis-c', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} deaths a year`, r.trend, 'papers')),
+    ], forgottenClosing(present(['rotavirus', 'tetanus', 'hepatitis-c']))),
+    silent: steps([
+      step('rheumatic-heart-disease', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} research papers`),
+      step('norovirus', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} papers`),
+      step('pertussis', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} papers`),
+      step('rotavirus', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} child deaths a year`, r.trend, 'papers')),
+    ], 'Many deaths, few research papers.'),
+    richpoor: steps([
+      step('cystic-fibrosis', 'ratio', (r) => perDeath(r, true)),
+      step('multiple-sclerosis', 'ratio', (r) => perDeath(r, false)),
+      step('tuberculosis', 'ratio', (r) => `${perDeath(r, false)}, ${fmtWord(r.mortality)} die each year`),
+      step('malaria', 'ratio', (r) => `${perDeath(r, false)}, ${fmtWord(r.mortality)} die each year`),
+    ], richPoorClosing(present(['cystic-fibrosis', 'multiple-sclerosis', 'tuberculosis', 'malaria']))),
+    mismatch: steps([
+      step('cystic-fibrosis', 'ratio', (r) => `${fmtFull(r.papers)} research papers for ${fmtFull(r.mortality)} deaths`),
+      step('rheumatic-heart-disease', 'ratio', (r) => `${fmtFull(r.papers)} papers for ${fmtFull(r.mortality)} deaths`),
+    ], mismatchClosing(d('cystic-fibrosis'), d('rheumatic-heart-disease'))),
   };
+}
+
+// The Mismatch closing: both figures said in words, or the one that is there.
+function mismatchClosing(cf, rhd) {
+  const lines = [];
+  if (cf) lines.push(`${cf.label}: ${perDeath(cf, true)}.`);
+  if (rhd) lines.push(`${rhd.label}: ${perDeath(rhd, !cf)}.`);
+  return lines.length ? lines.join('\n') : 'Research papers for every death.';
 }

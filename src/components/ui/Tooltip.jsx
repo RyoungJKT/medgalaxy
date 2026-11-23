@@ -33,6 +33,9 @@ export default function Tooltip() {
   const hoveredNode = useStore(s => s.hoveredNode);
   const connCounts = useStore(s => s.connCounts);
   const selectedNode = useStore(s => s.selectedNode);
+  // A story owns the frame: its caption and the name beside the sphere
+  // already say who this is (plan 6), so the card stays away.
+  const storyActive = useStore(s => s.storyActive);
 
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
   const [anchorPos, setAnchorPos] = useState({ x: 0, y: 0 });
@@ -48,7 +51,7 @@ export default function Tooltip() {
   // Track selected node screen position for persistent tooltip. Desktop skips
   // the per-frame setAnchorPos: the persistent box only ever renders on mobile.
   useEffect(() => {
-    if (!selectedNode || !isMob()) {
+    if (!selectedNode || !isMob() || storyActive) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       return;
     }
@@ -81,7 +84,7 @@ export default function Tooltip() {
 
     rafRef.current = requestAnimationFrame(track);
     return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
-  }, [selectedNode]);
+  }, [selectedNode, storyActive]);
 
   const baseStyle = {
     pointerEvents: 'none', zIndex: 100,
@@ -95,6 +98,8 @@ export default function Tooltip() {
   // already say everything this box repeated an inch away (and it covered the
   // sidebar's Deaths value on a 1280 px laptop). The phone keeps it: there the
   // sidebar does not render, so this is the tap's only readout.
+  if (storyActive) return null;
+
   // Persistent tooltip anchored to selected node
   if (selectedNode && isMob()) {
     const selDisease = selectedNode.disease;

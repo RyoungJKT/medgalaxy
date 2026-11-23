@@ -10,7 +10,7 @@ import {
   compressedCues, compressedPreFired, beginOverture, finishCamera, frameCamera,
   validSeat, pickSeat, buildNormal, SEAT, seatPos, shapeChanged, cancelAfterFrame, glideCentre,
   skipGesture, SKIP_WHEEL_GAP, SKIP_TOUCH_PAIR, SKIP_DOUBLE, cueClock, beat1Tangent, REDUCED_DIP,
-  filmClockAt, lateBy, CUE_DT_MAX,
+  filmClockAt, lateBy, CUE_DT_MAX, filmLabelsOff,
 } from '../src/components/OvertureSequence';
 import { handStartsAt, handMoved } from '../src/components/CameraRig';
 import { sceneRefs } from '../src/sceneRefs';
@@ -223,6 +223,57 @@ describe('sound calls (the engine is called, not just named)', () => {
     expect(st.calls.filter((c) => c[0] === 'caption').length).toBe(1);
   });
   afterAll(() => { if (hadWindow) g.window = prev; else delete g.window; });
+});
+
+describe('the hero named beside its sphere (plan 6)', () => {
+  const idMap = Object.fromEntries(diseases.map((d, i) => [d.id, i]));
+  const store = () => ({ ...fakeStore(), idMap });
+  afterEach(() => { sceneRefs.storyLabels = null; });
+
+  const run = (list, upTo) => { const st = store(); for (const i of dueCues(list, new Set(), upTo)) list[i].run(st); };
+
+  it('names nothing before the hero cue', () => {
+    run(cues, FILM.HERO - 0.01);
+    expect(sceneRefs.storyLabels).toBeNull();
+  });
+
+  it('names the hero, alone, from the hero cue to beat 3', () => {
+    run(cues, FILM.HERO);
+    expect(sceneRefs.storyLabels).toEqual({ subject: idMap.sepsis, pinned: [], cap: 0, capPhone: 0 });
+    const held = sceneRefs.storyLabels;
+    run(cues, FILM.B3 - 0.01);
+    expect(sceneRefs.storyLabels).toBe(held);
+    run(cues, FILM.B3);
+    expect(sceneRefs.storyLabels).toBeNull();
+  });
+
+  it('the compressed (skipped) film names the hero too, and clears at its beat 3 and finish', () => {
+    const cc = compressedCues(CAP);
+    run(cc, FILM_SKIP.SUPPRESS);
+    expect(sceneRefs.storyLabels.subject).toBe(idMap.sepsis);
+    run(cc, FILM_SKIP.HOLD_END);
+    expect(sceneRefs.storyLabels).toBeNull();
+    run(cc, FILM_SKIP.SUPPRESS);
+    run(cc, FILM_SKIP.HOLD_END + FILM_SKIP.RELEASE);
+    expect(sceneRefs.storyLabels).toBeNull();
+  });
+
+  it('the finish clears it, and never clears names another story set', () => {
+    run(cues, FILM.HERO);
+    cues.find((c) => c.id === 'finish').run(store());
+    expect(sceneRefs.storyLabels).toBeNull();
+    const other = { subject: 3, pinned: [], cap: 4, capPhone: 2 };
+    sceneRefs.storyLabels = other;
+    filmLabelsOff();
+    cues.find((c) => c.id === 'beat3').run(store());
+    expect(sceneRefs.storyLabels).toBe(other);
+  });
+
+  it('the reduced film carries the same hero cue', () => {
+    const red = buildNormal(CAP, sepsis, { camDist: 1120 }, seatPos(1120, SEAT.attention0), true);
+    run(red.cues, FILM.HERO);
+    expect(sceneRefs.storyLabels.subject).toBe(idMap.sepsis);
+  });
 });
 
 describe('the end state', () => {

@@ -62,6 +62,11 @@ const STORY_FS = {
   pinned: { desk: 12, mob: 10 }, rest: { desk: 11, mob: 10 },
 };
 const STORY_REST_OP = 0.9;
+// The dark halo of a name and its description while the description shows:
+// layered shadows in the page's background colour, so the words read over
+// neighbouring spheres and edge lines. A static rule; nothing per frame.
+const HALO = '#06080d';
+const HALO_CSS = `[data-hl] .lbl-name, [data-hl] .lbl-gloss { text-shadow: 0 0 1px ${HALO}, 0 0 1px ${HALO}, 0 0 2px ${HALO}, 0 0 2px ${HALO}, 0 0 3px ${HALO}, 0 0 5px ${HALO}, 0 0 9px ${HALO}; }`;
 const NO_PINS = [];
 // A sphere whose flash or spark is above this is named beyond the cap.
 const LIVE_MIN = 0.2;
@@ -248,6 +253,10 @@ export default function NodeLabels() {
     const setGloss = (el, i, gfs) => {
       if (glossWritten[i] === gfs) return;
       glossWritten[i] = gfs;
+      // A label with its description showing (selected, or a story's
+      // subject) gets the dark halo (HALO_CSS); written only on a change.
+      if (gfs > 0) el.setAttribute('data-hl', '');
+      else el.removeAttribute('data-hl');
       const g = el.children[1];
       if (!g) return;
       if (gfs > 0) {
@@ -275,8 +284,17 @@ export default function NodeLabels() {
       // The overture owns the frame: no label layer over the film (the beat
       // board calls for in-world micro-labels only, and DOM labels keep their
       // category color through the palette suppression).
+      // The film may name its own subject through sceneRefs.storyLabels (plan
+      // 6): then the story-mode pass runs, and nothing else shows.
       if (storeState.overtureActive) {
-        if (container.style.visibility !== 'hidden') container.style.visibility = 'hidden';
+        const sl = sceneRefs.storyLabels;
+        if (!sl) {
+          if (container.style.visibility !== 'hidden') container.style.visibility = 'hidden';
+        } else {
+          if (container.style.visibility === 'hidden') container.style.visibility = '';
+          if (canvas !== measured) watch(canvas);
+          storyFrame(sl, camera, container.children, storeState);
+        }
         requestAnimationFrame(update);
         return;
       }
@@ -686,50 +704,54 @@ export default function NodeLabels() {
   }, [diseases, mob]);
 
   return (
-    <div
-      ref={containerRef}
-      className="absolute inset-0 pointer-events-none z-30 overflow-hidden"
-    >
-      {diseases.map((d) => (
-        <div
-          key={d.id}
-          className="absolute"
-          style={{
-            left: 0,
-            top: 0,
-            transform: 'translateX(-50%)',
-            // Same shrink-to-fit width bug as HintChips/OvertureCaption/
-            // TimeRail (Task 17 report section 2). Labels now sit at left 0
-            // and move by transform, but max-content stays: it is what makes
-            // the box the same at any offset. Originally `el.style.left` set
-            // a per-node pixel offset (not the literal `50%` the other fixed
-            // components use), but the mechanism is identical — an
-            // absolutely positioned box with `width` auto and `right` auto
-            // resolves its Chromium shrink-to-fit width against the space
-            // remaining between `left` and the containing block's right edge,
-            // not the label's natural width. A label anchored anywhere right
-            // of center (`sx` clamped up to `rc.width - 40`, i.e. as little
-            // as 40px of "available width" at the clamp) wrapped its disease
-            // name one word per line. max-content sizes each label to its
-            // own text.
-            width: 'max-content',
-            fontFamily: "'IBM Plex Mono', monospace",
-            fontSize: mob ? 7 : 9,
-            color: neglectMode
-              ? neglectColor(d.mortality > 0 ? d.papers / d.mortality : 0)
-              : CC[d.category],
-            textAlign: 'center',
-            whiteSpace: 'nowrap',
-            textShadow:
-              '0 0 4px rgba(0,0,0,0.8), 0 1px 2px rgba(0,0,0,0.9)',
-          }}
-        >
-          <span className="lbl-name">{plainName(d)}</span>
-          {/* The plain description, a second line shown by style only: under
-            the selected name, and under a cinematic story's subject. */}
-          <span className="lbl-gloss" style={{ display: 'none', opacity: 0.85, fontWeight: 400 }}>{glossOf(d)}</span>
-        </div>
-      ))}
-    </div>
+    <>
+      {/* Outside the label container: its children are indexed by disease. */}
+      <style>{HALO_CSS}</style>
+      <div
+        ref={containerRef}
+        className="absolute inset-0 pointer-events-none z-30 overflow-hidden"
+      >
+        {diseases.map((d) => (
+          <div
+            key={d.id}
+            className="absolute"
+            style={{
+              left: 0,
+              top: 0,
+              transform: 'translateX(-50%)',
+              // Same shrink-to-fit width bug as HintChips/OvertureCaption/
+              // TimeRail (Task 17 report section 2). Labels now sit at left 0
+              // and move by transform, but max-content stays: it is what makes
+              // the box the same at any offset. Originally `el.style.left` set
+              // a per-node pixel offset (not the literal `50%` the other fixed
+              // components use), but the mechanism is identical — an
+              // absolutely positioned box with `width` auto and `right` auto
+              // resolves its Chromium shrink-to-fit width against the space
+              // remaining between `left` and the containing block's right edge,
+              // not the label's natural width. A label anchored anywhere right
+              // of center (`sx` clamped up to `rc.width - 40`, i.e. as little
+              // as 40px of "available width" at the clamp) wrapped its disease
+              // name one word per line. max-content sizes each label to its
+              // own text.
+              width: 'max-content',
+              fontFamily: "'IBM Plex Mono', monospace",
+              fontSize: mob ? 7 : 9,
+              color: neglectMode
+                ? neglectColor(d.mortality > 0 ? d.papers / d.mortality : 0)
+                : CC[d.category],
+              textAlign: 'center',
+              whiteSpace: 'nowrap',
+              textShadow:
+                '0 0 4px rgba(0,0,0,0.8), 0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            <span className="lbl-name">{plainName(d)}</span>
+            {/* The plain description, a second line shown by style only: under
+              the selected name, and under a cinematic story's subject. */}
+            <span className="lbl-gloss" style={{ display: 'none', opacity: 0.85, fontWeight: 400 }}>{glossOf(d)}</span>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
