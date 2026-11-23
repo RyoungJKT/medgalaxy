@@ -225,7 +225,7 @@ export function minuteField(diseases, curPos, drift = 0, drawn = 'deaths') {
     spheres[i] = { pos, r, rShown };
     R = Math.max(R, len(pos) + r);
   }
-  return { spheres, R };
+  return { spheres, R, drawn };
 }
 
 // ─── Seats ───────────────────────────────────────────────────────────────────
@@ -305,7 +305,7 @@ export function seatSearch(field, idx, portrait, camDist) {
     const d = rotY(out0, a * DEG, [0, 0, 0]);
     outer.push([subj.pos[0] + d[0] * far, subj.pos[1] + d[1] * far, subj.pos[2] + d[2] * far]);
   }
-  return { subj, hero: { pos: subj.pos, r: subj.rShown * k }, others, outer };
+  return { subj, hero: { pos: subj.pos, r: subj.rShown * k }, others, outer, drawn: field.drawn || 'deaths' };
 }
 
 // The hold closeSeat builds from an accepted heroSeat candidate.
@@ -333,7 +333,7 @@ export function* closeSeatSteps({ field, idx, from, fromTarget = [0, 0, 0], port
     const bases = [from, ...search.outer];
     for (let bi = 0; bi < bases.length; bi++) {
       const base = bases[bi];
-      const args = { hero: search.hero, from: base, fromTarget: bi === 0 ? fromTarget : subj.pos, spheres: search.others, portrait, aspect };
+      const args = { hero: search.hero, from: base, fromTarget: bi === 0 ? fromTarget : subj.pos, spheres: search.others, portrait, aspect, drawn: search.drawn };
       let cand = null;
       try {
         cand = seatSteps ? yield* seatSteps(args, idx) : seatOf(args, idx);
@@ -890,7 +890,11 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
   plan.readyUntil = T.open1;
   plan.stops = [];
   plan.clearance = {};
-  plan.held = [{ t: -Infinity, pos: [...from], target: [...fromTarget] }];
+  plan.held = [{ t: -Infinity, pos: [...from], target: [...fromTarget], fi: -1 }];
+  // Reduced motion's dips: one at each held frame's time, known from the
+  // play's times before any seat is found (the plan is only built a little
+  // ahead of the clock, and the first cut must dip even on a cold press).
+  plan.dips = [...T.seats.slice(0, stops.length), T.lookSeat, T.pull1];
   yield plan;
   let at = minutePose(plan, T.open1, mkPose());
   const e = 1e-3;
@@ -907,7 +911,7 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
     plan.stops.push(pass.hold);
     plan.clearance[`stop${k + 1}`] = pass.path.clearance;
     const p0 = holdPose(pass.hold, 0, mkPose());
-    plan.held.push({ t: T.seats[k], pos: p0.pos, target: p0.target });
+    plan.held.push({ t: T.seats[k], pos: p0.pos, target: p0.target, fi: pass.hold.fallback ? -1 : idx });
     plan.readyUntil = T.outs[k];
     at = pass.end; v = pass.vOut; prev = pass.hold.fallback ? -1 : idx;
     yield plan;
@@ -953,13 +957,12 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
   plan.segs.push(leg, look);
   plan.clearance.look = way.clearance;
   plan.look = { pos: lp.pos, target: lp.target, dist, fill, omega, band };
-  plan.held.push({ t: T.lookSeat, pos: lp.pos, target: lp.target });
+  plan.held.push({ t: T.lookSeat, pos: lp.pos, target: lp.target, fi: -1 });
 
   // Home.
   const home = yield* pullHomeSteps(plan, T.pull0, T.pull1, rest, field.spheres);
   plan.clearance.rest = home.clearance;
-  plan.held.push({ t: T.pull1, pos: [...rest], target: [0, 0, 0] });
-  plan.dips = plan.held.slice(1).map((x) => x.t);
+  plan.held.push({ t: T.pull1, pos: [...rest], target: [0, 0, 0], fi: -1 });
   plan.rest = [...rest];
   plan.readyUntil = Infinity;
   return plan;
@@ -969,12 +972,21 @@ export function edgePlan(o) {
 }
 
 // Reduced motion for a plan that lists its held frames (plan.held, { t, pos,
-// target }, in time order): the last one whose time has come.
-export function heldPose(plan, t, out) {
+// target, fi }, in time order): the last one whose time has come. A held
+// frame on a stop (`fi`, the sphere it frames) rides that sphere's drift, as
+// the moving hold does (cur, cat: the spheres' places now and planned; none
+// given: the planned frame).
+export function heldPose(plan, t, out, cur, cat) {
   const h = plan.held;
   let k = 0;
   for (let j = 1; j < h.length; j++) if (t >= h[j].t) k = j;
-  return setPose(out, h[k].pos, h[k].target);
+  setPose(out, h[k].pos, h[k].target);
+  const fi = h[k].fi != null ? h[k].fi : -1;
+  if (fi >= 0 && cur && cat) {
+    driftOf(fi, cur, cat, _fa);
+    for (let q = 0; q < 3; q++) { out.pos[q] += _fa[q]; out.target[q] += _fa[q]; }
+  }
+  return out;
 }
 
 // How far the plan's spheres have drifted from where it was planned (the
@@ -1229,7 +1241,8 @@ export function createMinuteEngine(env = {}) {
     if (useMinute.getState().active) useMinute.getState().stop();
   }
 
-  const now = () => (typeof performance !== 'undefined' ? performance.now() : 0);
+  // The slices' clock (env.now: a test's own, to hold a plan partly built).
+  const now = env.now || (() => (typeof performance !== 'undefined' ? performance.now() : 0));
 
   // ── The scripts ──
   // What differs between the stories the engine plays: the field it plans
@@ -1306,6 +1319,7 @@ export function createMinuteEngine(env = {}) {
 
   const edgeScript = {
     kind: 'edge',
+    nearCam: true,
     field: (diseases, pos) => minuteField(diseases, pos, MINUTE_CAM.DRIFT, 'papers'),
     setup(ctx) {
       const { diseases, field, from, fromTarget, turn0, portrait, aspect, frame, rest, seek } = ctx;
@@ -1314,7 +1328,7 @@ export function createMinuteEngine(env = {}) {
       r.sched = { n: diseases.length, stops, captions, labels: diseases.map((d) => plainName(d)) };
       r.cues = edgeCues(captions, T.end);
       r.T = { END: T.end, PULL1: T.pull1, TRAVEL0: T.open1, acts: T.acts, edge: T };
-      r.names = edgeLabelPlan(stops, T);
+      r.names = edgeLabelPlan(stops, T, diseases);
       const look = captions.filter((c) => c.id === 'far' || c.id === 'deaths');
       r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait };
       r.planGen = edgePlanSteps({ ...r.build, portrait, aspect });
@@ -1363,7 +1377,7 @@ export function createMinuteEngine(env = {}) {
     const sA = seatSearch(b.field, b.subjects.a, ps.portrait, b.camDist);
     if (sA) {
       try {
-        seatOf({ hero: sA.hero, from: P.pos, fromTarget: P.target, spheres: sA.others, portrait: ps.portrait, aspect: ps.aspect }, b.subjects.a);
+        seatOf({ hero: sA.hero, from: P.pos, fromTarget: P.target, spheres: sA.others, portrait: ps.portrait, aspect: ps.aspect, drawn: sA.drawn }, b.subjects.a);
       } catch (e) { /* closeSeat drops a failed search */ }
     }
     r.planStage = 2;
@@ -1394,9 +1408,11 @@ export function createMinuteEngine(env = {}) {
     unitMs: 0,     // the longest single step seen, to stop a slice before its budget
     stats: { done: false, slices: 0, maxSliceMs: 0, totalMs: 0 },
   };
-  // The seat searches read the spheres' places and largest radii (the size
-  // drawn in the holds reaches them only through the subject's radius, which
-  // is in the memo's key), so the two stories' fields share one scope.
+  // The seat searches read the spheres' places, their largest radii and the
+  // other spheres' drawn sizes (heroSeat's rival test), so the size drawn in
+  // the holds (the field's `drawn`: deaths for the minute, papers for the
+  // edge) is in each memo key (seatKey). The two stories' fields share one
+  // scope (the places and largest radii are the same) and keep apart by key.
   const sameField = (a, b) => {
     if (!a || !b || a.spheres.length !== b.spheres.length || a.R !== b.R) return false;
     for (let i = 0; i < a.spheres.length; i++) {
@@ -1418,7 +1434,7 @@ export function createMinuteEngine(env = {}) {
     cache.stats.done = false;
     return field;
   }
-  const seatKey = (a, idx) => `${idx}|${a.portrait ? 1 : 0}|${a.aspect}|${a.hero.r}|${a.from[0]},${a.from[1]},${a.from[2]}|${a.fromTarget[0]},${a.fromTarget[1]},${a.fromTarget[2]}`;
+  const seatKey = (a, idx) => `${idx}|${a.drawn || 'deaths'}|${a.portrait ? 1 : 0}|${a.aspect}|${a.hero.r}|${a.from[0]},${a.from[1]},${a.from[2]}|${a.fromTarget[0]},${a.fromTarget[1]},${a.fromTarget[2]}`;
   function seatOf(args, idx) {
     const key = seatKey(args, idx);
     if (cache.map.has(key)) return cache.map.get(key);
@@ -1443,7 +1459,7 @@ export function createMinuteEngine(env = {}) {
     const tasks = [];
     const sA = seatSearch(field, subjects.a, portrait, cd);
     const sB = seatSearch(field, subjects.b, portrait, cd);
-    const run = (s, idx, from, fromTarget) => seatSteps({ hero: s.hero, from, fromTarget, spheres: s.others, portrait, aspect }, idx);
+    const run = (s, idx, from, fromTarget) => seatSteps({ hero: s.hero, from, fromTarget, spheres: s.others, portrait, aspect, drawn: s.drawn }, idx);
     if (sA) for (const base of sA.outer) tasks.push(() => run(sA, subjects.a, base, sA.subj.pos));
     if (sB) for (const base of sB.outer) tasks.push(() => run(sB, subjects.b, base, sB.subj.pos));
     if (sA && sB) {
@@ -1569,9 +1585,11 @@ export function createMinuteEngine(env = {}) {
     sceneRefs.minuteLive = true;
     // The controls' own nearest distance would push the camera back from a
     // close seat on a small sphere ("To the edge" frames its last stop from a
-    // few units): lowered to the near plane while a story has the camera,
-    // put back once it is at rest (restoreControls).
-    if (ctl && r.minDist == null && typeof ctl.minDistance === 'number') {
+    // few units): lowered to the near plane while that story has the camera,
+    // put back once it is at rest, on any exit and on unmount
+    // (restoreControls). Only the script that asks (`nearCam`): "One minute"
+    // keeps the controls' own limit, its release included.
+    if (S.nearCam && ctl && r.minDist == null && typeof ctl.minDistance === 'number') {
       r.minDist = ctl.minDistance;
       ctl.minDistance = Math.min(ctl.minDistance, 1);
     }
@@ -2005,7 +2023,7 @@ export function createMinuteEngine(env = {}) {
         minutePose(r.plan, t, r.pose);
         writePose(r.pose);
       } else if (reduced()) {
-        S.reducedPose(r.plan, t, r.pose);
+        S.reducedPose(r.plan, t, r.pose, st.curPos, st.catPos);
         writePose(r.pose);
       }
       if (!sceneRefs.handover.cancelled) sceneRefs.handover.speed = REST_ROTATE_SPEED;
@@ -2032,7 +2050,7 @@ export function createMinuteEngine(env = {}) {
 
     // ── Camera ──
     if (reduced()) {
-      S.reducedPose(r.plan, t, r.tmp);
+      S.reducedPose(r.plan, t, r.tmp, st.curPos, st.catPos);
       let a = S.reducedDip(r.plan, t);
       if (b && w > 0) {
         // A jump: hold the frame we had until the dip is opaque.
@@ -2158,6 +2176,7 @@ export function createMinuteEngine(env = {}) {
     prewarm,
     prewarmState,
     cacheSize: () => cache.map.size,
+    restoreControls,
     state,
     pose: (t, out) => minutePose(r.plan, t, out || mkPose()),
   };
@@ -2347,6 +2366,8 @@ export default function MinuteStory({ camDist }) {
       window.removeEventListener('pointercancel', onUp, true);
       window.removeEventListener('keydown', onKey);
       if (sceneRefs.minuteEnd) sceneRefs.minuteEnd = null;
+      // The controls outlive this component: their nearest distance back.
+      eng.restoreControls();
       delete window.__minute;
     };
   }, []);

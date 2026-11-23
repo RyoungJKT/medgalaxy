@@ -49,6 +49,10 @@ export const easeGlide = (p) => 1 - Math.pow(1 - p, 3) * (1 - RESIDUAL) - (1 - p
 // rate the handover feeds on) is unchanged.
 const easePull = (p) => easeGlide(p * p * (2 - p));
 
+// The film's hero: the disease it flies to and captions, by its id in the
+// data (read through the id map in the three places below).
+export const FILM_HERO_ID = 'sepsis';
+
 export const HANDOVER_LEAD = 0.3; // last 300 ms of the pull-back arm the orbit controls
 export const HANDOVER_DECAY = 1.0;
 export const REST_ROTATE_SPEED = 0.3; // OrbitControls autoRotateSpeed at rest
@@ -174,7 +178,7 @@ function captionCue(t, CAP, cap) {
 // finish and when the film unmounts. One object, reused.
 const FILM_LABELS = { subject: -1, pinned: [], cap: 0, capPhone: 0 };
 export function filmLabelsOn(s) {
-  const i = s && s.idMap ? s.idMap.sepsis : undefined;
+  const i = s && s.idMap ? s.idMap[FILM_HERO_ID] : undefined;
   if (i == null || i < 0) return;
   FILM_LABELS.subject = i;
   sceneRefs.storyLabels = FILM_LABELS;
@@ -483,7 +487,7 @@ function setPose(o, pos, target) {
 // larger of its papers and deaths sizes), plus the hero at its deaths size.
 function filmField(store) {
   const { diseases, idMap, curPos } = store;
-  const hi = idMap ? idMap.sepsis : undefined;
+  const hi = idMap ? idMap[FILM_HERO_ID] : undefined;
   const others = [];
   for (let i = 0; i < diseases.length; i++) {
     if (i === hi) continue;
@@ -818,7 +822,7 @@ const _centre = [0, 0, 0];
 // A fresh normal (or reduced) timeline, written into the film's state `r`.
 function freshNormal(r, ctx, startPose, startVel = null, b1From = 0) {
   const { diseases, idMap } = useStore.getState();
-  const heroIdx = idMap ? idMap.sepsis : undefined;
+  const heroIdx = idMap ? idMap[FILM_HERO_ID] : undefined;
   const hero = heroIdx !== undefined ? diseases[heroIdx] : null;
   const CAP = filmCaptions(diseases.length, hero);
   r.CAP = CAP;

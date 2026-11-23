@@ -8,11 +8,12 @@
 // plain numbers, captions as data the engine's cues fire once, every channel
 // a function of one clock. The camera is the minute's engine
 // (MinuteStory.jsx) playing this story's script.
-import { ringGroup, GROUP } from './lookState';
+import { ringGroup, hasSphere, GROUP } from './lookState';
 import { readMs } from './storyTiming';
 import { plainName, plainSource } from '../content/plainWords';
 import { fmtFull, fmtWord } from './captions';
 import { paced, minuteCues, minuteSubjects } from './minuteStory';
+import { FILM_HERO_ID } from '../components/OvertureSequence';
 
 // The story's clock: the lengths it is built from, in seconds. Every time of
 // a play is computed from these and the reading rule (edgeTimeline): a
@@ -37,16 +38,28 @@ export const EDGE = {
 };
 
 // The words that do not change with the data.
+// The keys keep their first names (the check tools read them); the words
+// are the ones a first-time viewer reads.
 export const EDGE_WORDS = {
-  attention: 'This map is arranged by attention.',
+  attention: 'This map is arranged by how much each disease is studied.',
   centre: 'At its centre: the disease the world studies most.',
   outward: 'The further from the centre, the less a disease is studied.',
-  far: 'From out here, the centre is far away.',
+  far: 'From out here, the centre of the map is far away.',
   deaths: 'Now size every disease by the people it kills.',
-  distance: 'Distance on this map is attention. It is not how many people a disease kills.',
+  distance: 'Distance from the centre shows how little a disease is studied.',
+  notDeaths: 'It is not how many people it kills.',
   deathsData: 'Deaths: the latest worldwide estimate for each disease.',
-  ring: 'The ring around each ball is its research.',
+  ring: 'The ring around each ball shows its research papers.',
 };
+
+// An English ordinal: 1st, 2nd, 3rd, 4th, ... 11th, 12th, 13th, 21st, 101st,
+// 111th, 112th, 113th, 121st.
+export function ordinal(n) {
+  const v = Math.abs(Math.trunc(n));
+  const teen = v % 100;
+  const suf = teen >= 11 && teen <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][v % 10] || 'th';
+  return `${Math.trunc(n)}${suf}`;
+}
 
 const isGlobal = (d) => ringGroup(d) === GROUP.GLOBAL;
 const count = (n, unit) => `${fmtFull(n)} ${unit}${n === 1 ? '' : 's'}`;
@@ -60,10 +73,14 @@ export function edgeRanking(diseases) {
   return diseases.map((d, i) => i).sort((a, b) => diseases[b].papers - diseases[a].papers || a - b);
 }
 
-// The opening film's hero, by the rule it answers to (minuteStory.js
-// minuteSubjects: the largest worldwide death count).
-export function filmHero(diseases) {
-  return minuteSubjects(diseases).hero;
+// The opening film's hero: the disease whose id the film flies to
+// (OvertureSequence.jsx FILM_HERO_ID), looked up through the id map. With no
+// such disease (an altered data set), the rule the hero answers to today
+// (minuteStory.js minuteSubjects: the largest worldwide death count).
+export function filmHero(diseases, idMap) {
+  const ids = idMap || Object.fromEntries(diseases.map((d, i) => [d.id, i]));
+  const i = ids[FILM_HERO_ID];
+  return i != null && i >= 0 && i < diseases.length ? i : minuteSubjects(diseases).hero;
 }
 
 /**
@@ -102,7 +119,7 @@ export function edgeStops(diseases, hero = filmHero(diseases)) {
 
 // The caption of a stop between the centre and the edge.
 function middleCaption(id, d, rank, total, t) {
-  const lines = [`${plainName(d)} is number ${rank} of ${total} by research.`, `It kills ${fmtWord(d.mortality)} people a year.`];
+  const lines = [`${plainName(d)} is the ${ordinal(rank)} most studied of ${total} diseases.`, `It kills ${fmtWord(d.mortality)} people a year.`];
   return paced(id, t, 0, lines, `${count(d.papers, 'research paper')}. ${noStop(plainSource(d))}.`);
 }
 
@@ -113,8 +130,9 @@ function middleCaption(id, d, rank, total, t) {
  * starts; legs[0] = open1), look0 (the flight out to the look back), lookSeat,
  * morph0 and morph1 (papers sizes to deaths sizes), pull0 and pull1 (the
  * flight home), unmorph0 and unmorph1 (the sizes back), end, and acts (the
- * times Space jumps to: the start, each flight to a later stop, the look back,
- * the flight home).
+ * times Space jumps to: the start, each flight to a stop (the first one
+ * included, so one press in the opening lands on stop 1), the look back, the
+ * flight home).
  */
 export function edgeTimeline(diseases, stops) {
   const E = EDGE;
@@ -148,7 +166,7 @@ export function edgeTimeline(diseases, stops) {
       seat = leg(t, E.LEG);
     }
     if (!c && s.role === 'edge') {
-      c = paced('edge', seat, 0, [`And at the very edge: ${plainName(d)}.`, `${count(d.papers, 'research paper')}. Number ${total} of ${total}.`],
+      c = paced('edge', seat, 0, [`And at the very edge: ${plainName(d)}.`, `${count(d.papers, 'research paper')}. The least studied of all ${total}.`],
         `${noStop(plainSource(d))}.`);
     } else if (!c) {
       c = middleCaption(s.role, d, s.rank, total, seat);
@@ -162,7 +180,7 @@ export function edgeTimeline(diseases, stops) {
   T.lookSeat = leg(t, E.LOOK_TRAVEL);
   const far = paced('far', T.lookSeat, 0, [EDGE_WORDS.far], null);
   captions.push(far);
-  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths, EDGE_WORDS.distance], EDGE_WORDS.deathsData, EDGE_WORDS.ring);
+  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths, EDGE_WORDS.distance, EDGE_WORDS.notDeaths], EDGE_WORDS.deathsData, EDGE_WORDS.ring);
   captions.push(deaths);
   T.morph0 = deaths.t + E.MORPH_AFTER;
   T.morph1 = T.morph0 + E.MORPH_DUR;
@@ -171,7 +189,7 @@ export function edgeTimeline(diseases, stops) {
   T.unmorph1 = T.pull0 + E.UNMORPH1;
   T.pull1 = T.pull0 + E.PULL;
   T.end = T.pull1 + E.TAIL;
-  T.acts = [0, ...T.legs.slice(1), T.look0, T.pull0];
+  T.acts = [0, ...T.legs, T.look0, T.pull0];
   return { captions, T };
 }
 
@@ -225,13 +243,17 @@ export function edgeFx(t, o = {}, T, base = 0, reduced = false) {
 // the largest spheres; each stop is the subject, with its plain description,
 // from halfway through the flight to it (stop 1 from the flight's start) to
 // halfway through the next flight; the look back names up to 20 (phone 8)
-// with the four stops pinned; none from the flight home on.
+// with the four stops pinned; while the sizes are deaths (from the size
+// change on) only the stops that keep a sphere in those sizes stay pinned (a
+// disease with no worldwide death figure has none, and its name would sit
+// over nothing); none from the flight home on. Each act's pinned array is
+// built here once, so the names change only when the act does.
 export const EDGE_CAPS = {
   start: { cap: 6, capPhone: 2 },
   close: { cap: 6, capPhone: 2 },
   look: { cap: 20, capPhone: 8 },
 };
-export function edgeLabelPlan(stops, T) {
+export function edgeLabelPlan(stops, T, diseases) {
   const acts = [{ subject: -1, pinned: [], ...EDGE_CAPS.start }];
   const times = [0];
   stops.forEach((s, k) => {
@@ -240,6 +262,11 @@ export function edgeLabelPlan(stops, T) {
   });
   acts.push({ subject: -1, pinned: stops.map((s) => s.i), ...EDGE_CAPS.look });
   times.push((T.look0 + T.lookSeat) / 2);
+  if (diseases && T.morph0 < T.pull0) {
+    const drawn = stops.filter((s) => diseases[s.i] && hasSphere(ringGroup(diseases[s.i]))).map((s) => s.i);
+    acts.push({ subject: -1, pinned: drawn, ...EDGE_CAPS.look });
+    times.push(T.morph0);
+  }
   acts.push(null);
   times.push(T.pull0);
   return { acts, times, pinned: [], pins: [] };

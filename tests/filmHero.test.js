@@ -66,8 +66,10 @@ function rivalGetsHeroDeaths() {
 
 describe('the film\'s hero and the ignition\'s hero', () => {
   it('the film picks its hero by the fixed id, in both places it needs one', () => {
-    const uses = OVERTURE.match(/idMap\s*\?\s*idMap\.sepsis\s*:\s*undefined/g) || [];
+    expect(OVERTURE).toMatch(/export const FILM_HERO_ID = 'sepsis';/);
+    const uses = OVERTURE.match(/idMap\s*\?\s*idMap\[FILM_HERO_ID\]\s*:\s*undefined/g) || [];
     expect(uses.length).toBe(2);
+    expect(OVERTURE).not.toMatch(/idMap\.sepsis/);
   });
 
   // The ignition's two hottest diseases with their weights, for the message.

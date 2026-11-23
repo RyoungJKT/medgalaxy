@@ -60,13 +60,18 @@ const primaryStyle = {
   transition: `background ${DUR.fast}ms ${EASE.ui}, border-color ${DUR.fast}ms ${EASE.ui}`,
 };
 
-function Primary({ copy, onClick, mob, start }) {
+// On a phone the tour's button takes the whole row and the two story buttons
+// share the next one, half each (`half`): their second line wraps, centred.
+function Primary({ copy, onClick, mob, start, half = false }) {
+  const size = !mob ? {} : half
+    ? { flex: '1 1 0', minWidth: 0, padding: '5px 8px', justifyContent: 'center' }
+    : { width: '100%', flex: '0 0 100%', padding: '5px 12px' };
   return (
     <button
       className="home-band-primary"
       data-mg-start={start}
       onClick={() => { markStarter(start); if (onClick() === false) clearStarter(); }}
-      style={{ ...primaryStyle, padding: mob ? '5px 12px' : '9px 22px', width: mob ? '100%' : undefined }}
+      style={{ ...primaryStyle, padding: '9px 22px', ...size, textAlign: 'center' }}
     >
       <span style={{ fontSize: mob ? 13 : 14, fontWeight: 600, lineHeight: 1.2 }}>{copy.label}</span>
       <span style={{ fontSize: mob ? 10 : 11, color: '#334155', lineHeight: 1.2 }}>{copy.line}</span>
@@ -117,12 +122,12 @@ export default function HomeBand() {
       }}
     >
       <div style={{
-        display: 'flex', flexDirection: mob ? 'column' : 'row', gap: mob ? 6 : 12,
+        display: 'flex', flexDirection: 'row', flexWrap: mob ? 'wrap' : 'nowrap', gap: mob ? 6 : 12,
         width: mob ? '100%' : undefined,
       }}>
         <Primary copy={copy.tour} onClick={playTour} mob={mob} start="tour" />
-        <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" />
-        <Primary copy={copy.edge} onClick={playEdge} mob={mob} start="edge" />
+        <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" half />
+        <Primary copy={copy.edge} onClick={playEdge} mob={mob} start="edge" half />
       </div>
       <div style={{
         fontSize: mob ? 9 : 10, color: '#94a3b8', letterSpacing: '0.08em',

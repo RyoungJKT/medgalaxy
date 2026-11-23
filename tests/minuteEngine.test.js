@@ -15,12 +15,13 @@ import {
   REDUCED_PLACES, storyFx, reducedMinuteFx, settleMinute, createMinuteEngine, easeHermite, FX_REST,
   behindCount, releaseTime, exampleSeat, wideBand,
   storyBand, captionBlockPx, clockBlockPx, captionStates, CAPTION_CSS, CLOCK_CSS, frameOf,
-  edgePlan, edgePlanSteps, drainSteps, heldPose, followDrift, EDGE_CAM,
+  edgePlan, edgePlanSteps, drainSteps, heldPose, followDrift, EDGE_CAM, seatSearch,
 } from '../src/components/MinuteStory';
 import { edgeStops, edgeTimeline, EDGE_WORDS, edgeLabelPlan } from '../src/utils/edgeStory';
 import { readFileSync } from 'node:fs';
 import { nR } from '../src/utils/helpers';
 import { screenBox } from '../src/utils/filmCamera';
+import { ringGroup, hasSphere } from '../src/utils/lookState';
 
 const DEG = Math.PI / 180;
 const TAN_HALF = Math.tan((FOV_DEG * DEG) / 2);
@@ -1143,7 +1144,36 @@ describe('To the edge: the engine', () => {
     expect(useStore.getState().storyVisible).toBe(true);
   });
 
+  it('in the deaths sizes the names pin only the stops with a sphere, one array, set once at the size change', () => {
+    useMinute.getState().start('edge');
+    const drawn = eStops.filter((s) => hasSphere(ringGroup(diseases[s.i]))).map((s) => s.i);
+    const n = Math.round((ET.pull0 - 0.05) * FPS);
+    let lookSl = null, deathsSl = null, changes = 0, prev;
+    for (let k = 0; k <= n; k++) {
+      const t = k / FPS;
+      engine.frame(t);
+      const sl = sceneRefs.storyLabels;
+      if (sl !== prev) { changes++; prev = sl; }
+      if (t >= (ET.look0 + ET.lookSeat) / 2 + 0.05 && t < ET.morph0 - 0.05) {
+        if (lookSl) expect(sl).toBe(lookSl); else lookSl = sl;
+      }
+      if (t >= ET.morph0 + 0.05) {
+        if (deathsSl) expect(sl).toBe(deathsSl); else { deathsSl = sl; var deathsArr = sl.pinned; }
+        expect(sl.pinned).toBe(deathsArr);
+      }
+    }
+    expect(lookSl.pinned).toEqual(eStops.map((s) => s.i));
+    expect(deathsSl.pinned).toEqual(drawn);
+    expect(deathsSl).not.toBe(lookSl);
+    // The start, each stop, the look back and the deaths sizes: no other change.
+    expect(changes).toBe(eStops.length + 3);
+  });
+
   it('the press frame does no seat work; the seats are found in slices under the first caption', () => {
+    // The slices' own clock, 0.1 ms per reading, so the count of slices does
+    // not depend on how busy the machine running the suite is.
+    let ms = 0;
+    makeEngine({ now: () => (ms += 0.1) });
     useMinute.getState().start('edge');
     engine.frame(0);
     expect(engine.r.planStage).toBe(1);
@@ -1263,6 +1293,56 @@ describe('To the edge: the engine', () => {
     atRest();
   });
 
+  it('reduced motion with the spheres drifted: each held stop rides its sphere, framed as planned', () => {
+    makeEngine({ reduced: true });
+    const cat = st0.catPos;
+    const saved = useStore.getState().curPos;
+    // A drift as large as the idle drift gets (about 19.7 units), different per sphere.
+    const cur = cat.map((p, i) => [p[0] + 14 * Math.sin(i * 1.7), p[1] + 9 * Math.cos(i * 0.9), p[2] - 11 * Math.sin(i * 0.4)]);
+    useStore.setState({ curPos: cur });
+    try {
+      useMinute.getState().start('edge');
+      let c = 0;
+      for (let k = 0; k < eStops.length; k++) {
+        const t = (ET.seats[k] + ET.outs[k]) / 2;
+        c = run(c, t);
+        const p = poses[poses.length - 1];
+        const planned = heldPose(engine.r.plan, t, mk());
+        const i = eStops[k].i;
+        // The camera to the sphere as planned: same distance, same direction,
+        // so the stop is in frame at its planned size.
+        for (let q = 0; q < 3; q++) {
+          expect(cur[i][q] - p[q]).toBeCloseTo(cat[i][q] - planned.pos[q], 6);
+          expect(p[3 + q] - p[q]).toBeCloseTo(planned.target[q] - planned.pos[q], 6);
+        }
+        c += 1 / FPS;
+      }
+      // The look back and home are not on a stop: no drift added.
+      run(c, ET.lookSeat + 1);
+      const lp = poses[poses.length - 1];
+      const planned = heldPose(engine.r.plan, ET.lookSeat + 1, mk());
+      for (let q = 0; q < 3; q++) expect(lp[q]).toBeCloseTo(planned.pos[q], 6);
+    } finally {
+      useStore.setState({ curPos: saved });
+    }
+  });
+
+  it('reduced motion with the plan only partly built still dips at the first cut', () => {
+    // A slices' clock that moves 5 ms per reading: each slice does one step,
+    // so the plan stays only as far ahead as the clock needs.
+    let ms = 0;
+    makeEngine({ reduced: true, now: () => (ms += 5) });
+    useMinute.getState().start('edge');
+    engine.frame(0);
+    expect(engine.r.plan.readyUntil).toBeLessThan(Infinity);
+    expect(engine.r.plan.dips).toEqual([...ET.seats, ET.lookSeat, ET.pull1]);
+    const c = run(1 / FPS, ET.seats[0]);
+    expect(c).toBeCloseTo(ET.seats[0], 9);
+    expect(engine.r.planStage).toBe(1);
+    expect(engine.r.plan.readyUntil).toBeLessThan(Infinity);
+    expect(sceneRefs.filmDip.a).toBeGreaterThan(0.99);
+  });
+
   it('the frame turning portrait mid-story rebuilds the plan for it and the camera blends, no cut', () => {
     let sh = { portrait: false, aspect: 1.6 };
     makeEngine({ shape: () => sh });
@@ -1296,6 +1376,56 @@ describe('To the edge: the engine', () => {
     expect(sceneRefs.controls.minDistance).toBe(50);
     sceneRefs.controls = null;
     sceneRefs.camera = null;
+  });
+
+  it('"One minute" keeps the controls\' nearest distance, its release included', () => {
+    const target = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    sceneRefs.controls = { target, autoRotate: false, autoRotateSpeed: 0, minDistance: 50 };
+    sceneRefs.camera = { position: { x: 0, y: 0, z: 1120 }, lookAt() {} };
+    useMinute.getState().start('minute');
+    let seen = Infinity;
+    const n = Math.round((MINUTE.END + 3) * FPS);
+    for (let k = 0; k <= n; k++) { engine.frame(k / FPS); seen = Math.min(seen, sceneRefs.controls.minDistance); }
+    expect(seen).toBe(50);
+    sceneRefs.controls = null;
+    sceneRefs.camera = null;
+  });
+
+  it('unmount mid-story: restoreControls puts the nearest distance back', () => {
+    const target = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    sceneRefs.controls = { target, autoRotate: false, autoRotateSpeed: 0, minDistance: 50 };
+    sceneRefs.camera = { position: { x: 0, y: 0, z: 1120 }, lookAt() {} };
+    useMinute.getState().start('edge');
+    run(0, ET.seats[0] + 1);
+    expect(sceneRefs.controls.minDistance).toBeLessThanOrEqual(1);
+    engine.restoreControls();
+    expect(sceneRefs.controls.minDistance).toBe(50);
+    // The component's cleanup calls it (read from the source).
+    const src = readFileSync(new URL('../src/components/MinuteStory.jsx', import.meta.url), 'utf8');
+    const cleanup = src.slice(src.indexOf('return () => {\n      unsubHover();'));
+    expect(cleanup.slice(0, cleanup.indexOf('};'))).toMatch(/eng\.restoreControls\(\)/);
+    sceneRefs.controls = null;
+    sceneRefs.camera = null;
+  });
+
+  it('the seat memo keeps the two stories apart by the size drawn in the holds', () => {
+    const fm = minuteField(diseases, st0.catPos, MINUTE_CAM.DRIFT);
+    const fe = minuteField(diseases, st0.catPos, MINUTE_CAM.DRIFT, 'papers');
+    expect(fm.drawn).toBe('deaths');
+    expect(fe.drawn).toBe('papers');
+    const i = eStops[1].i;
+    expect(seatSearch(fm, i, false, 1120).drawn).toBe('deaths');
+    expect(seatSearch(fe, i, false, 1120).drawn).toBe('papers');
+    const src = readFileSync(new URL('../src/components/MinuteStory.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/const seatKey = \(a, idx\) => `\$\{idx\}\|\$\{a\.drawn/);
+  });
+
+  it('Space in the opening lands on the flight to stop 1', () => {
+    useMinute.getState().start('edge');
+    run(0, 1);
+    useMinute.getState().next();
+    engine.frame(1 + 1 / FPS);
+    expect(engine.state().t).toBeCloseTo(ET.open1, 1);
   });
 });
 

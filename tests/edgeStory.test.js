@@ -5,10 +5,11 @@ import { describe, it, expect } from 'vitest';
 import diseasesRaw from '../data/diseases.json';
 import useStore from '../src/store';
 import {
-  EDGE, EDGE_WORDS, edgeStops, edgeRanking, edgeTimeline, edgeCaptions, edgeCues, edgeFx, edgeLabelPlan, filmHero,
+  EDGE, EDGE_WORDS, edgeStops, edgeRanking, edgeTimeline, edgeCaptions, edgeCues, edgeFx, edgeLabelPlan, filmHero, ordinal,
 } from '../src/utils/edgeStory';
+import { FILM_HERO_ID } from '../src/components/OvertureSequence';
 import { minuteSubjects, labelIndexAt } from '../src/utils/minuteStory';
-import { ringGroup, GROUP } from '../src/utils/lookState';
+import { ringGroup, hasSphere, GROUP } from '../src/utils/lookState';
 import { readMs } from '../src/utils/storyTiming';
 import { plainName, plainSource } from '../src/content/plainWords';
 import { fmtFull, fmtWord } from '../src/utils/captions';
@@ -20,8 +21,9 @@ const readS = (s) => readMs(s) / 1000;
 const papersWords = (n) => `${fmtFull(n)} research paper${n === 1 ? '' : 's'}`;
 const noStop = (s) => s.replace(/\.+$/, '');
 
-// The rule, written again plainly.
-function expectedStops(ds, hero) {
+// The rule, written again plainly: the stops with their roles, in order (a
+// half with no disease that has a worldwide death count has no stop).
+function expectedStopRoles(ds, hero) {
   const order = ds.map((d, i) => i).sort((a, b) => ds[b].papers - ds[a].papers || a - b);
   const half = Math.floor(order.length / 2);
   const first = order[0], last = order[order.length - 1];
@@ -29,23 +31,27 @@ function expectedStops(ds, hero) {
     .sort((a, b) => ds[b].mortality - ds[a].mortality || order.indexOf(a) - order.indexOf(b))[0];
   const inner = pick(order.slice(0, half), [first, hero, last]);
   const outer = pick(order.slice(half), [first, inner, last]);
-  return [first, inner, outer, last].filter((i) => i != null);
+  return [[first, 'centre'], [inner, 'inner'], [outer, 'outer'], [last, 'edge']]
+    .filter(([i]) => i != null).map(([i, role]) => ({ i, role }));
 }
+const expectedStops = (ds, hero) => expectedStopRoles(ds, hero).map((s) => s.i);
 
 describe('the stops', () => {
   const stops = edgeStops(diseases);
 
   it('follow the rule on the data as it is: the centre, the inner half, the outer half, the rim', () => {
-    expect(stops.map((s) => s.i)).toEqual(expectedStops(diseases, filmHero(diseases)));
-    expect(stops.map((s) => s.role)).toEqual(['centre', 'inner', 'outer', 'edge']);
+    const want = expectedStopRoles(diseases, filmHero(diseases));
+    expect(stops.map((s) => s.i)).toEqual(want.map((s) => s.i));
+    expect(stops.map((s) => s.role)).toEqual(want.map((s) => s.role));
     const order = edgeRanking(diseases);
     for (const s of stops) expect(order[s.rank - 1]).toBe(s.i);
-    expect(stops[0].rank).toBe(1);
-    expect(stops[3].rank).toBe(N);
-    expect(stops[1].rank).toBeLessThanOrEqual(Math.floor(N / 2));
-    expect(stops[2].rank).toBeGreaterThan(Math.floor(N / 2));
-    for (const s of stops.slice(1, 3)) expect(isGlobal(diseases[s.i])).toBe(true);
-    expect(new Set(stops.map((s) => s.i)).size).toBe(4);
+    const role = (r) => stops.find((s) => s.role === r);
+    expect(role('centre').rank).toBe(1);
+    if (role('edge')) expect(role('edge').rank).toBe(N);
+    if (role('inner')) expect(role('inner').rank).toBeLessThanOrEqual(Math.floor(N / 2));
+    if (role('outer')) expect(role('outer').rank).toBeGreaterThan(Math.floor(N / 2));
+    for (const s of stops.filter((x) => x.role === 'inner' || x.role === 'outer')) expect(isGlobal(diseases[s.i])).toBe(true);
+    expect(new Set(stops.map((s) => s.i)).size).toBe(stops.length);
   });
 
   it('the ranking is the layout order: rank 1 sits at the centre, every later rank further out', () => {
@@ -59,15 +65,25 @@ describe('the stops', () => {
 
   it("skips the opening film's hero for stop 2", () => {
     const hero = filmHero(diseases);
-    expect(hero).toBe(minuteSubjects(diseases).hero);
+    // The film's own id, read through the id map.
+    expect(hero).toBe(useStore.getState().idMap[FILM_HERO_ID]);
+    expect(diseases[hero].id).toBe(FILM_HERO_ID);
+    expect(filmHero(diseases, useStore.getState().idMap)).toBe(hero);
+    // Data without that id: the rule the hero answers to.
+    const without = diseases.map((d) => (d.id === FILM_HERO_ID ? { ...d, id: `${d.id}-gone` } : d));
+    expect(filmHero(without)).toBe(minuteSubjects(without).hero);
     expect(stops.map((s) => s.i)).not.toContain(hero === stops[0].i ? -1 : hero);
     // Make the hero the inner half's top: it is still skipped.
     const order = edgeRanking(diseases);
-    const innerTop = stops[1].i;
+    const inner = stops.find((s) => s.role === 'inner');
+    if (!inner) return;
+    const innerTop = inner.i;
     const changed = edgeStops(diseases, innerTop);
-    expect(changed[1].i).not.toBe(innerTop);
-    expect(changed[1].i).toBe(expectedStops(diseases, innerTop)[1]);
-    expect(order.indexOf(changed[1].i)).toBeLessThan(Math.floor(N / 2));
+    const want = expectedStopRoles(diseases, innerTop);
+    expect(changed.map((s) => s.i)).toEqual(want.map((s) => s.i));
+    expect(changed.map((s) => s.i)).not.toContain(innerTop);
+    const ci = changed.find((s) => s.role === 'inner');
+    if (ci) expect(order.indexOf(ci.i)).toBeLessThan(Math.floor(N / 2));
   });
 
   it('a half with no worldwide death count drops its stop, and the story is shorter', () => {
@@ -86,35 +102,52 @@ describe('the stops', () => {
   });
 });
 
+describe('the ordinal', () => {
+  it('1st to 23rd, 101st, 111th to 113th, 121st', () => {
+    const want = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th', '13th',
+      '14th', '15th', '16th', '17th', '18th', '19th', '20th', '21st', '22nd', '23rd'];
+    expect(Array.from({ length: 23 }, (_, k) => ordinal(k + 1))).toEqual(want);
+    expect([101, 111, 112, 113, 121].map(ordinal)).toEqual(['101st', '111th', '112th', '113th', '121st']);
+    expect([94, 153, 102, 103, 211, 1000].map(ordinal)).toEqual(['94th', '153rd', '102nd', '103rd', '211th', '1000th']);
+  });
+});
+
 describe('the words', () => {
   const stops = edgeStops(diseases);
   const { captions, T } = edgeTimeline(diseases, stops);
   const byId = Object.fromEntries(captions.map((c) => [c.id, c]));
-  const d = (k) => diseases[stops[k].i];
+  // By role, so a data set with a stop left out reads the same way.
+  const stopOf = (role) => stops.find((s) => s.role === role);
+  const d = (role) => diseases[stopOf(role).i];
+  const roles = stops.map((s) => s.role);
 
   it('read as the script says, every number recomputed', () => {
-    expect(captions.map((c) => c.id)).toEqual(['centre', 'outward', 'inner', 'outer', 'edge', 'far', 'deaths']);
-    expect(byId.centre.lines).toEqual(['This map is arranged by attention.', 'At its centre: the disease the world studies most.']);
-    expect(byId.centre.data).toBe(`${plainName(d(0))}: ${papersWords(d(0).papers)}.`);
+    const ids = [roles[0], ...(roles.length > 1 ? ['outward'] : []), ...roles.slice(1), 'far', 'deaths'];
+    expect(captions.map((c) => c.id)).toEqual(ids);
+    expect(byId.centre.lines).toEqual(['This map is arranged by how much each disease is studied.', 'At its centre: the disease the world studies most.']);
+    expect(byId.centre.data).toBe(`${plainName(d('centre'))}: ${papersWords(d('centre').papers)}.`);
     expect(byId.centre.dataFrom).toBe(1);
     expect(byId.outward.lines).toEqual(['The further from the centre, the less a disease is studied.']);
     expect(byId.outward.data).toBeUndefined();
-    for (const [id, k] of [['inner', 1], ['outer', 2]]) {
+    for (const id of ['inner', 'outer'].filter((x) => stopOf(x))) {
       expect(byId[id].lines).toEqual([
-        `${plainName(d(k))} is number ${stops[k].rank} of ${N} by research.`,
-        `It kills ${fmtWord(d(k).mortality)} people a year.`,
+        `${plainName(d(id))} is the ${ordinal(stopOf(id).rank)} most studied of ${N} diseases.`,
+        `It kills ${fmtWord(d(id).mortality)} people a year.`,
       ]);
-      expect(byId[id].data).toBe(`${papersWords(d(k).papers)}. ${noStop(plainSource(d(k)))}.`);
+      expect(byId[id].data).toBe(`${papersWords(d(id).papers)}. ${noStop(plainSource(d(id)))}.`);
     }
-    expect(byId.edge.lines).toEqual([`And at the very edge: ${plainName(d(3))}.`, `${papersWords(d(3).papers)}. Number ${N} of ${N}.`]);
-    expect(byId.edge.data).toBe(`${noStop(plainSource(d(3)))}.`);
-    expect(byId.far.lines).toEqual(['From out here, the centre is far away.']);
+    if (stopOf('edge')) {
+      expect(byId.edge.lines).toEqual([`And at the very edge: ${plainName(d('edge'))}.`, `${papersWords(d('edge').papers)}. The least studied of all ${N}.`]);
+      expect(byId.edge.data).toBe(`${noStop(plainSource(d('edge')))}.`);
+    }
+    expect(byId.far.lines).toEqual(['From out here, the centre of the map is far away.']);
     expect(byId.deaths.lines).toEqual([
       'Now size every disease by the people it kills.',
-      'Distance on this map is attention. It is not how many people a disease kills.',
+      'Distance from the centre shows how little a disease is studied.',
+      'It is not how many people it kills.',
     ]);
     expect(byId.deaths.data).toBe('Deaths: the latest worldwide estimate for each disease.');
-    expect(byId.deaths.swap.data).toBe('The ring around each ball is its research.');
+    expect(byId.deaths.swap.data).toBe('The ring around each ball shows its research papers.');
     expect(byId.deaths.swap.data).toBe(EDGE_WORDS.ring);
   });
 
@@ -125,6 +158,7 @@ describe('the words', () => {
     expect(all).not.toMatch(/[—§]/);
     expect(all).not.toMatch(/papers per death/i);
     expect(all).not.toMatch(/practise/);
+    expect(all).not.toMatch(/attention/i);
   });
 
   it('every line is up for its reading time before the next, the small line and the swap too', () => {
@@ -146,7 +180,7 @@ describe('the words', () => {
   it('each caption sits in its shot: a stop line when the camera is there, the flight line during the flight', () => {
     expect(byId.centre.lineTimes[1]).toBeGreaterThanOrEqual(T.seats[0]);
     expect(byId.centre.lineTimes[0]).toBe(EDGE.LINE0);
-    ['inner', 'outer', 'edge'].forEach((id, k) => {
+    roles.slice(1).forEach((id, k) => {
       expect(byId[id].t).toBe(T.seats[k + 1]);
       expect(byId[id].end).toBeLessThanOrEqual(T.outs[k + 1]);
     });
@@ -160,7 +194,8 @@ describe('the words', () => {
     expect(T.lookSeat - T.look0).toBeGreaterThanOrEqual(EDGE.LOOK_TRAVEL - 1e-9);
     expect(T.pull1).toBeCloseTo(T.pull0 + EDGE.PULL, 9);
     expect(T.end).toBeCloseTo(T.pull1 + EDGE.TAIL, 9);
-    expect(T.acts).toEqual([0, T.legs[1], T.legs[2], T.legs[3], T.look0, T.pull0]);
+    expect(T.acts).toEqual([0, T.open1, ...T.legs.slice(1), T.look0, T.pull0]);
+    expect(T.legs[0]).toBe(T.open1);
     expect(edgeCaptions(diseases, stops)).toEqual(captions);
   });
 });
@@ -233,7 +268,7 @@ describe('the grade', () => {
 describe('the names', () => {
   const stops = edgeStops(diseases);
   const { T } = edgeTimeline(diseases, stops);
-  const plan = edgeLabelPlan(stops, T);
+  const plan = edgeLabelPlan(stops, T, diseases);
 
   it('each stop is the subject while the camera is on it, the look back names 20 (phone 8) with the stops pinned', () => {
     stops.forEach((s, k) => {
@@ -242,10 +277,30 @@ describe('the names', () => {
       expect(plan.acts[labelIndexAt(plan, T.outs[k] - 0.01)].subject).toBe(s.i);
     });
     const look = plan.acts[labelIndexAt(plan, T.lookSeat)];
+    expect(plan.acts[labelIndexAt(plan, T.morph0 - 0.01)]).toBe(look);
     expect(look).toMatchObject({ subject: -1, cap: 20, capPhone: 8 });
     expect(look.pinned).toEqual(stops.map((s) => s.i));
     expect(plan.acts[labelIndexAt(plan, T.pull0)]).toBe(null);
     for (let k = 1; k < plan.times.length; k++) expect(plan.times[k]).toBeGreaterThan(plan.times[k - 1]);
+  });
+
+  it('in the deaths sizes only the stops that keep a sphere stay pinned, one array for the whole size change', () => {
+    const look = plan.acts[labelIndexAt(plan, T.lookSeat)];
+    const deaths = plan.acts[labelIndexAt(plan, T.morph0)];
+    expect(deaths).not.toBe(look);
+    expect(deaths).toMatchObject({ subject: -1, cap: 20, capPhone: 8 });
+    const drawn = stops.filter((s) => hasSphere(ringGroup(diseases[s.i]))).map((s) => s.i);
+    expect(deaths.pinned).toEqual(drawn);
+    // The same act (and so the same array) from the size change to the flight home.
+    for (let t = T.morph0; t < T.pull0; t += 0.25) expect(plan.acts[labelIndexAt(plan, t)]).toBe(deaths);
+    // A stop with no sphere in those sizes is left out: make the edge stop one.
+    const lastI = stops[stops.length - 1].i;
+    const copy = diseases.map((d, i) => (i === lastI ? { ...d, mortality: 0 } : d));
+    const p2 = edgeLabelPlan(stops, T, copy);
+    expect(p2.acts[labelIndexAt(p2, T.morph0)].pinned).not.toContain(lastI);
+    expect(p2.acts[labelIndexAt(p2, T.lookSeat)].pinned).toContain(lastI);
+    // Without the data the plan is as before (no deaths act).
+    expect(edgeLabelPlan(stops, T).acts.length).toBe(plan.acts.length - 1);
   });
 });
 
