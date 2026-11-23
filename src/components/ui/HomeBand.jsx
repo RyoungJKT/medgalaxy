@@ -78,7 +78,9 @@ export default function HomeBand() {
   const ro = useRef(null);
   const bandRef = useCallback((el) => {
     if (ro.current) { ro.current.disconnect(); ro.current = null; }
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    // The band left: no stale top edge for the hint chips to sit on.
+    if (!el) { document.documentElement.style.removeProperty(BAND_VAR); return; }
+    if (typeof ResizeObserver === 'undefined') return;
     const write = () => document.documentElement.style.setProperty(BAND_VAR, `${Math.round(el.offsetHeight + bottom)}px`);
     write();
     ro.current = new ResizeObserver(write);

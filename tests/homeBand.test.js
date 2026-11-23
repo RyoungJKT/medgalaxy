@@ -107,6 +107,8 @@ describe('HomeBand render', () => {
     'the minute story runs': () => { minuteState.active = true; },
     'the opening is active': () => { mockState.overtureActive = true; },
     'the chrome has not arrived': () => { mockState.uiRevealed = false; },
+    'the story row is handed to another owner': () => { mockState.storyVisible = false; },
+    "the film's release caption still owns the band": () => { mockState.hintsShown = false; },
   };
   for (const [why, setUp] of Object.entries(hidden)) {
     it(`band and hint chips are not rendered while ${why}`, () => {

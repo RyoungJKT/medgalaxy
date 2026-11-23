@@ -22,6 +22,9 @@ export default function HintChips() {
   const overtureActive = useStore((s) => s.overtureActive ?? false);
   const uiRevealed = useStore((s) => s.uiRevealed ?? true);
   const storyActive = useStore((s) => s.storyActive ?? null);
+  // The band's own gate (HomeBand.jsx): the story row handed to another
+  // owner, as through a Time Machine exit until its chrome beat.
+  const storyVisible = useStore((s) => s.storyVisible ?? true);
   const selectedNode = useStore((s) => s.selectedNode ?? null);
   const minuteActive = useMinute((s) => s.active);
   // The Time Machine owns bottom center while it is up; the chips that are
@@ -71,7 +74,7 @@ export default function HintChips() {
 
   // Home only, like the band under it.
   if (!hintsShown || visibleHints.length === 0 || tmPhase !== 'idle' || overtureActive ||
-      !uiRevealed || storyActive || selectedNode || minuteActive) return null;
+      !uiRevealed || !storyVisible || storyActive || selectedNode || minuteActive) return null;
 
   const mob = isMob();
   // Recomputed against the live clock on every render rather than baked in

@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import useStore from '../store';
 import { nR, isMob } from '../utils/helpers';
-import { frameDistance, selectionFrame } from '../utils/framing';
+import { selectionDistance, selectionFrame } from '../utils/framing';
 import { TIER } from '../utils/tiers';
 import { igniteWeights } from '../utils/igniteWeights';
 import { sceneRefs } from '../sceneRefs';
@@ -72,9 +72,8 @@ export default function SupernovaReveal() {
 
         // Camera: cinematic approach from elevated angle to avoid node occlusion
         const pos = catPos[idx];
-        const nodeRadius = restingRadius(diseases, idx);
-        const { ringR } = selectionFrame(idx, diseases[idx]);
-        const zoomDist = frameDistance({ rDrawn: nodeRadius, ringR, mobile: isMob() });
+        const { rDrawn: nodeRadius } = selectionFrame(idx, diseases[idx]);
+        const zoomDist = selectionDistance(idx, diseases[idx], isMob());
 
         // Compute a camera position elevated ~30° above the XY plane,
         // approaching from the outward direction (node relative to galaxy center)
