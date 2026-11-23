@@ -16,7 +16,7 @@ import IdleDrift from './components/IdleDrift';
 import BackgroundParticles from './components/BackgroundParticles';
 import HtmlOverlay from './components/HtmlOverlay';
 import HighlightSystem from './components/HighlightSystem';
-import StoryEngine, { leaveStory } from './components/StoryEngine';
+import StoryEngine, { leaveStory, isControl } from './components/StoryEngine';
 import ExplodeView from './components/ExplodeView';
 import ConnectionsView from './components/ConnectionsView';
 import VelocityMap from './components/VelocityMap';
@@ -35,9 +35,6 @@ import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
 import SupernovaDust from './components/SupernovaDust';
 import { sceneRefs } from './sceneRefs';
-
-// Keys whose target is one of these reach it, even during the film.
-const isControl = (t) => !!t && !!t.closest && !!t.closest('button, a[href], input, select, textarea');
 
 export default function App() {
   const rawMax = useStore(s => s.rawMax);

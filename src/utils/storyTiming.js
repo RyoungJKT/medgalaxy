@@ -60,10 +60,11 @@ export function killersClosing(diseases, subjects) {
   return holds ? KILLERS_CLOSING : KILLERS_FALLBACK;
 }
 
-// The four largest death figures in the data, largest first.
+// The four largest global death figures in the data, largest first: the same
+// rows killersClosing counts.
 export function topByDeaths(diseases, n = 4) {
   return diseases.map((d, i) => i)
-    .filter((i) => diseases[i].mortality > 0)
+    .filter((i) => ringGroup(diseases[i]) === GROUP.GLOBAL)
     .sort((a, b) => diseases[b].mortality - diseases[a].mortality)
     .slice(0, n);
 }

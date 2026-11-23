@@ -18,10 +18,15 @@ function beaten(rows, subject) {
   const sums = {};
   for (const d of rows) {
     sums[d.category] = sums[d.category] || 0;
-    if (d.mortality > 0 && !isNoGlobalEstimate(d.mortalitySource)) sums[d.category] += d.mortality;
+    if (isGlobal(d)) sums[d.category] += d.mortality;
   }
   return Object.entries(sums).filter(([c, v]) => c !== subject.category && v < subject.mortality).length;
 }
+
+// A global death figure: above 0, from a source that is a global estimate.
+const isGlobal = (d) => d.mortality > 0 && !isNoGlobalEstimate(d.mortalitySource);
+const topGlobalDeaths = (rows) => rows.filter(isGlobal)
+  .sort((a, b) => b.mortality - a.mortality).slice(0, 4).map((d) => d.id);
 
 describe('buildSequences', () => {
   it('has the six stories, each ending on a closing line', () => {
@@ -36,12 +41,19 @@ describe('buildSequences', () => {
   });
 
   it('Biggest Killers is the four largest death figures, largest first, then the closing line', () => {
-    const expected = diseases.filter((d) => d.mortality > 0)
-      .sort((a, b) => b.mortality - a.mortality).slice(0, 4).map((d) => d.id);
-    expect(ids(seqs.killers)).toEqual(expected);
+    expect(ids(seqs.killers)).toEqual(topGlobalDeaths(diseases));
     expect(seqs.killers).toHaveLength(5);
-    // Today's data: Sepsis, Heart Disease, Stroke, COPD (named in the plan)
-    expect(ids(seqs.killers)).toEqual(['sepsis', 'heart-disease', 'stroke', 'copd']);
+  });
+
+  it('never lets a death figure that is not global into Biggest Killers', () => {
+    const altered = diseases.map((d) => ({ ...d }));
+    const row = altered.find((d) => d.mortality > 0 && isNoGlobalEstimate(d.mortalitySource));
+    expect(row).toBeTruthy();
+    row.mortality = Math.max(...altered.map((d) => d.mortality)) + 1;
+    const got = buildSequences(idMap, altered).killers
+      .filter((s) => s.id !== undefined).map((s) => altered[s.id].id);
+    expect(got).not.toContain(row.id);
+    expect(got).toEqual(topGlobalDeaths(altered));
   });
 
   it('opens Biggest Killers on Sepsis with its source line from the data', () => {
@@ -107,7 +119,7 @@ describe('killersClosing (checked against the data)', () => {
     const altered = diseases.map((d) => ({ ...d }));
     const cats = [...new Set(altered.map((d) => d.category))].filter((c) => c !== weakest.category);
     for (const c of cats) {
-      const row = altered.find((d) => d.category === c && d.mortality > 0 && !isNoGlobalEstimate(d.mortalitySource));
+      const row = altered.find((d) => d.category === c && isGlobal(d));
       if (row) row.mortality = Math.max(row.mortality, big);
     }
     const subs = subjects.map((s) => altered.find((d) => d.id === s.id));

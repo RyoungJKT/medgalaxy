@@ -147,7 +147,7 @@ export function leaveStory() {
   }, CHIPS_BACK_MS);
 }
 
-function beginStory(id) {
+export function beginStory(id) {
   if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
   clearTimer();
   const { idMap, diseases } = useStore.getState();
@@ -176,6 +176,14 @@ function dropStory() {
   publish();
 }
 
+// The supernova's phase changed: a completed reveal applies a pending next.
+export function revealPhase(p) {
+  if (!eng.seq || eng.phase === 'leaving') return;
+  if (p !== 'complete' && p !== 'idle') return;
+  if (eng.phase === 'reveal') eng.phase = 'read';
+  if (eng.pending) { eng.pending = false; showStep(eng.step + 1); }
+}
+
 function storyState() {
   const step = eng.seq ? eng.seq[eng.step] : null;
   let phase = eng.phase;
@@ -190,10 +198,10 @@ function storyState() {
   };
 }
 
-function isTextField(t) {
-  const tag = t && t.tagName;
-  return !!t && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable);
-}
+// A key whose target is one of these belongs to that control: the film's
+// skip (App.jsx) and the story's next both leave it alone.
+export const isControl = (t) => !!t && (!!t.isContentEditable ||
+  (!!t.closest && !!t.closest('button, a[href], input, select, textarea')));
 
 export default function StoryEngine() {
   useEffect(() => {
@@ -224,15 +232,7 @@ export default function StoryEngine() {
     );
 
     // A reveal completing applies a "next" asked for during it.
-    const unsubPhase = useStore.subscribe(
-      (s) => s.supernovaPhase,
-      (p) => {
-        if (!eng.seq || eng.phase === 'leaving') return;
-        if (p !== 'complete' && p !== 'idle') return;
-        if (eng.phase === 'reveal') eng.phase = 'read';
-        if (eng.pending) { eng.pending = false; showStep(eng.step + 1); }
-      }
-    );
+    const unsubPhase = useStore.subscribe((s) => s.supernovaPhase, revealPhase);
 
     const onVis = () => {
       if (!eng.seq) return;
@@ -253,7 +253,7 @@ export default function StoryEngine() {
       if (!eng.seq || eng.phase === 'leaving') return;
       const s = useStore.getState();
       if (!s.storyActive || s.overtureActive) return;
-      if (isTextField(e.target)) return;
+      if (isControl(e.target)) return;
       e.preventDefault();
       if (e.repeat) return;
       storyNext();
