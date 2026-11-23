@@ -460,7 +460,11 @@ describe('StoryClock', () => {
       expect(line.props.style.color).toBe('#ffffff');
       expect(line.props.style.fontSize).toBe(14);
       expect(byAttr(tp, 'data-mg-paper-space')).toBeFalsy();
-      for (const k of ['fontSize', 'lineHeight', 'minHeight', 'marginTop']) expect(line.props.style[k]).toBe(space.props.style[k]);
+      for (const k of ['fontSize', 'lineHeight', 'height', 'marginTop']) expect(line.props.style[k]).toBe(space.props.style[k]);
+      // One line always: a long name ends in an ellipsis instead of wrapping.
+      expect(line.props.style.whiteSpace).toBe('nowrap');
+      expect(line.props.style.textOverflow).toBe('ellipsis');
+      expect(line.props.style.overflow).toBe('hidden');
       useMinute.setState({ paper: null, tally: { deaths: 37, papers: 0 } });
       m.render(React.createElement(StoryClock, { tick: 2 }));
       const t2 = { children: m.container.children, type: 'root' };

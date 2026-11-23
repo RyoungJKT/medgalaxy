@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import useStore from '../src/store';
 import { useMinute } from '../src/minuteStore';
 import { sceneRefs } from '../src/sceneRefs';
-import { MINUTE, MINUTE_ACTS, minuteSubjects, flashSchedule, sparkSchedule, minuteLabelPlan, labelIndexAt, minuteCaptions, minuteCounts, EX_FLASH, EX_SPARK, ringExampleOrder } from '../src/utils/minuteStory';
+import { MINUTE, MINUTE_ACTS, minuteSubjects, flashSchedule, sparkSchedule, minuteLabelPlan, labelIndexAt, minuteCaptions, minuteCounts, exampleTimes, ringExampleOrder } from '../src/utils/minuteStory';
 import { plainName } from '../src/content/plainWords';
 import { fracAt, project, CLEAR_MIN, HERO_Y, HERO_Y_PORTRAIT, FOV_DEG } from '../src/utils/filmCamera';
 import { SEAT, seatPos, REST_ROTATE_SPEED } from '../src/components/OvertureSequence';
@@ -13,7 +13,7 @@ import { groundFor } from '../src/utils/stage';
 import {
   MINUTE_CAM, minutePlan, minutePose, minuteField, closeSeat, holdPose, reducedPose, reducedDip,
   REDUCED_PLACES, storyFx, reducedMinuteFx, settleMinute, createMinuteEngine, easeHermite, FX_REST,
-  behindCount, releaseTime, exampleSeat,
+  behindCount, releaseTime, exampleSeat, wideBand,
 } from '../src/components/MinuteStory';
 import { screenBox } from '../src/utils/filmCamera';
 
@@ -102,13 +102,20 @@ describe('the camera plan', () => {
         }
       });
 
-      it('the wide seat is 50 degrees up with the whole layout inside 80 percent of the shorter side', () => {
+      it('the wide seat is 50 degrees up with the whole layout inside its fill (80 percent, or less to keep the lit group clear)', () => {
         const w = plan.wide.pos;
         expect(Math.asin(w[1] / len(w)) / DEG).toBeCloseTo(MINUTE_CAM.WIDE_EL, 6);
         const halfShort = sh.aspect >= 1 ? TAN_HALF : TAN_HALF * sh.aspect;
         const share = Math.tan(Math.asin(field.R / len(w))) / halfShort;
-        expect(share).toBeCloseTo(MINUTE_CAM.WIDE_FILL, 6);
+        expect(share).toBeCloseTo(plan.wide.fill0, 6);
+        expect(plan.wide.fill0).toBeLessThanOrEqual(MINUTE_CAM.WIDE_FILL);
+        expect(plan.wide.fill0).toBeGreaterThanOrEqual(MINUTE_CAM.WIDE_FILL_MIN);
         expect(field.R).toBeGreaterThan(0);
+        // The map's centre sits in the middle of the area between the clock and the caption.
+        const p = minutePose(plan, MINUTE.WIDE_SEAT, mk());
+        const band = wideBand(sh.portrait);
+        expect(project(p.pos, p.target, [0, 0, 0]).y).toBeCloseTo(band.yFrac, 3);
+        expect(band.yFrac).toBeCloseTo((band.top + 1 - band.bottom) / 2, 9);
       });
 
       it('each close seat has the field behind its subject: the most of the accepted seats', () => {
@@ -130,10 +137,10 @@ describe('the camera plan', () => {
       it('the wide hold pushes in steadily to the end share, the lit group in frame throughout the finale', () => {
         const halfShort = sh.aspect >= 1 ? TAN_HALF : TAN_HALF * sh.aspect;
         const shareAt = (t) => Math.tan(Math.asin(field.R / len(minutePose(plan, t, mk()).pos))) / halfShort;
-        expect(shareAt(MINUTE.WIDE_SEAT)).toBeCloseTo(MINUTE_CAM.WIDE_FILL, 6);
+        expect(shareAt(MINUTE.WIDE_SEAT)).toBeCloseTo(plan.wide.fill0, 6);
         expect(shareAt(MINUTE.PULL0)).toBeCloseTo(plan.wide.fillEnd, 6);
         expect(plan.wide.fillEnd).toBeLessThanOrEqual(MINUTE_CAM.WIDE_FILL_END);
-        expect(plan.wide.fillEnd).toBeGreaterThan(MINUTE_CAM.WIDE_FILL);
+        expect(plan.wide.fillEnd).toBeGreaterThan(plan.wide.fill0);
         // Steadily closer: the distance falls on every step after the start.
         let prev = Infinity;
         for (let t = MINUTE.WIDE_SEAT + 0.5; t <= MINUTE.PULL0; t += 0.5) {
@@ -148,8 +155,10 @@ describe('the camera plan', () => {
             const b = screenBox(p.pos, p.target, field.spheres[i].pos, field.spheres[i].rShown * (1 + MINUTE_CAM.SWELL), sh.aspect);
             expect(b.box.x[0]).toBeGreaterThanOrEqual(-sh.aspect / 2 + m - 1e-9);
             expect(b.box.x[1]).toBeLessThanOrEqual(sh.aspect / 2 - m + 1e-9);
-            expect(b.box.y[0]).toBeGreaterThanOrEqual(-0.5 + m - 1e-9);
-            expect(b.box.y[1]).toBeLessThanOrEqual(0.5 - m + 1e-9);
+            // Inside the area between the clock and the caption, so each can be named.
+            const band = wideBand(sh.portrait);
+            expect(b.box.y[0]).toBeGreaterThanOrEqual(-0.5 + band.bottom - 1e-9);
+            expect(b.box.y[1]).toBeLessThanOrEqual(0.5 - band.top + 1e-9);
           }
         }
       });
@@ -693,7 +702,7 @@ describe('the engine', () => {
       // The wide seat now fits the layout to the portrait frame's width.
       const halfShort = TAN_HALF * (390 / 844);
       const w = engine.state().plan.wide.pos;
-      expect(Math.tan(Math.asin(field.R / len(w))) / halfShort).toBeCloseTo(MINUTE_CAM.WIDE_FILL, 3);
+      expect(Math.tan(Math.asin(field.R / len(w))) / halfShort).toBeCloseTo(engine.state().plan.wide.fill0, 3);
       let prev = after;
       for (let k = 2; k < 2 * FPS; k++) {
         engine.frame(c + k / FPS);
@@ -774,7 +783,10 @@ describe('the engine', () => {
 
   it('the names follow the acts, set only when the act changes, the finale pinning each disease as it lights', () => {
     useMinute.getState().start();
-    const plan = minuteLabelPlan(subjects, minuteCaptions(diseases, subjects, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases))));
+    const caps = minuteCaptions(diseases, subjects, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
+    engine.frame(0);
+    const ex = engine.state().example ? engine.state().example.i : -1;
+    const plan = minuteLabelPlan(subjects, caps, ex);
     const sets = [];
     let last = undefined;
     const n = Math.round(END1 * FPS);
@@ -786,19 +798,20 @@ describe('the engine', () => {
       if (sl && engine.r.mode === 'run') {
         const k = labelIndexAt(plan, t);
         const want = plan.acts[k];
-        expect(sl).toEqual(k === 5 ? { ...want, pinned: sl.pinned } : want);
-        if (k === 5) {
+        expect(sl).toEqual(k === 6 ? { ...want, pinned: sl.pinned } : want);
+        if (k === 6) {
           const lit = plan.pins.filter((p) => p.t <= t).map((p) => p.i);
           expect(sl.pinned).toEqual(lit);
         }
       }
     }
-    // One object per act (the prologue's carries over the open), then null at
-    // the release; the objects are set at the act times, never between.
-    expect(sets.map((x) => x.sl && x.sl.subject)).toEqual([-1, subjects.a, subjects.b, -1, -1, null]);
-    const at = [0, ...plan.times.slice(2)];
-    sets.forEach((x, k) => expect(x.t - at[k]).toBeLessThan(1.5 / FPS));
-    expect(sets[4].sl.pinned.length).toBe(subjects.lit.length);
+    // One object per act, the ring example named from the approach to the
+    // open line, then null at the release; set at the act times, never between.
+    expect(ex).toBeGreaterThanOrEqual(0);
+    expect(sets.map((x) => x.sl && x.sl.subject)).toEqual([-1, ex, -1, subjects.a, subjects.b, -1, -1, null]);
+    sets.forEach((x, k) => expect(x.t - plan.times[k]).toBeLessThan(1.5 / FPS));
+    expect(sets[1].sl).toEqual({ subject: ex, pinned: [], cap: 6, capPhone: 2 });
+    expect(sets[6].sl.pinned.length).toBe(subjects.lit.length);
     expect(sceneRefs.storyLabels).toBe(null);
   });
 
@@ -825,6 +838,7 @@ describe('the engine', () => {
     useMinute.getState().start();
     let flash = 0, spark = 0;
     const ex = () => engine.state().example;
+    const { flash: EX_FLASH, spark: EX_SPARK } = exampleTimes(minuteCaptions(diseases, subjects, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases))));
     run(0, EX_FLASH + FLASH_PEAK);
     expect(ex()).not.toBe(null);
     const i = ex().i;
@@ -840,6 +854,7 @@ describe('the engine', () => {
     expect(useMinute.getState().clock).toBe(0);
     expect(useMinute.getState().tally).toEqual({ deaths: 0, papers: 0 });
     expect(engine.state().act).toBe(0);
-    expect(engine.state().labels).toEqual({ subject: -1, pinned: [], cap: 14, capPhone: 6 });
+    // The example stays named until the open line, after the minute starts.
+    expect(engine.state().labels).toEqual({ subject: i, pinned: [], cap: 6, capPhone: 2 });
   });
 });

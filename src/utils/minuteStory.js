@@ -20,7 +20,7 @@ import { hashAt } from './assembly';
 // (readMs in storyTiming.js): every line is up for its reading time before the
 // next one comes, and the small line for its own. The minute runs from PRE to
 // PRE + 60 on the clock; every later time is the old story's time moved by PRE.
-const P = 24.4;
+const P = 25.5;
 export const MINUTE = {
   PRE: P,
   CLOCK: 60,
@@ -31,9 +31,9 @@ export const MINUTE = {
   SIZE_LINE: 4.9,
   SIZE_OUT: 10.1,
   RING_LINE: 10.4,
-  RING_OUT: 15.6,
-  SYMBOL_LINE: 15.9,
-  SYMBOL_OUT: 24.1,
+  RING_OUT: 16.7,
+  SYMBOL_LINE: 17.0,
+  SYMBOL_OUT: 25.2,
   // The camera eases toward the ring example during the ring caption.
   APPROACH0: 10.4,
   APPROACH1: 14.4,
@@ -320,10 +320,10 @@ const noStop = (text) => String(text).replace(/\.+$/, '');
 export const PROLOGUE = {
   names: 'Every ball on this map is one disease.',
   namesData: 'The largest ones carry their names.',
-  size: "Now a ball's size shows how many people that disease kills each year.",
+  size: "Now a ball's size shows how many people it kills each year.",
   sizeData: 'Deaths: the latest worldwide estimate for each disease.',
   ring: 'The thin ring around a ball shows how much it is studied.',
-  ringData: 'Research papers counted in PubMed, the main index of medical research.',
+  ringData: 'More research papers, a bigger ring. Counted in PubMed, the main index of medical research.',
   flash: 'A red flash: one person has just died of that disease.',
   spark: 'A white spark on a ring: one new research paper.',
 };
@@ -348,11 +348,14 @@ function paced(id, t, end, lines, data, swap) {
   return c;
 }
 
-// The example flash and spark of the prologue: EX_AFTER after the caption line
-// that explains each, which is fixed text, so the times are constants.
-const symbolCap = paced('symbol', MINUTE.SYMBOL_LINE, MINUTE.SYMBOL_OUT, [PROLOGUE.flash, PROLOGUE.spark]);
-export const EX_FLASH = symbolCap.lineTimes[0] + MINUTE.EX_AFTER;
-export const EX_SPARK = symbolCap.lineTimes[1] + MINUTE.EX_AFTER;
+// The example flash and spark of the prologue: EX_AFTER after the caption
+// line that explains each, read from the captions as built (an earlier
+// caption that grows moves the symbol caption, and the example with it).
+export function exampleTimes(captions) {
+  const c = captions.find((x) => x.id === 'symbol');
+  if (!c) return null;
+  return { flash: c.lineTimes[0] + MINUTE.EX_AFTER, spark: c.lineTimes[1] + MINUTE.EX_AFTER };
+}
 
 // Whether d's papers ring is drawn smaller than its sphere in the deaths sizes
 // (the ring shows once the sphere is 2 percent off the ring's radius).
@@ -451,11 +454,15 @@ export function dueMinuteCues(cues, fired, t) {
 // How far off its sphere a ring must be drawn to serve as the example: 40
 // percent larger or smaller.
 export const RING_CONTRAST = 0.4;
+// The ring that reads best as "the ring around a ball": drawn this many
+// times the ball's radius (clearly larger, still next to the ball).
+export const RING_NEAR = { min: 1.4, max: 2.5 };
 
 // The diseases the prologue may show as its ring example, best first: a
 // worldwide death count (it flashes as one death), not a close subject, the
-// ring drawn at least RING_CONTRAST off the sphere in the deaths sizes. A ring
-// around its ball (larger) before one inside it; then the larger ball first.
+// ring drawn at least RING_CONTRAST off the sphere in the deaths sizes. First
+// a ring RING_NEAR times its ball; then any other ring around its ball
+// (larger) before one inside it; within each, the larger ball first.
 export function ringExampleOrder(diseases, subjects) {
   const out = [];
   for (let i = 0; i < diseases.length; i++) {
@@ -463,24 +470,30 @@ export function ringExampleOrder(diseases, subjects) {
     if (!isGlobal(d) || i === subjects.a || i === subjects.b) continue;
     const ratio = nR(d.papers) / nRM(d.mortality);
     if (Math.abs(ratio - 1) < RING_CONTRAST) continue;
-    out.push({ i, outside: ratio > 1, r: nRM(d.mortality) });
+    const near = ratio >= RING_NEAR.min && ratio <= RING_NEAR.max;
+    out.push({ i, rank: near ? 0 : ratio > 1 ? 1 : 2, r: nRM(d.mortality) });
   }
-  out.sort((x, y) => (y.outside - x.outside) || (y.r - x.r) || (x.i - y.i));
+  out.sort((x, y) => (x.rank - y.rank) || (y.r - x.r) || (x.i - y.i));
   return out.map((x) => x.i);
 }
 
-// The example events: one flash and one spark on disease `i`, at EX_FLASH and
-// EX_SPARK. Not counted: the tally and the last caption read the schedules.
-export function exampleEvents(i) {
-  return i >= 0 ? { i, flash: EX_FLASH, spark: EX_SPARK } : null;
+// The example events: one flash and one spark on disease `i`, at the times
+// exampleTimes reads from the captions. Not counted: the tally and the last
+// caption read the schedules.
+export function exampleEvents(i, captions) {
+  const t = i >= 0 ? exampleTimes(captions) : null;
+  return t ? { i, flash: t.flash, spark: t.spark } : null;
 }
 
 // ─── Names ───────────────────────────────────────────────────────────────────
 
-// The names each act shows (sceneRefs.storyLabels), built once per play:
-// `acts[k]` from `times[k]` on (null: no names). `times` are MINUTE_ACTS,
-// except that close pass B keeps its names until its caption has ended when
-// that caption runs into the rise (`captions`: minuteCaptions(...)). `pinned`
+// The names the story shows (sceneRefs.storyLabels), built once per play:
+// `acts[k]` from `times[k]` on (null: no names). The prologue's names; the
+// ring example as the subject from APPROACH0 (the camera starts toward it)
+// to the open line; the prologue's names again to the travel to A; close
+// pass A; close pass B, kept until its caption has ended when that caption
+// runs into the rise (`captions`: minuteCaptions(...)); the wide shot; the
+// finale; none from the release on. `pinned`
 // is the finale's one array, which the engine fills in place from `pins`
 // ({ t, i }, in time order: each lit disease from the moment it starts to
 // light).
@@ -489,12 +502,17 @@ export const LABEL_CAPS = {
   close: { cap: 6, capPhone: 2 },
   wide: { cap: 24, capPhone: 8 },
 };
-export function minuteLabelPlan(subjects, captions = []) {
+export function minuteLabelPlan(subjects, captions = [], example = -1) {
+  const M = MINUTE;
   const pinned = [];
   const prologue = { subject: -1, pinned: [], ...LABEL_CAPS.prologue };
   const close = (i) => ({ subject: i >= 0 ? i : -1, pinned: [], ...LABEL_CAPS.close });
+  const open = captions.find((c) => c.id === 'open');
+  const capB = captions.find((c) => c.id === 'b');
+  const tWide = capB ? Math.min(Math.max(M.B_OUT, capB.end), M.LIT0) : M.B_OUT;
   const acts = [
     prologue,
+    example >= 0 ? close(example) : prologue,
     prologue,
     close(subjects.a),
     close(subjects.b),
@@ -502,10 +520,8 @@ export function minuteLabelPlan(subjects, captions = []) {
     { subject: -1, pinned, ...LABEL_CAPS.wide },
     null,
   ];
-  const pins = subjects.lit.map((i, k) => ({ t: MINUTE.LIT0 + k * MINUTE.LIT_STEP, i }));
-  const times = MINUTE_ACTS.slice();
-  const capB = captions.find((c) => c.id === 'b');
-  if (capB) times[4] = Math.min(Math.max(times[4], capB.end), times[5]);
+  const times = [0, M.APPROACH0, open ? open.t : M.OPEN_LINE, M.A_TRAVEL0, M.A_OUT, tWide, M.LIT0, M.PULL0];
+  const pins = subjects.lit.map((i, k) => ({ t: M.LIT0 + k * M.LIT_STEP, i }));
   return { acts, times, pinned, pins };
 }
 

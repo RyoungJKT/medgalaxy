@@ -58,11 +58,12 @@
 //            at times from LIT0 to PULL0: the gate is awake (bloomGate ===
 //            true) on every frame and the peak reaches 0.1 (the phone tier
 //            has no bloom: skipped)
-//   wide     held at WIDE_SEAT the layout sphere spans WIDE_FILL of the
-//            shorter side (within 0.06) with every sphere in frame; held just
-//            before PULL0 it spans about WIDE_FILL_END (at least 60 percent of
-//            the way from WIDE_FILL, at most WIDE_FILL_END + 0.06) with every
-//            lit sphere in frame; the constants are MinuteStory.jsx's own
+//   wide     held at WIDE_SEAT the layout sphere spans the plan's start fill
+//            (state().plan.wide.fill0, at most WIDE_FILL; less where the lit
+//            group must stay between the clock and the caption) within 0.06,
+//            every sphere in frame; held just before PULL0 it spans the plan's
+//            end fill (above the start, at most WIDE_FILL_END) within 0.06,
+//            every lit sphere in frame
 //   release  Escape in each close hold and in the wide hold: the moment the
 //            channels are at rest and the moment the camera is home, each
 //            within releaseTime (computed from the engine's constants and the
@@ -185,7 +186,6 @@ async function openHome({ reduced = false } = {}) {
       glosses: D.map((d) => pw.glossOf(d)),
       subjects,
       pins: ms.minuteLabelPlan(subjects).pins,
-      EX_FLASH: ms.EX_FLASH, EX_SPARK: ms.EX_SPARK,
     };
     window.__vmEng = eng;
     return { minute: window.__minute !== undefined };
@@ -815,8 +815,9 @@ async function shape(page) {
   if (s1.active) {
     await page.evaluate((t) => window.__minute.seek(t, 12), M.WIDE_SEAT);
     const w = await page.evaluate(WIDE_MEASURE);
-    check(`shape: the wide field fits the new frame (fill ${C.WIDE_FILL} of the shorter side, every sphere in frame)`,
-      Math.abs(w.fill - C.WIDE_FILL) <= 0.06 && w.out === 0, `fill ${w.fill.toFixed(3)}, aspect ${w.aspect.toFixed(2)}, spheres out of frame ${w.out}`);
+    const f0 = await page.evaluate(() => window.__minute.state().plan.wide.fill0);
+    check(`shape: the wide field fits the new frame (the plan's fill ${f0.toFixed(3)} of the shorter side, every sphere in frame)`,
+      Math.abs(w.fill - f0) <= 0.06 && w.out === 0, `fill ${w.fill.toFixed(3)}, aspect ${w.aspect.toFixed(2)}, spheres out of frame ${w.out}`);
     await page.evaluate(() => window.__minute.resume());
     let ended = true;
     try { await page.waitForFunction('!window.__vmMinute.getState().active', { timeout: (M.END - M.WIDE_SEAT + 5) * 1000, polling: 100 }); } catch { ended = false; }
@@ -836,17 +837,20 @@ async function wide(page) {
   if (!(await startMinute(page))) { check('wide: the button is on home', false); return; }
   await page.evaluate((t) => window.__minute.seek(t, 12), M.WIDE_SEAT);
   const a = await page.evaluate(WIDE_MEASURE);
-  check(`wide: at WIDE_SEAT (${M.WIDE_SEAT} s) the layout spans WIDE_FILL (${C.WIDE_FILL}) of the shorter side, all in frame`,
-    Math.abs(a.fill - C.WIDE_FILL) <= 0.06 && a.out === 0, `fill ${a.fill.toFixed(3)} (R ${a.R.toFixed(0)}, distance ${a.d.toFixed(0)}), spheres out of frame ${a.out}`);
+  // The plan's own fills: WIDE_FILL to WIDE_FILL_END, or less where the lit
+  // group must stay between the clock and the caption.
+  const pw = await page.evaluate(() => window.__minute.state().plan.wide);
+  check(`wide: at WIDE_SEAT (${M.WIDE_SEAT} s) the layout spans the plan's fill (${pw.fill0.toFixed(3)}, at most WIDE_FILL ${C.WIDE_FILL}) of the shorter side, all in frame`,
+    Math.abs(a.fill - pw.fill0) <= 0.06 && pw.fill0 <= C.WIDE_FILL + 1e-9 && a.out === 0, `fill ${a.fill.toFixed(3)} (R ${a.R.toFixed(0)}, distance ${a.d.toFixed(0)}), spheres out of frame ${a.out}`);
   const tEnd = +(M.PULL0 - 0.05).toFixed(2);
   await page.evaluate((t) => window.__minute.seek(t, 12), tEnd);
   const b = await page.evaluate(WIDE_MEASURE);
   // About WIDE_FILL_END; the engine eases the push back only as far as it
   // must to keep the lit group in frame, so at least most of the way there.
-  const lo = C.WIDE_FILL + 0.6 * (C.WIDE_FILL_END - C.WIDE_FILL);
-  check(`wide: at ${tEnd} s the layout spans about WIDE_FILL_END (${C.WIDE_FILL_END}), the lit group all in frame`,
-    b.fill >= lo && b.fill <= C.WIDE_FILL_END + 0.06 && b.litOut === 0 && b.lit > 0,
-    `fill ${b.fill.toFixed(3)} (bound ${lo.toFixed(3)} to ${(C.WIDE_FILL_END + 0.06).toFixed(3)}); lit ${b.lit}, out of frame ${b.litOut}`);
+  const lo = pw.fillEnd - 0.06;
+  check(`wide: at ${tEnd} s the layout spans the plan's end fill (${pw.fillEnd.toFixed(3)}, above the start's, at most WIDE_FILL_END ${C.WIDE_FILL_END}), the lit group all in frame`,
+    b.fill >= lo && b.fill <= pw.fillEnd + 0.06 && pw.fillEnd > pw.fill0 && pw.fillEnd <= C.WIDE_FILL_END + 1e-9 && b.litOut === 0 && b.lit > 0,
+    `fill ${b.fill.toFixed(3)} (bound ${lo.toFixed(3)} to ${(pw.fillEnd + 0.06).toFixed(3)}); lit ${b.lit}, out of frame ${b.litOut}`);
   await key(page, 'Escape');
   await settleHome(page);
 }

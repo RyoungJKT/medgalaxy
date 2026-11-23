@@ -67,6 +67,19 @@ export const MINUTE_CAM = {
   WIDE_FILL_END: 1.15,
   // A lit sphere counts as in frame inside this margin (frame heights).
   LIT_MARGIN: 0.02,
+  // The wide and finale shots frame the map between the clock block (top)
+  // and the caption block (bottom), these shares of the frame height (with
+  // the name layer's 8 px margin): the map's centre at the middle of that
+  // area, and no lit sphere behind either block, so each can be named.
+  KEEP_TOP: 0.12,
+  KEEP_BOTTOM: 0.29,
+  KEEP_TOP_PORTRAIT: 0.11,
+  KEEP_BOTTOM_PORTRAIT: 0.30,
+  // The fill the wide shot may lower itself to, at the least, to keep the lit
+  // group inside that area.
+  WIDE_FILL_MIN: 0.5,
+  // When the shot is framed smaller, it still pushes in by at least this.
+  WIDE_PUSH_MIN: 0.1,
   // The opening turn eases from the camera's own turn to the resting rate
   // over this long.
   OPEN_EASE: 2,
@@ -363,12 +376,21 @@ export function halfShortOf(portrait, aspect) {
 // frame's shorter side.
 const fillDist = (R, fill, halfShort) => R / Math.sin(Math.atan(fill * halfShort));
 
-export function wideSeat(R, az, portrait, aspect) {
+// The band the wide and finale shots keep their lit spheres in: { top,
+// bottom } as shares of the frame height from the top and from the bottom,
+// and yFrac, the middle of the area between them.
+export function wideBand(portrait) {
+  const top = portrait ? MINUTE_CAM.KEEP_TOP_PORTRAIT : MINUTE_CAM.KEEP_TOP;
+  const bottom = portrait ? MINUTE_CAM.KEEP_BOTTOM_PORTRAIT : MINUTE_CAM.KEEP_BOTTOM;
+  return { top, bottom, yFrac: (top + 1 - bottom) / 2 };
+}
+
+export function wideSeat(R, az, portrait, aspect, fill = MINUTE_CAM.WIDE_FILL) {
   const halfShort = halfShortOf(portrait, aspect);
-  const dist = fillDist(R, MINUTE_CAM.WIDE_FILL, halfShort);
+  const dist = fillDist(R, fill, halfShort);
   const el = MINUTE_CAM.WIDE_EL * DEG;
   const dir = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)];
-  const h = { pivot: [0, 0, 0], dir, dist, yFrac: portrait ? HERO_Y_PORTRAIT : HERO_Y, push: 0, arc: 0 };
+  const h = { pivot: [0, 0, 0], dir, dist, yFrac: wideBand(portrait).yFrac, push: 0, arc: 0 };
   return { ...holdPose(h, 0, mkPose()), dist, h };
 }
 
@@ -466,48 +488,61 @@ function openTurn(plan, t, out) {
 // Whether the approach in `plan` keeps CLEAR_MIN from every sphere from
 // APPROACH0 to A_TRAVEL0, and, from APPROACH1 on, leaves the example in
 // sight (no other sphere, at its drawn size, across the line to it) and no
-// farther than EX_FAR times the distance it wants.
-function approachOk(plan, field) {
+// farther than EX_FAR times the distance it wants. `ringR` > 0: also no other
+// sphere seen inside the example's ring (its centre within the ring's
+// radius on screen and the sphere at least a pixel's worth of the frame), so
+// the ring reads as that ball's. Scalar arithmetic only: no allocation in
+// the loops.
+const _okPose = mkPose();
+function approachOk(plan, field, ringR = 0) {
   const ex = plan.ex;
-  const P = mkPose();
+  const P = _okPose;
+  const sp = field.spheres;
+  const sR = sp[ex.idx].rShown;
   // Sampled every 0.1 s, with a margin for the motion between samples.
   for (let t = MINUTE.APPROACH0; t <= MINUTE.A_TRAVEL0 + 1e-9; t += 0.1) {
     minutePose(plan, t, P);
-    for (let j = 0; j < field.spheres.length; j++) {
-      const o = field.spheres[j];
-      if (dist3(P.pos, o.pos) - o.r < CLEAR_MIN + 5) return false;
+    const px = P.pos[0], py = P.pos[1], pz = P.pos[2];
+    for (let j = 0; j < sp.length; j++) {
+      const o = sp[j];
+      if (Math.hypot(px - o.pos[0], py - o.pos[1], pz - o.pos[2]) - o.r < CLEAR_MIN + 5) return false;
     }
     if (t < MINUTE.APPROACH1) continue;
-    const toS = sub(ex.pos, P.pos);
-    const dS = len(toS);
+    const tx = ex.pos[0] - px, ty = ex.pos[1] - py, tz = ex.pos[2] - pz;
+    const dS = Math.hypot(tx, ty, tz);
     if (dS > MINUTE_CAM.EX_FAR * ex.want) return false;
-    const f = [toS[0] / dS, toS[1] / dS, toS[2] / dS];
-    for (let j = 0; j < field.spheres.length; j++) {
+    const fx = tx / dS, fy = ty / dS, fz = tz / dS;
+    for (let j = 0; j < sp.length; j++) {
       if (j === ex.idx) continue;
-      const o = field.spheres[j];
-      const rel = sub(o.pos, P.pos);
-      const along = rel[0] * f[0] + rel[1] * f[1] + rel[2] * f[2];
-      if (along <= 0 || along >= dS) continue;
-      const off = Math.hypot(rel[0] - f[0] * along, rel[1] - f[1] * along, rel[2] - f[2] * along);
-      if (off < o.rShown * (1 + MINUTE_CAM.SWELL) + MINUTE_CAM.DRIFT + field.spheres[ex.idx].rShown * 0.5) return false;
+      const o = sp[j];
+      const rx = o.pos[0] - px, ry = o.pos[1] - py, rz = o.pos[2] - pz;
+      const along = rx * fx + ry * fy + rz * fz;
+      if (along <= 0) continue;
+      const off = Math.hypot(rx - fx * along, ry - fy * along, rz - fz * along);
+      if (along < dS && off < o.rShown * (1 + MINUTE_CAM.SWELL) + MINUTE_CAM.DRIFT + sR * 0.5) return false;
+      // Inside the ring on screen: the angle off the line of sight against
+      // the ring's angular radius, for a sphere big enough to be seen.
+      if (ringR > 0 && off / along < ringR / dS && o.rShown / along > 0.002) return false;
     }
   }
   return true;
 }
 
 // The prologue's ring example for a play from `from`, { i, push }: the first
-// disease of ringExampleOrder whose approach keeps clear and in sight (push);
-// if none, the first the camera can turn to without moving closer (no push);
-// null if none.
+// disease of ringExampleOrder whose approach keeps clear and in sight with
+// no other sphere inside its ring; then the first that keeps clear and in
+// sight; then the first the camera can turn to without moving closer (no
+// push); null if none.
 export function exampleSeat({ diseases, subjects, field, from, fromTarget = [0, 0, 0], turn0 = 0, portrait = false }) {
   const order = ringExampleOrder(diseases, subjects);
   const base = openingPlan({ from, fromTarget, turn0 });
-  for (const push of [true, false]) {
+  for (const pass of ['clear-ring', 'push', 'turn']) {
+    const push = pass !== 'turn';
     for (const i of order) {
       if (!field.spheres[i]) continue;
       base.ex = exampleApproach(base, field.spheres[i], i, portrait, push);
       if (!push) base.ex.want = Infinity;
-      if (approachOk(base, field)) return { i, push };
+      if (approachOk(base, field, pass === 'clear-ring' ? nR(diseases[i].papers) : 0)) return { i, push };
     }
   }
   return null;
@@ -550,37 +585,59 @@ export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest
   // seat: the long move is the rise (6 s), and the pull-back (3.6 s) is
   // mostly a descent home, as gentle as the film's.
   const omega = (MINUTE_CAM.WIDE_TURN_DEG * DEG) / (M.WIDE_OUT - M.WIDE_SEAT);
-  const wide = wideSeat(field.R, SEAT.rest.az * DEG + omega * (M.PULL0 - M.WIDE_SEAT), portrait, aspect);
-  const vWide = omega * Math.hypot(wide.pos[0], wide.pos[2]);
-  const wideArrive = norm([-wide.pos[2], 0, wide.pos[0]]);
-  const pathW = clearPath({ from: bEnd.pos, fromTarget: bEnd.target, to: wide.pos, toTarget: wide.target, spheres, arrive: wideArrive });
-  plan.segs.push(travelSeg(pathW, M.B_OUT, M.WIDE_SEAT, holdSpeed(holdB, TB), vWide));
+  const az = SEAT.rest.az * DEG + omega * (M.PULL0 - M.WIDE_SEAT);
   // The wide hold: the slow turn and a steady push-in from WIDE_FILL to
-  // WIDE_FILL_END, eased back until every lit sphere stays in frame through
-  // the finale.
+  // WIDE_FILL_END, the map's centre in the middle of the area between the
+  // clock and the caption (wideBand). The push is eased back until every lit
+  // sphere stays inside that area through the finale; if even no push is not
+  // enough, the whole shot is framed smaller (to WIDE_FILL_MIN at the least).
   const halfShort = halfShortOf(portrait, aspect);
   const frameAspect = aspect > 0 ? aspect : portrait ? 0.46 : 1.6;
+  const band = wideBand(portrait);
+  const wide0 = wideSeat(field.R, az, portrait, aspect);
   const turn = {
     kind: 'wide', t0: M.WIDE_SEAT, t1: M.PULL0, omega, R: field.R, halfShort,
     f0: MINUTE_CAM.WIDE_FILL, f1: MINUTE_CAM.WIDE_FILL_END,
-    h: { pivot: [0, 0, 0], dir: [...wide.h.dir], dist: wide.dist, yFrac: wide.h.yFrac, push: 0, arc: 0 },
+    h: { pivot: [0, 0, 0], dir: [...wide0.h.dir], dist: wide0.dist, yFrac: wide0.h.yFrac, push: 0, arc: 0 },
   };
-  plan.segs.push(turn);
+  const turnOnly = { segs: [turn] };
   const litIn = () => {
     const m = MINUTE_CAM.LIT_MARGIN;
     for (let t = M.LIT0; t <= M.PULL0 + 1e-9; t += 0.25) {
-      minutePose(plan, t, P);
+      minutePose(turnOnly, t, P);
       for (const i of subjects.lit || []) {
         const o = spheres[i];
         const b = screenBox(P.pos, P.target, o.pos, o.rShown * (1 + MINUTE_CAM.SWELL), frameAspect);
         if (!b.box) return false;
         if (b.box.x[0] < -frameAspect / 2 + m || b.box.x[1] > frameAspect / 2 - m) return false;
-        if (b.box.y[0] < -0.5 + m || b.box.y[1] > 0.5 - m) return false;
+        if (b.box.y[0] < -0.5 + Math.max(m, band.bottom) || b.box.y[1] > 0.5 - Math.max(m, band.top)) return false;
       }
     }
     return true;
   };
-  while (turn.f1 > turn.f0 + 1e-9 && !litIn()) turn.f1 = Math.max(turn.f0, turn.f1 - 0.025);
+  const easeBack = () => { while (turn.f1 > turn.f0 + 1e-9 && !litIn()) turn.f1 = Math.max(turn.f0, turn.f1 - 0.025); };
+  easeBack();
+  if (!litIn()) {
+    // Even no push keeps a lit sphere behind a block: the largest fill that
+    // holds still is found, the shot starts WIDE_PUSH_MIN below it so it can
+    // still push in, and the push is eased back from WIDE_FILL_END again.
+    let f = turn.f0;
+    while (f > MINUTE_CAM.WIDE_FILL_MIN + 1e-9) {
+      f = Math.max(MINUTE_CAM.WIDE_FILL_MIN, f - 0.025);
+      turn.f0 = f; turn.f1 = f;
+      if (litIn()) break;
+    }
+    turn.f0 = Math.max(MINUTE_CAM.WIDE_FILL_MIN, f - MINUTE_CAM.WIDE_PUSH_MIN);
+    turn.f1 = MINUTE_CAM.WIDE_FILL_END;
+    easeBack();
+  }
+  const wide = wideSeat(field.R, az, portrait, aspect, turn.f0);
+  turn.h.dist = wide.dist;
+  const vWide = omega * Math.hypot(wide.pos[0], wide.pos[2]);
+  const wideArrive = norm([-wide.pos[2], 0, wide.pos[0]]);
+  const pathW = clearPath({ from: bEnd.pos, fromTarget: bEnd.target, to: wide.pos, toTarget: wide.target, spheres, arrive: wideArrive });
+  plan.segs.push(travelSeg(pathW, M.B_OUT, M.WIDE_SEAT, holdSpeed(holdB, TB), vWide));
+  plan.segs.push(turn);
   minutePose(plan, M.PULL0, P);
   const wEnd = copyPose(mkPose(), P);
   const eW = 1e-3;
@@ -600,7 +657,7 @@ export function minutePlan({ from, fromTarget = [0, 0, 0], field, subjects, rest
 
   plan.a = holdA;
   plan.b = holdB;
-  plan.wide = { pos: wide.pos, target: wide.target, dist: wide.dist, omega, fillEnd: turn.f1, distEnd: fillDist(field.R, turn.f1, halfShort) };
+  plan.wide = { pos: wide.pos, target: wide.target, dist: wide.dist, omega, fill0: turn.f0, fillEnd: turn.f1, distEnd: fillDist(field.R, turn.f1, halfShort), band };
   plan.rest = [...rest];
   plan.clearance = { a: pathA.clearance, b: pathB.clearance, wide: pathW.clearance, rest: pathR.clearance };
   return plan;
@@ -986,10 +1043,8 @@ export function createMinuteEngine(env = {}) {
     };
     const captions = minuteCaptions(diseases, subjects, counts);
     r.cues = minuteCues(captions);
-    // The names each act shows, and the finale's pins (filled in place).
-    r.names = minuteLabelPlan(subjects, captions);
+    // The names' cursors (the plan itself is built once the example is known).
     r.nameK = -1;
-    r.names.pinned.length = 0;
     r.pinNext = 0;
     r.pinT = -Infinity;
 
@@ -1011,8 +1066,13 @@ export function createMinuteEngine(env = {}) {
     // The prologue's ring example, kept for the whole play (a rebuilt plan
     // approaches the same disease). Its one flash and one spark go on its
     // channels only: the tally and the last caption read the schedules.
+    const tEx = typeof performance !== 'undefined' ? performance.now() : 0;
     const example = exampleSeat({ diseases, subjects, field, from, fromTarget, turn0, portrait });
-    const ev = exampleEvents(example ? example.i : -1);
+    r.exampleMs = typeof performance !== 'undefined' ? performance.now() - tEx : 0;
+    const ev = exampleEvents(example ? example.i : -1, captions);
+    // The names the story shows (the example its subject while the prologue
+    // is about it), and the finale's pins (filled in place).
+    r.names = minuteLabelPlan(subjects, captions, example ? example.i : -1);
     if (ev) {
       r.sched.flashT[ev.i].unshift(ev.flash);
       r.sched.sparkT[ev.i].unshift(ev.spark);
@@ -1554,11 +1614,11 @@ export function createMinuteEngine(env = {}) {
       clock: mm.clock,
       tally: { ...mm.tally },
       caption: mm.caption,
-      rebuilds: r.rebuilds || 0, beginMs: r.beginMs, stepMs: r.stepMs, finishMs: r.finishMs,
+      rebuilds: r.rebuilds || 0, beginMs: r.beginMs, exampleMs: r.exampleMs, stepMs: r.stepMs, finishMs: r.finishMs,
       shape: r.planShape ? { ...r.planShape } : null,
       plan: p ? {
         a: seat(p.a), b: seat(p.b),
-        wide: { pos: [...p.wide.pos], target: [...p.wide.target], dist: p.wide.dist, omegaDeg: p.wide.omega / DEG },
+        wide: { pos: [...p.wide.pos], target: [...p.wide.target], dist: p.wide.dist, omegaDeg: p.wide.omega / DEG, fill0: p.wide.fill0, fillEnd: p.wide.fillEnd },
         example: p.exPose ? { pos: [...p.exPose.pos], target: [...p.exPose.target], idx: p.ex ? p.ex.idx : -1, k: p.ex ? p.ex.k : 0 } : null,
         rest: [...p.rest], clearance: { ...p.clearance }, handBase: p.handBase,
       } : null,

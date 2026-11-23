@@ -9,21 +9,21 @@ import { MINUTE_CAM } from '../MinuteStory';
 // under it what has been shown so far ("deaths 37 · new research papers 1"),
 // the word deaths in ember red (a flash is one death) and the papers in white
 // (a spark is one new research paper). Through the prologue it holds at 0:00
-// with both counts at 0. Drawn only while the story plays, at the very top: the
-// header is faded out for the story, and the wide shot's field reaches up to
-// about 5 percent of the frame height. It re-renders when the
-// store's whole second or tally changes, never per frame, and reads no layout.
+// with both counts at 0. Drawn only while the story plays, at the very top:
+// the header is faded out for the story, and the wide shot keeps its lit
+// spheres below this block. It re-renders when the store's whole second or
+// tally changes, never per frame, and reads no layout.
 // A new paper is rare (about two a minute), so its count pulses once when it
 // rises (mg-paper-pulse in src/index.css, keyed on the value); the deaths
 // count ticks every few seconds and stays steady.
 // Under the tally, the paper just counted is named ("+1 research paper:
-// <name>") for
-// PAPER_LINE seconds from its spark, written by the engine with the tally's
-// rise (the same moment as the pulse). It fades in and out over DUR.mid and
-// slides up 4 px on the way in (reduced motion: opacity only). A held seek
-// holds it where the seeked time puts it. The line's space is kept when no
-// paper is named, so the block (which the story's names keep clear of, measured
-// only when it changes) does not grow and shrink.
+// <name>") for PAPER_LINE seconds from its spark, written by the engine with
+// the tally's rise (the same moment as the pulse). It fades in and out over
+// DUR.mid and slides up 4 px on the way in (reduced motion: opacity only). A
+// held seek holds it where the seeked time puts it. The line is always one
+// line (a name too long for the frame ends in an ellipsis), and its space is
+// kept when no paper is named, so the block (which the story's names keep
+// clear of, measured only when it changes) never grows or shrinks.
 
 /** @param {number} sec whole seconds, 0..60 @returns {string} m:ss */
 export function formatClock(sec) {
@@ -43,11 +43,12 @@ function prefersReduced() {
   }
 }
 
-// The paper line's box, kept empty when no paper is named. Its height is one
-// line at its line height.
+// The paper line's box, kept empty when no paper is named: one line at its
+// line height, never wrapped (an ellipsis where it cannot fit).
 const lineStyle = (mob) => ({
-  fontSize: mob ? 12 : 14, lineHeight: 1.35, minHeight: `${1.35 * (mob ? 12 : 14)}px`, marginTop: 4,
-  maxWidth: '90vw', marginLeft: 'auto', marginRight: 'auto', textWrap: 'balance',
+  fontSize: mob ? 12 : 14, lineHeight: 1.35, height: `${1.35 * (mob ? 12 : 14)}px`, marginTop: 4,
+  maxWidth: '90vw', marginLeft: 'auto', marginRight: 'auto',
+  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
 });
 
 function PaperLine({ paper, mob }) {
