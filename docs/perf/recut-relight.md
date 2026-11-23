@@ -252,3 +252,36 @@ the stage 3 gate measures the result.
   this branch and on the live site, the blur had no focus point (focus
   distance 0, range 0.04) and the whole frame was blurred equally, the selected
   sphere included. The same passes run as before, so the cost is the same.
+
+## After stage 3, the film (code 3d31305, build of d69eee8)
+
+Same machine, same tool, frame limiter on (the display caps the reading at
+144), pixel ratio 1.5 held in every phase (load level 0, no level step in
+either run). The opening is now one film of 25 seconds: the fly-in plays
+behind the title, the film travels to Sepsis and holds still while it ignites,
+and nothing starts the Time Machine tour by itself, so the tour was started by
+the tool 3 seconds after the film ended. Two phases are new: "Title" (the wait
+on the title screen after the fly-in) and "Hold" (the still close-up of the
+ignited sphere, film time 11 to 20). The film's old beats 2 and 3 are not the
+same stretches of time as in stage 2, so those rows are not compared.
+
+| Phase | Normal window | Stand-in (3055 by 1909 at pixel ratio 2) | Draw calls |
+|---|---|---|---|
+| Assembly (the fly-in) | 143.8 | 134.0 | 10 |
+| Title | 143.9 | 119.2 | 11 |
+| Beat 1, attention | 144.0 | 113.5 | 11 |
+| Beat 2, the travel | 144.0 | 131.3 | 10 |
+| Hold, the ignition | 143.9 | 119.9 | 38 |
+| Beat 3, release | 144.0 | 118.6 | 10 |
+| Time Machine tour | 144.0 | 106.7 | 10 |
+| Home at rest | 144.0 | 80.8 | 10 |
+| One disease selected, Sepsis | 144.0 | 66.1 | 61 |
+| Mortality view at rest | 144.0 | 87.8 | 11 |
+
+Every phase is above 60 frames per second on the stand-in. Against stage 2 on
+the stand-in: the fly-in 134.0 (134.4), beat 1 113.5 (113.2), the tour 106.7
+(107.2), home at rest 80.8 (80.8), Sepsis selected 66.1 (63.6), the Mortality
+view 87.8 (89.2). The film added no cost at rest. The entry file is 515.66 kB
+(486 kB before the film; the cap is 921 kB).
+
+Raw results: `docs/verify/recut/s3-standin.json` and `s3-normal.json`.
