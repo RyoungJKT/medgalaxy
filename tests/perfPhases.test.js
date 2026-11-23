@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BASE_PHASES, classify, cutPhases, verdict, runFlags, tableText, tableMarkdown } from '../tools/lib/perf-phases.mjs';
+import { BASE_PHASES, classify, cutPhases, verdict, runFlags, tableText, tableMarkdown, errorsLine } from '../tools/lib/perf-phases.mjs';
 
 const ALL = [...BASE_PHASES, 'selected', 'deaths', 'minute'];
 
@@ -130,6 +130,46 @@ describe('cutPhases', () => {
   });
 });
 
+// The largest upload the kit takes (400000 frames, a log of 20000 entries)
+// must cut in well under two seconds: the phase of a frame is a search over
+// the segments, not a scan of all of them.
+describe('cutPhases at the upload limits', () => {
+  const big = (n, logN) => {
+    const F = { t: new Array(n), dt: new Array(n), js: new Array(n), draws: new Array(n), vp: new Array(n), cb: new Array(n), mn: new Array(n), sk: new Array(n) };
+    const pair = [100, 50];
+    for (let i = 0; i < n; i++) {
+      F.t[i] = i * 8; F.dt[i] = 8; F.js[i] = 1; F.draws[i] = 5; F.vp[i] = pair; F.cb[i] = null;
+      const on = i % 50000 < 5000;
+      F.mn[i] = on; F.sk[i] = on ? (i % 100000 < 50000 ? 'minute' : 'edge') : null;
+    }
+    const end = n * 8;
+    const L = [[0, 'introStarted', true], [0, 'introPhase', 5], [0, 'filmStarted', true], [0, 'overtureDone', true], [0, 'tmPhase', 'idle'], [0, 'sizeMode', 'papers']];
+    // Changes every few hundred ms, between rest, selected, deaths and the tour.
+    const step = Math.floor(end / logN);
+    for (let k = 1; L.length < logN; k++) {
+      const m = k % 4;
+      L.push([k * step, 'tmPhase', m === 1 ? 'tour' : 'idle']);
+      if (L.length < logN) L.push([k * step, 'selectedNode', m === 2 ? 3 : null]);
+      if (L.length < logN) L.push([k * step, 'sizeMode', m === 3 ? 'mortality' : 'papers']);
+    }
+    return { frames: F, log: L, levels: [], programs: [], tClick: 0, end };
+  };
+  for (const logN of [400, 20000]) {
+    it(`cuts 400000 frames with a log of ${logN} entries in under 1.5 s`, () => {
+      const raw = big(400000, logN);
+      const t0 = performance.now();
+      const res = cutPhases(raw, { phases: [...ALL, 'edge'] });
+      runFlags(raw, res.rows);
+      const ms = performance.now() - t0;
+      expect(ms).toBeLessThan(1500);
+      const total = res.rows.reduce((n, r) => n + r.frames, 0) + res.unclassified;
+      expect(total).toBe(400000);
+      expect(row(res, 'minute').frames).toBeGreaterThan(0);
+      expect(row(res, 'edge').frames).toBeGreaterThan(0);
+    }, 120000);
+  }
+});
+
 describe('verdict', () => {
   const rows = [{ phase: 'beat1', frames: 100, fps: 60 }, { phase: 'beat2', frames: 100, fps: 58 }, { phase: 'tour', frames: 0, fps: NaN }];
   it('passes when every phase is above the floor', () => {
@@ -159,9 +199,24 @@ describe('runFlags', () => {
     const r = raw({ vis: [[0, 'visible'], [6000, 'hidden'], [9000, 'visible']] });
     expect(runFlags(r, cutPhases(r).rows).hiddenMs).toBe(3000);
   });
-  it('counts only hidden time between the click and the end', () => {
+  // The fly-in and the title are measured before the click, so hidden time
+  // counts from the first frame.
+  it('counts hidden time from the first frame to the end, the time before the click included', () => {
     const r = raw({ vis: [[0, 'hidden'], [6000, 'visible'], [18000, 'hidden']] });
-    expect(runFlags(r, cutPhases(r).rows).hiddenMs).toBe(1000 + 2000);
+    expect(runFlags(r, cutPhases(r).rows).hiddenMs).toBe(6000 + 2000);
+    const late = raw({ frames: frames(1000, 20000, 16.7), vis: [[0, 'hidden'], [3000, 'visible']] });
+    expect(runFlags(late, cutPhases(late).rows).hiddenMs).toBe(2000);
+  });
+  it('counts resizes, and those after the panel said Ready apart', () => {
+    const r = raw({ resize: [[100, 1200, 800], [4000, 1440, 900], [9000, 1000, 700]], steps: { ready: 3000 } });
+    expect(runFlags(r, cutPhases(r).rows)).toMatchObject({ resizes: 3, resizesAfterReady: 2 });
+    // No ready time (the stand-in): the click is the line.
+    const s = raw({ resize: [[100, 1200, 800], [6000, 1440, 900]] });
+    expect(runFlags(s, cutPhases(s).rows)).toMatchObject({ resizes: 2, resizesAfterReady: 1 });
+  });
+  it('counts lost graphics contexts and page errors with the first message', () => {
+    const r = raw({ lost: [7000], errors: { count: 2, first: 'TypeError: x is undefined' } });
+    expect(runFlags(r, cutPhases(r).rows)).toMatchObject({ lost: 1, pageErrors: 2, firstError: 'TypeError: x is undefined' });
   });
   it('counts inputs later than half a second after the click', () => {
     const r = raw({ input: [[5010, 'pointerdown'], [15000, 'keydown']] });
@@ -206,7 +261,9 @@ describe('runFlags', () => {
   });
   it('copes with an old raw file that has no vis or input', () => {
     const r = raw({});
-    expect(runFlags(r, cutPhases(r).rows)).toEqual({ hiddenMs: 0, inputs: 0, refreshHz: 60, capped: false });
+    expect(runFlags(r, cutPhases(r).rows)).toEqual({
+      hiddenMs: 0, inputs: 0, refreshHz: 60, capped: false, resizes: 0, resizesAfterReady: 0, lost: 0, pageErrors: 0, firstError: null,
+    });
   });
 });
 
@@ -225,8 +282,17 @@ describe('tables', () => {
   });
   it('prints a markdown table', () => {
     const lines = tableMarkdown(rows).split('\n');
-    expect(lines[0]).toBe('| phase | fps | median ms | 95th percentile ms | worst ms | frames |');
+    expect(lines[0]).toBe('| phase | fps | median ms | 95th percentile ms | worst ms | draws | frames |');
     expect(lines[1]).toMatch(/^\|( ?-+:? ?\|)+$/);
-    expect(lines.find((l) => l.startsWith('| title '))).toMatch(/\| 40\.00 \| 120 \|$/);
+    expect(lines[1].split('|').length).toBe(lines[0].split('|').length);
+    expect(lines.find((l) => l.startsWith('| title '))).toMatch(/\| 40\.00 \| 5 \| 120 \|$/);
+  });
+});
+
+describe('errorsLine', () => {
+  it('is null with no page error, and names the count and the first message', () => {
+    expect(errorsLine(0, null)).toBeNull();
+    expect(errorsLine(1, 'boom')).toBe('1 page error during the run. The first: boom');
+    expect(errorsLine(3, null)).toBe('3 page errors during the run. The first: no message');
   });
 });

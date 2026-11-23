@@ -38,6 +38,10 @@ const storyOf = (on, kind) => {
 // deaths) begin 2 s after the last logged change. Returns the segments and a
 // per-frame phase function: the cinematic story the probe saw playing (its
 // kind), else the phase in force at the frame's start time.
+// The log is in time order (the probe writes it so and the M1 kit refuses one
+// that is not), so the segments are in time order and do not overlap: the
+// phase at a time is a binary search over them, and a whole cut is
+// O(frames x log(segments)).
 function cut(raw) {
   const segs = [];
   const s = {};
@@ -51,24 +55,46 @@ function cut(raw) {
     const t0 = ph === 'rest' || ph === 'selected' || ph === 'deaths' ? t + 2000 : t;
     if (ph && t1 > t0) segs.push([t0, t1, ph]);
   }
-  const phaseAt = (t) => { for (const [a, b, p] of segs) if (t >= a && t < b) return p; return null; };
+  const phaseAt = (t) => {
+    let lo = 0, hi = segs.length - 1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      const g = segs[m];
+      if (t < g[0]) hi = m - 1;
+      else if (t >= g[1]) lo = m + 1;
+      else return g[2];
+    }
+    return null;
+  };
   const storyAt = (k) => (raw.frames.mn ? storyOf(raw.frames.mn[k], raw.frames.sk ? raw.frames.sk[k] : null) : null);
   const framePhase = (k) => storyAt(k) || phaseAt(raw.frames.t[k]);
   return { segs, phaseAt, storyAt, framePhase };
 }
 
 export function cutPhases(raw, { phases = BASE_PHASES } = {}) {
-  const { segs, phaseAt, storyAt, framePhase } = cut(raw);
+  const { segs, phaseAt, storyAt } = cut(raw);
   const F = raw.frames;
+  const n = F.t.length;
+  // Each frame's phase, worked out once: the story it belongs to, else the
+  // phase in force at its start. under[] is the phase in force for a story
+  // frame (the time the story took out of that phase), null otherwise.
+  const ph = new Array(n), under = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const st = storyAt(i), at = phaseAt(F.t[i]);
+    ph[i] = st || at;
+    under[i] = st ? at : null;
+  }
   const rows = phases.map((name) => {
     const idx = [];
-    for (let i = 0; i < F.t.length; i++) if (framePhase(i) === name) idx.push(i);
+    for (let i = 0; i < n; i++) if (ph[i] === name) idx.push(i);
     const dt = idx.map((i) => F.dt[i]);
-    const span = STORY_PHASES.includes(name)
-      ? idx.reduce((n, i) => n + F.dt[i], 0)
-      : segs.filter((g) => g[2] === name).reduce((n, [a, b]) => n + (b - a), 0)
-        // time the cinematic stories took out of this phase's segments
-        - F.t.reduce((n, t, i) => (storyAt(i) && phaseAt(t) === name ? n + F.dt[i] : n), 0);
+    let span;
+    if (STORY_PHASES.includes(name)) span = idx.reduce((sum, i) => sum + F.dt[i], 0);
+    else {
+      span = segs.filter((g) => g[2] === name).reduce((sum, [a, b]) => sum + (b - a), 0);
+      // time the cinematic stories took out of this phase's segments
+      for (let i = 0; i < n; i++) if (under[i] === name) span -= F.dt[i];
+    }
     let vp = [0, 0];
     for (const i of idx) if (F.vp[i][0] * F.vp[i][1] > vp[0] * vp[1]) vp = F.vp[i];
     // The composer's input buffer, read directly: the largest in the phase, and
@@ -98,7 +124,8 @@ export function cutPhases(raw, { phases = BASE_PHASES } = {}) {
       composerSizes: [...cbSizes],
     };
   });
-  const unclassified = F.t.filter((t, i) => t >= raw.tClick && !framePhase(i)).length;
+  let unclassified = 0;
+  for (let i = 0; i < n; i++) if (F.t[i] >= raw.tClick && !ph[i]) unclassified++;
   // Every logged level, the first being the starting level; a step is any later entry.
   const levelSteps = (raw.levels || []).map(([t, level]) => ({ sinceClickSec: Math.round((t - raw.tClick) / 10) / 100, level }));
   return { rows, segs, unclassified, levelSteps };
@@ -114,12 +141,16 @@ export function verdict(rows, { floor = 55, must } = {}) {
   return { pass: !failed.length && !missing.length, failed, missing };
 }
 
-// What could make a run's numbers wrong: time hidden after the click, inputs
-// after the click, and a display refresh below the floor.
+// What could make a run's numbers wrong: time hidden from the first frame
+// (the fly-in and the title are measured before the click), inputs after the
+// click, resizes (those after the panel said Ready, or after the click where
+// there is no ready time, apart), a lost graphics context, page errors and a
+// display refresh below the floor.
 export function runFlags(raw, rows) {
   const vis = raw.vis || [];
   const input = raw.input || [];
-  const a = raw.tClick, z = raw.end;
+  const F0 = raw.frames;
+  const a = F0.t.length ? F0.t[0] : raw.tClick, z = raw.end;
   let hiddenMs = 0;
   for (let i = 0; i < vis.length; i++) {
     if (vis[i][1] !== 'hidden') continue;
@@ -127,7 +158,14 @@ export function runFlags(raw, rows) {
     const t1 = Math.min(i + 1 < vis.length ? vis[i + 1][0] : z, z);
     if (t1 > t0) hiddenMs += t1 - t0;
   }
-  const inputs = input.filter(([t]) => t > a + 500).length;
+  const inputs = input.filter(([t]) => t > raw.tClick + 500).length;
+  const ready = raw.steps && typeof raw.steps.ready === 'number' && Number.isFinite(raw.steps.ready) ? raw.steps.ready : raw.tClick;
+  const resize = raw.resize || [];
+  const resizesAfterReady = resize.filter(([t]) => t > ready).length;
+  const lost = (raw.lost || []).length;
+  const er = raw.errors && typeof raw.errors === 'object' ? raw.errors : null;
+  const pageErrors = er && Number.isFinite(er.count) ? er.count : 0;
+  const firstError = pageErrors && er.first != null ? String(er.first) : null;
   const F = raw.frames;
   // The title's frame times, cut by the same rule as its row (all frames when
   // the title phase is empty).
@@ -146,7 +184,7 @@ export function runFlags(raw, rows) {
   const cluster = Number.isFinite(p5) ? dts.filter((d) => d <= 1.2 * p5) : [];
   const interval = pct(cluster, 0.5);
   const refreshHz = Number.isFinite(interval) && interval > 0 ? Math.round(1000 / interval) : NaN;
-  return { hiddenMs, inputs, refreshHz, capped: refreshHz < 55 };
+  return { hiddenMs, inputs, refreshHz, capped: refreshHz < 55, resizes: resize.length, resizesAfterReady, lost, pageErrors, firstError };
 }
 
 const f = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
@@ -174,11 +212,19 @@ export function tableText(rows) {
   return lines.join('\n');
 }
 
+// The markdown table: draws is the median count of draw calls per frame, so a
+// phase that drew nothing shows it.
 export function tableMarkdown(rows) {
   const lines = [
-    '| phase | fps | median ms | 95th percentile ms | worst ms | frames |',
-    '| --- | ---: | ---: | ---: | ---: | ---: |',
+    '| phase | fps | median ms | 95th percentile ms | worst ms | draws | frames |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
-  for (const r of rows) lines.push(`| ${r.phase} | ${f(r.fps)} | ${f(r.medMs, 2)} | ${f(r.p95Ms, 2)} | ${f(r.worstMs, 2)} | ${r.frames} |`);
+  for (const r of rows) lines.push(`| ${r.phase} | ${f(r.fps)} | ${f(r.medMs, 2)} | ${f(r.p95Ms, 2)} | ${f(r.worstMs, 2)} | ${Number.isFinite(r.draws) ? r.draws : 'n/a'} | ${r.frames} |`);
   return lines.join('\n');
+}
+
+// The one line every tool prints for page errors, or null when there was none.
+export function errorsLine(count, first) {
+  if (!count) return null;
+  return `${count} page error${count === 1 ? '' : 's'} during the run. The first: ${first == null || first === '' ? 'no message' : first}`;
 }

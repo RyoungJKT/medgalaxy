@@ -8,6 +8,7 @@
 //   node tools/with-server.mjs --preview --port 5281 -- tools/perf-standin.mjs \
 //     [--url U] [--standin] [--label L] [--seconds N] [--start-tour] [--free] [--uncapped]
 //     [--select ID [--select-seconds 12]] [--query "k=v&k=v"] [--deaths-seconds N] [--minute] [--edge]
+//     [--floor N]
 //
 // --standin   3055 by 1909 CSS px at pixel ratio 2 (the large-display stand-in)
 //             instead of 1440 by 900 at 2.
@@ -56,6 +57,17 @@
 //             is: every frame drawn while window.__scene.story.on is true
 //             after that press. The run waits up to 120 s for the story to
 //             end, then 2 s. Exits 1 when the edge phase has no frame.
+// --floor N   the verdict: the shared verdict() of tools/lib/perf-phases.mjs
+//             over every phase the run was asked for (the base phases, the
+//             tour only with --start-tour, and selected, deaths, minute, edge
+//             when asked). Prints the phases under N frames a second and any
+//             with no frame, and exits 1 when there is one.
+//
+// Always printed: the flags line (time hidden from the first frame, inputs
+// after the click, resizes, the refresh estimate) and the page errors. Exits 1
+// when the window was hidden for more than half a second, when the graphics
+// context was lost, or when a phase the run was asked for (--start-tour,
+// --select, --deaths-seconds, --minute, --edge) recorded no frame, naming it.
 //
 // Each row also reports the effect chain's render target, read directly from
 // window.__scene.composer.inputBuffer (the largest seen in the phase; "none"
@@ -78,7 +90,8 @@
 //   edge      only with --edge (the same)
 //
 // Exits 1 when the store was never hooked or any of assembly, beat1, beat2,
-// hold or beat3 recorded no frame: such a run did not measure the opening. Exits 3 when
+// hold or beat3 recorded no frame: such a run did not measure the opening.
+// Every reason for exit 1 is printed, not only the first. Exits 3 when
 // the page navigated again after its first load (a reload mid-run makes every
 // number invalid); the JSON is written first either way.
 //
@@ -91,7 +104,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { FILM } from '../src/utils/filmTimeline.js';
 import { PROBE } from './lib/perf-probe.mjs';
-import { BASE_PHASES, cutPhases, runFlags, tableText } from './lib/perf-phases.mjs';
+import { BASE_PHASES, cutPhases, runFlags, tableText, verdict, errorsLine } from './lib/perf-phases.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -109,6 +122,7 @@ const queryArg = get('--query');
 const minute = args.includes('--minute');
 const edge = args.includes('--edge');
 const label = get('--label') || `${standin ? 'standin' : 'normal'}${uncapped ? '-uncapped' : ''}`;
+const floor = args.includes('--floor') ? Number(get('--floor')) : null;
 const base = get('--url') || process.env.MG_URL;
 if (!base) {
   console.error('perf-standin: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).');
@@ -128,6 +142,10 @@ if (!Number.isFinite(selectSeconds) || selectSeconds <= 0) {
 }
 if (args.includes('--deaths-seconds') && !(Number.isFinite(deathsSeconds) && deathsSeconds > 0)) {
   console.error('--deaths-seconds expects a positive number');
+  process.exit(2);
+}
+if (args.includes('--floor') && !(Number.isFinite(floor) && floor > 0)) {
+  console.error('--floor expects a positive number of frames a second');
   process.exit(2);
 }
 if (args.includes('--query') && !queryArg) {
@@ -282,7 +300,7 @@ try {
       frames: { t: P.t, dt: P.dt, js: P.js, draws: P.draws, vp: P.vp, cb: P.cb, mn: P.mn, sk: P.sk },
       levels: P.levels,
       programs: P.programs, rb: P.rb, log: P.log, maxSamples: P.maxSamples, hooked: P.hooked,
-      vis: P.vis, input: P.input, secure: P.secure,
+      vis: P.vis, input: P.input, resize: P.resize, lost: P.lost, errors: P.errors, secure: P.secure,
       canvas: cv ? [cv.width, cv.height] : null,
       inner: [innerWidth, innerHeight], devicePixelRatio,
       dprState: plain(sc.dprState), load: plain(sc.load),
@@ -318,7 +336,11 @@ if (raw.dprState) console.log(`__scene.dprState: ${JSON.stringify(raw.dprState)}
 if (raw.load) console.log(`__scene.load: ${JSON.stringify(raw.load)}`);
 if (raw.particles !== undefined) console.log(`__scene.particles.drawn: ${raw.particles}`);
 if (!raw.hooked) console.log('WARNING: window._store never appeared; no phases could be cut.');
-if (errors.length) console.log(`page errors: ${errors.length}\n  ${errors.slice(0, 5).join('\n  ')}`);
+console.log(`flags: hidden ${(flags.hiddenMs / 1000).toFixed(1)} s from the first frame, inputs after the click ${flags.inputs}, resizes ${flags.resizes} (after the click ${flags.resizesAfterReady}), graphics context lost ${flags.lost}, refresh about ${Number.isFinite(flags.refreshHz) ? flags.refreshHz : 'n/a'} Hz${flags.capped ? ' (under 55)' : ''}`);
+// Page errors: the browser's own list (every uncaught error the page threw),
+// printed in the one form every frame-rate tool uses.
+const errLine = errorsLine(errors.length, errors[0]);
+if (errLine) console.log(`${errLine}${errors.length > 1 ? `\n  ${errors.slice(1, 5).join('\n  ')}` : ''}`);
 
 const outDir = resolve(ROOT, 'docs/verify/recut');
 mkdirSync(outDir, { recursive: true });
@@ -335,20 +357,26 @@ if (navigations > 1) {
   process.exit(3);
 }
 const MUST = ['assembly', 'beat1', 'beat2', 'hold', 'beat3'];
+// The phases the run was asked for: the base phases (the tour only with
+// --start-tour) and every extra phase a flag added.
+const ASKED = PHASES.filter((p) => p !== 'tour' || startTour);
+const fails = [];
+if (!raw.hooked) fails.push('window._store never appeared, so no phase could be measured');
 const empty = rows.filter((r) => MUST.includes(r.phase) && !r.frames).map((r) => r.phase);
-if (!raw.hooked) {
-  console.error('perf-standin: FAILED: window._store never appeared, so no phase could be measured.');
-  process.exit(1);
+if (empty.length) fails.push(`no frames in ${empty.join(', ')} (every one of ${MUST.join(', ')} must have frames)`);
+const FLAG_OF = { tour: '--start-tour', selected: '--select', deaths: '--deaths-seconds', minute: '--minute', edge: '--edge' };
+const emptyAsked = ASKED.filter((p) => FLAG_OF[p] && !rows.find((r) => r.phase === p).frames);
+for (const p of emptyAsked) fails.push(`${FLAG_OF[p]} was asked for and the ${p} phase recorded no frame`);
+if (flags.hiddenMs > 500) fails.push(`the window was hidden for ${(flags.hiddenMs / 1000).toFixed(1)} s (more than half a second)`);
+if (flags.lost > 0) fails.push('the graphics context was lost, so the page stopped drawing');
+if (floor != null) {
+  const v = verdict(rows, { floor, must: ASKED });
+  if (v.failed.length) fails.push(`under ${floor} fps: ${v.failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}`);
+  const noFrames = v.missing.filter((p) => !empty.includes(p) && !emptyAsked.includes(p));
+  if (noFrames.length) fails.push(`no frames in ${noFrames.join(', ')} (the floor is checked over ${ASKED.join(', ')})`);
+  if (v.pass) console.log(`verdict: every phase asked for (${ASKED.join(', ')}) held ${floor} fps or more.`);
 }
-if (minute && !rows.find((r) => r.phase === 'minute').frames) {
-  console.error('perf-standin: FAILED: --minute was asked for and the minute phase recorded no frame.');
-  process.exit(1);
-}
-if (edge && !rows.find((r) => r.phase === 'edge').frames) {
-  console.error('perf-standin: FAILED: --edge was asked for and the edge phase recorded no frame.');
-  process.exit(1);
-}
-if (empty.length) {
-  console.error(`perf-standin: FAILED: no frames in ${empty.join(', ')} (every one of ${MUST.join(', ')} must have frames).`);
+if (fails.length) {
+  for (const f of fails) console.error(`perf-standin: FAILED: ${f}.`);
   process.exit(1);
 }

@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os';
 import {
   injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, MUST, FLOOR, testerSteps, verdictLines,
   invalidReason, clean, EARLY_CLICK, RUN_STEPS, SAVED_STEPS, storyKindsProblem,
+  parseKitArgs, USAGE, isLocalAddress, entryOf, checkRaw, rawOf, LIMITS, originNotes, verdictWord, wakeLockOf, MAX_RESULTS,
+  RESIZED, LOST, REDUCED, PHONE,
 } from '../tools/m1/kit-lib.mjs';
-import { BASE_PHASES } from '../tools/lib/perf-phases.mjs';
+import { BASE_PHASES, verdict } from '../tools/lib/perf-phases.mjs';
+import { PROBE_KEYS, PROBE as REAL_PROBE } from '../tools/lib/perf-probe.mjs';
 
 const HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -194,9 +197,33 @@ describe('testerSteps', () => {
     const text = lines.join('\n');
     expect(text).toContain('https://192.168.1.5:5443/?fps=1&film=1');
     expect(text).toContain('On the M1 MacBook:');
-    expect(text).toContain('5. Do the same in Safari.');
-    expect(text).toContain('3. Make the window fill the screen. Wait until the small panel at the top left says Ready, then click the title once.');
+    expect(text).toContain('6. Do the same in Safari.');
     expect(text).toContain('search for "MedGalaxy M1 kit"');
+  });
+  it('fills the screen before the address is opened, and waits for Ready after', () => {
+    const at = (re) => lines.findIndex((l) => re.test(l));
+    const fill = at(/fill the screen/);
+    const open = at(/open the address above/i);
+    const ready = at(/says Ready, then click the title once/);
+    expect(fill).toBeGreaterThan(0);
+    expect(open).toBeGreaterThan(fill);
+    expect(ready).toBeGreaterThan(open);
+    expect(lines[open]).toContain('choose Advanced, then Proceed');
+    expect(lines[open]).toContain('Show Details, then "visit this website"');
+  });
+  it('step 1 says what to do when the wake lock is refused', () => {
+    const one = lines.find((l) => l.startsWith('1. '));
+    expect(one).toContain('Plug in the charger.');
+    expect(one).toContain('Low Power Mode off');
+    expect(one).toContain('Energy Saver off');
+    expect(one).toContain('wake lock was refused');
+    expect(one).toContain('ten minutes');
+  });
+  it('is the block the M1 guide prints, word for word', () => {
+    const doc = readFileSync(resolve(__dirname, '../docs/perf/m1-run.md'), 'utf8');
+    const m = /```\n(Open this address on the M1 MacBook:[\s\S]*?)\n```/.exec(doc);
+    expect(m).not.toBe(null);
+    expect(m[1]).toBe(testerSteps('<the address>').join('\n'));
   });
   it('holds no em dash and no section sign', () => {
     const text = lines.join('\n');
@@ -216,10 +243,38 @@ describe('verdictLines', () => {
     const v = verdictLines({ rows, flags: { capped: true, refreshHz: 30 }, invalid: null });
     expect(v.lines).toContain('This browser is capped at about 30 frames a second. Turn Low Power Mode or Energy Saver off and run again.');
   });
-  it('names reduced motion and the phone tier', () => {
-    const v = verdictLines({ rows, flags: { capped: false }, invalid: null, reducedMotion: true, tier: 'LOW' });
-    expect(v.lines).toContain('Reduced motion is on in this browser.');
-    expect(v.lines).toContain('This is the phone tier.');
+  it('reduced motion and the phone tier make the run not valid, never a pass', () => {
+    expect(invalidReason({ hiddenMs: 0, inputs: 0 }, false, { reducedMotion: true })).toBe(REDUCED);
+    expect(invalidReason({ hiddenMs: 0, inputs: 0 }, false, { tier: 'LOW' })).toBe(PHONE);
+    expect(PHONE).toContain('768');
+    const invalid = invalidReason({ hiddenMs: 0, inputs: 0 }, false, { tier: 'LOW' });
+    const v = verdictLines({ rows, flags: { capped: false }, invalid, machine: { tier: 'LOW' } });
+    expect(v.pass).toBe(false);
+    expect(v.lines[0]).toBe(`Not valid: ${PHONE}. Run it again.`);
+  });
+  it('a resize after Ready and a lost graphics context make the run not valid', () => {
+    expect(invalidReason({ hiddenMs: 0, inputs: 0, resizes: 2, resizesAfterReady: 0 }, false)).toBeNull();
+    expect(invalidReason({ hiddenMs: 0, inputs: 0, resizes: 2, resizesAfterReady: 1 }, false)).toBe(RESIZED);
+    expect(invalidReason({ hiddenMs: 0, inputs: 0, lost: 1 }, false)).toBe(LOST);
+  });
+  it('a page error is never a pass and is named with its count', () => {
+    const v = verdictLines({ rows, flags: { capped: false, pageErrors: 2, firstError: 'TypeError: x' }, invalid: null });
+    expect(v.pass).toBe(false);
+    expect(v.lines).toContain('2 page errors during the run. The first: TypeError: x.');
+  });
+  it('a window clearly smaller than the screen gets a line, not a failure', () => {
+    const v = verdictLines({ rows, flags: { capped: false }, invalid: null, machine: { inner: [1200, 800], avail: [1440, 875] } });
+    expect(v.pass).toBe(true);
+    expect(v.lines).toContain('The window was 1200 px wide on a screen 1440 px wide. Make it fill the screen next time.');
+    const full = verdictLines({ rows, flags: { capped: false }, invalid: null, machine: { inner: [1440, 800], avail: [1440, 875] } });
+    expect(full.lines.join(' ')).not.toContain('px wide');
+  });
+  it('takes its failed and missing phases from the shared verdict()', () => {
+    const r2 = rows.map((r) => (r.phase === 'beat1' ? { ...r, fps: 50.04 } : r.phase === 'minute' ? { ...r, frames: 0, fps: NaN } : r));
+    const v = verdictLines({ rows: r2, flags: { capped: false }, invalid: null });
+    const shared = verdict(r2, { floor: FLOOR, must: MUST });
+    expect(v.failed).toEqual(shared.failed);
+    expect(v.missing).toEqual(shared.missing);
   });
   it('names slow and missing phases', () => {
     const r2 = rows.map((r) => (r.phase === 'beat1' ? { ...r, fps: 50.04 } : r.phase === 'minute' ? { ...r, frames: 0, fps: NaN } : r));
@@ -253,14 +308,21 @@ describe('the overlay copy of the verdict wording', () => {
   const src = readFileSync(resolve(__dirname, '../tools/m1/overlay.mjs'), 'utf8');
   const a = src.indexOf('function invalidReason');
   const b = src.indexOf('async function finish');
-  const page = new Function('MUST', 'FLOOR', `${src.slice(a, b)}; return { invalidReason, verdictLines };`)(MUST, FLOOR);
+  const page = new Function('MUST', 'FLOOR', 'verdict', `${src.slice(a, b)}; return { invalidReason, verdictLines };`)(MUST, FLOOR, verdict);
   const rows = MUST.map((phase) => ({ phase, frames: 100, fps: 60 }));
   const slow = rows.map((r) => (r.phase === 'beat1' ? { ...r, fps: 50.04 } : r));
   const missing = rows.map((r) => (r.phase === 'minute' ? { ...r, frames: 0, fps: NaN } : r));
   const cases = {
     pass: { rows, flags: { hiddenMs: 0, inputs: 0, capped: false, refreshHz: 60 } },
     capped: { rows, flags: { hiddenMs: 0, inputs: 0, capped: true, refreshHz: 30 } },
-    'reduced motion and the phone tier': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false }, reducedMotion: true, tier: 'LOW' },
+    'reduced motion': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false }, m: { reducedMotion: true } },
+    'the phone tier': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false }, m: { tier: 'LOW' } },
+    'a resize after Ready': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false, resizes: 3, resizesAfterReady: 1 } },
+    'a resize before Ready only': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false, resizes: 3, resizesAfterReady: 0 } },
+    'a lost context': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false, lost: 1 } },
+    'page errors': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false, pageErrors: 1, firstError: 'boom' } },
+    'a small window': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false }, m: { inner: [1000, 700], avail: [1512, 944] } },
+    'everything at once': { rows: slow, flags: { hiddenMs: 900, inputs: 1, capped: true, refreshHz: 30, resizesAfterReady: 2, lost: 1, pageErrors: 4, firstError: 'x' }, early: true, m: { reducedMotion: true, tier: 'LOW', inner: [500, 400], avail: [1440, 875] }, error: 'e' },
     slow: { rows: slow, flags: { hiddenMs: 0, inputs: 0, capped: false } },
     missing: { rows: missing, flags: { hiddenMs: 0, inputs: 0, capped: false } },
     invalid: { rows, flags: { hiddenMs: 4000, inputs: 2, capped: false } },
@@ -269,10 +331,11 @@ describe('the overlay copy of the verdict wording', () => {
   };
   for (const [name, c] of Object.entries(cases)) {
     it(`gives the same lines: ${name}`, () => {
-      const invalid = invalidReason(c.flags, !!c.early);
-      expect(page.invalidReason(c.flags, !!c.early)).toBe(invalid);
-      const lib = verdictLines({ rows: c.rows, flags: c.flags, invalid, reducedMotion: !!c.reducedMotion, tier: c.tier, error: c.error || null });
-      const pg = page.verdictLines(c.rows, c.flags, invalid, { reducedMotion: !!c.reducedMotion, tier: c.tier }, c.error || null);
+      const m = c.m || {};
+      const invalid = invalidReason(c.flags, !!c.early, m);
+      expect(page.invalidReason(c.flags, !!c.early, m)).toBe(invalid);
+      const lib = verdictLines({ rows: c.rows, flags: c.flags, invalid, machine: m, error: c.error || null });
+      const pg = page.verdictLines(c.rows, c.flags, invalid, m, c.error || null);
       expect(pg.lines).toEqual(lib.lines);
       expect(pg.pass).toBe(lib.pass);
     });
@@ -292,11 +355,13 @@ describe('the run steps', () => {
   it('the saved step times are the wait, the ready, every run step and the end', () => {
     expect(SAVED_STEPS).toEqual(['wait', 'ready', ...RUN_STEPS, 'done']);
   });
-  it('the server reads the saved step names from kit-lib, not a list of its own', () => {
-    const kit = readFileSync(resolve(__dirname, '../tools/m1-kit.mjs'), 'utf8');
-    const body = kit.slice(kit.indexOf('function stepsOf'), kit.indexOf('function loadOf'));
+  it('the saved step names come from SAVED_STEPS, not a list of their own', () => {
+    const lib = readFileSync(resolve(__dirname, '../tools/m1/kit-lib.mjs'), 'utf8');
+    const body = lib.slice(lib.indexOf('function stepsOf'), lib.indexOf('function loadOf'));
     expect(body).toContain('SAVED_STEPS');
     expect(body).not.toMatch(/'minute'/);
+    const kit = readFileSync(resolve(__dirname, '../tools/m1-kit.mjs'), 'utf8');
+    expect(kit).not.toContain('function stepsOf');
   });
 });
 
@@ -316,8 +381,155 @@ describe('storyKindsProblem', () => {
     expect(storyKindsProblem([null, undefined], 2)).toBe('frames.sk must be null, minute or edge');
   });
   it('is what the server checks the upload with', () => {
-    const kit = readFileSync(resolve(__dirname, '../tools/m1-kit.mjs'), 'utf8');
-    const body = kit.slice(kit.indexOf('function checkRaw'), kit.indexOf('function stepsOf'));
+    const lib = readFileSync(resolve(__dirname, '../tools/m1/kit-lib.mjs'), 'utf8');
+    const body = lib.slice(lib.indexOf('export function checkRaw'), lib.indexOf('export function rawOf'));
     expect(body).toContain('storyKindsProblem(F.sk, F.t.length)');
+    expect(checkRaw({ ...good(), frames: { ...good().frames, sk: [null, 'tour'] } })).toBe('frames.sk must be null, minute or edge');
+  });
+});
+
+// A body the server takes: two frames, a log of the probe's own keys.
+const good = () => ({
+  frames: { t: [1, 2], dt: [16, 16], js: [1, 1], draws: [1, 1], vp: [[1, 1], [1, 1]], cb: [null, [2, 2]], mn: [false, true], sk: [null, 'edge'] },
+  log: [[0, 'introPhase', 5], [0, 'tmPhase', 'idle'], [1, 'selectedNode', null], [1, 'heroUp', false]],
+  levels: [[0, 0]], programs: [1], rb: [[1, 4, 100, 50]], vis: [[0, 'visible']], input: [[1, 'keydown']],
+  resize: [[1, 1440, 900]], lost: [], errors: { count: 1, first: 'boom' },
+  tClick: 0, end: 3, secure: true, maxSamples: 4, hooked: true,
+  steps: { wait: 0, ready: 0.5, film: 1, bogus: 2 }, early: false, wakeLock: 'granted',
+  addressFlags: { m1auto: true, m1steps: 'film', m1fail: null },
+});
+
+describe('checkRaw', () => {
+  it('takes a body of the probe\'s shapes', () => {
+    expect(checkRaw(good())).toBeNull();
+    const old = good();
+    for (const k of ['resize', 'lost', 'errors', 'levels', 'programs', 'rb', 'vis', 'input', 'wakeLock', 'addressFlags', 'steps']) delete old[k];
+    delete old.frames.sk;
+    expect(checkRaw(old)).toBeNull();
+  });
+  it('refuses more frames, log entries or other entries than the limits', () => {
+    expect(LIMITS.frames).toBe(400000);
+    expect(LIMITS.log).toBe(20000);
+    const n = LIMITS.frames + 1;
+    const F = { t: new Array(n).fill(1), dt: new Array(n).fill(1), js: new Array(n).fill(1), draws: new Array(n).fill(1), vp: new Array(n).fill([1, 1]), cb: new Array(n).fill(null), mn: new Array(n).fill(false) };
+    expect(checkRaw({ ...good(), frames: F })).toBe(`frames holds ${n} entries, over the limit of ${LIMITS.frames}`);
+    const log = Array.from({ length: LIMITS.log + 1 }, () => [0, 'introPhase', 1]);
+    expect(checkRaw({ ...good(), log })).toBe(`log holds ${LIMITS.log + 1} entries, over the limit of ${LIMITS.log}`);
+    for (const k of ['levels', 'programs', 'rb', 'vis', 'input', 'resize', 'lost']) {
+      expect(LIMITS[k]).toBeGreaterThan(0);
+      const one = good()[k][0] !== undefined ? good()[k][0] : 1;
+      const arr = new Array(LIMITS[k] + 1).fill(one);
+      expect(checkRaw({ ...good(), [k]: arr })).toBe(`${k} holds ${LIMITS[k] + 1} entries, over the limit of ${LIMITS[k]}`);
+    }
+  });
+  it('takes log keys only from the probe\'s own list, with plain values, in time order', () => {
+    expect(PROBE_KEYS).toContain('tmPhase');
+    expect(REAL_PROBE).toContain(JSON.stringify(PROBE_KEYS));
+    expect(checkRaw({ ...good(), log: [[0, 'evil', 1]] })).toMatch(/^log must be/);
+    expect(checkRaw({ ...good(), log: [[0, 'tmPhase', { a: 1 }]] })).toMatch(/^log must be/);
+    expect(checkRaw({ ...good(), log: [[0, 'tmPhase', 'idle', 'extra']] })).toMatch(/^log must be/);
+    expect(checkRaw({ ...good(), log: [[5, 'tmPhase', 'idle'], [1, 'tmPhase', 'tour']] })).toBe('log must be in time order');
+  });
+  it('takes vis and input only as their known words, rb only as numbers', () => {
+    expect(checkRaw({ ...good(), vis: [[0, 'gone']] })).toMatch(/^vis must be/);
+    expect(checkRaw({ ...good(), input: [[0, 'pointermove']] })).toMatch(/^input must be/);
+    expect(checkRaw({ ...good(), rb: [[0, 4, 'x', 1]] })).toMatch(/^rb must be/);
+    expect(checkRaw({ ...good(), resize: [[0, 1]] })).toMatch(/^resize must be/);
+    expect(checkRaw({ ...good(), lost: ['x'] })).toMatch(/^lost must be/);
+    expect(checkRaw({ ...good(), errors: { count: 'many' } })).toMatch(/^errors must be/);
+  });
+});
+
+describe('rawOf', () => {
+  it('keeps only known keys in known shapes, cleaned', () => {
+    const b = good();
+    b.frames.extra = [1, 2];
+    b.junk = 'x'.repeat(100);
+    b.errors.first = 'bad\x1b[2Jthing'.padEnd(2000, 'y');
+    b.addressFlags.m1steps = 'film\x07,tour';
+    b.wakeLock = 'maybe';
+    const r = rawOf(b);
+    expect(Object.keys(r.frames).sort()).toEqual(['cb', 'draws', 'dt', 'js', 'mn', 'sk', 't', 'vp']);
+    expect(r.junk).toBeUndefined();
+    expect(r.errors.count).toBe(1);
+    expect(r.errors.first.startsWith('bad[2Jthing')).toBe(true);
+    expect(r.errors.first.length).toBeLessThanOrEqual(300);
+    expect(r.addressFlags).toEqual({ m1auto: true, m1steps: 'film,tour', m1fail: null });
+    expect(r.wakeLock).toBeNull();
+    expect(r.steps).toEqual({ wait: 0, ready: 0.5, film: 1 });
+    expect(r.resize).toEqual([[1, 1440, 900]]);
+    expect(r.secure).toBe(true);
+    const old = good();
+    delete old.resize; delete old.errors; delete old.lost;
+    const ro = rawOf(old);
+    expect(ro.resize).toEqual([]);
+    expect(ro.lost).toEqual([]);
+    expect(ro.errors).toEqual({ count: 0, first: null });
+  });
+  it('the wake lock is one of three words', () => {
+    expect(wakeLockOf('granted')).toBe('granted');
+    expect(wakeLockOf('refused')).toBe('refused');
+    expect(wakeLockOf('not available')).toBe('not available');
+    expect(wakeLockOf('yes')).toBeNull();
+    expect(wakeLockOf(undefined)).toBeNull();
+  });
+});
+
+describe('parseKitArgs', () => {
+  it('reads every option and the defaults', () => {
+    expect(parseKitArgs([])).toEqual({ opts: { port: 5443, dir: 'dist', out: 'docs/verify/recut/m1', host: null, openssl: 'openssl', http: false, once: false, report: false } });
+    expect(parseKitArgs(['--http', '--port', '5332', '--out', '.m1-kit/x', '--once', '--dir', 'd', '--host', '127.0.0.1', '--openssl', 'o', '--report']).opts)
+      .toEqual({ port: 5332, dir: 'd', out: '.m1-kit/x', host: '127.0.0.1', openssl: 'o', http: true, once: true, report: true });
+  });
+  it('refuses an unknown option and an option with no value', () => {
+    expect(parseKitArgs(['--onse']).error).toBe('unknown option --onse');
+    expect(parseKitArgs(['stray']).error).toBe('unknown option stray');
+    for (const f of ['--port', '--dir', '--out', '--host', '--openssl']) {
+      expect(parseKitArgs([f]).error).toBe(`${f} expects a value`);
+      expect(parseKitArgs([f, '--http']).error).toBe(`${f} expects a value`);
+    }
+    expect(parseKitArgs(['--port', 'x']).error).toBe('--port expects a port number');
+    expect(parseKitArgs(['--port', '70000']).error).toBe('--port expects a port number');
+  });
+  it('the usage text names every option', () => {
+    for (const f of ['--port', '--http', '--host', '--dir', '--out', '--openssl', '--once', '--report']) expect(USAGE).toContain(f);
+  });
+});
+
+describe('isLocalAddress', () => {
+  const own = ['192.168.1.5', 'fe80::1'];
+  it('is true for the loopback address and this Mac\'s own, in either form', () => {
+    expect(isLocalAddress('127.0.0.1', own)).toBe(true);
+    expect(isLocalAddress('::ffff:127.0.0.1', own)).toBe(true);
+    expect(isLocalAddress('::1', own)).toBe(true);
+    expect(isLocalAddress('192.168.1.5', own)).toBe(true);
+    expect(isLocalAddress('::ffff:192.168.1.5', own)).toBe(true);
+  });
+  it('is false for another machine', () => {
+    expect(isLocalAddress('192.168.1.9', own)).toBe(false);
+    expect(isLocalAddress('::ffff:10.0.0.2', own)).toBe(false);
+    expect(isLocalAddress(undefined, own)).toBe(false);
+  });
+});
+
+describe('entryOf', () => {
+  it('is the file name of the built page\'s module script', () => {
+    expect(entryOf(HTML)).toBe('index-abc.js');
+    expect(entryOf('<html><head></head></html>')).toBeNull();
+  });
+});
+
+describe('originNotes and verdictWord', () => {
+  it('a local or automatic result never reads as a bare PASS', () => {
+    expect(originNotes({ local: false, addressFlags: { m1auto: false } })).toEqual([]);
+    expect(originNotes({ local: true, addressFlags: { m1auto: true } })).toEqual(['made on this Mac', 'automatic click']);
+    expect(originNotes({ local: false, addressFlags: { m1auto: false, m1steps: 'film', m1fail: 'tour' } })).toEqual(['only some steps (m1steps)', 'a step failed on purpose (m1fail)']);
+    expect(originNotes({})).toEqual(['sender not recorded']);
+    expect(verdictWord(true, [])).toBe('PASS');
+    expect(verdictWord(true, ['made on this Mac', 'automatic click'])).toBe('PASS (made on this Mac; automatic click)');
+    expect(verdictWord(false, ['made on this Mac'])).toBe('FAIL (made on this Mac)');
+  });
+  it('the kit keeps at most 50 results per start', () => {
+    expect(MAX_RESULTS).toBe(50);
   });
 });

@@ -4,7 +4,8 @@
 // on their own (tests/m1Kit.test.js).
 import { resolve, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
-import { BASE_PHASES } from '../lib/perf-phases.mjs';
+import { BASE_PHASES, verdict } from '../lib/perf-phases.mjs';
+import { PROBE_KEYS } from '../lib/perf-probe.mjs';
 
 // Every phase the M1 run must give frames for.
 export const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute', 'edge'];
@@ -34,6 +35,11 @@ const OVERLAY_TAG = '<script type="module" src="/__m1/overlay.mjs"></script>';
 
 // The reason a run is invalid when the title was clicked during the fly-in.
 export const EARLY_CLICK = 'the title was clicked before the panel said Ready';
+// The other reasons a run cannot be used, each with its own words.
+export const RESIZED = 'the window changed size after the panel said Ready';
+export const LOST = 'the graphics context was lost, so the page stopped drawing';
+export const REDUCED = 'reduced motion is on, so the page plays no fly-in and no title';
+export const PHONE = 'the site treated this as a phone (its phone tier): the window is narrower than 768 px or the screen is a touch screen';
 
 // The built page with, as the first children of <head>, the probe (a classic
 // inline script, so it runs before any other script), the server's token for
@@ -139,41 +145,230 @@ export function testerSteps(address) {
     `  ${address}`,
     '',
     'On the M1 MacBook:',
-    '1. Plug in the charger. Turn Low Power Mode off (System Settings, Battery). In Chrome turn Energy Saver off (Settings, Performance). Close other apps and tabs.',
-    '2. Open the address above in Chrome. The browser warns about the certificate, which this Mac made for this one test: choose Advanced, then Proceed. In Safari choose Show Details, then "visit this website"; Safari asks for that Mac\'s password to remember the certificate.',
-    '3. Make the window fill the screen. Wait until the small panel at the top left says Ready, then click the title once.',
-    '4. Hands off the mouse and keyboard until the panel says Done. It takes about 5 minutes.',
-    '5. Do the same in Safari.',
+    '1. Plug in the charger. Turn Low Power Mode off (System Settings, Battery). In Chrome turn Energy Saver off (Settings, Performance). Close other apps and tabs. If the panel says the wake lock was refused, set the display to stay on for ten minutes or more (System Settings, Lock Screen).',
+    '2. Open Chrome and make its window fill the screen.',
+    '3. In that window, open the address above. The browser warns about the certificate, which this Mac made for this one test: choose Advanced, then Proceed. In Safari choose Show Details, then "visit this website"; Safari asks for that Mac\'s password to remember the certificate.',
+    '4. Wait until the small panel at the top left says Ready, then click the title once.',
+    '5. Hands off the mouse and keyboard until the panel says Done. It takes about 5 minutes.',
+    '6. Do the same in Safari.',
     'The results arrive on this Mac by themselves. Afterwards the certificate can be removed on the M1 in Keychain Access: search for "MedGalaxy M1 kit".',
   ];
 }
 
-// Why a run's numbers cannot be used, or null. The same rule as the overlay's.
-export function invalidReason(flags, early) {
+// Why a run's numbers cannot be used, or null. `m` is the machine as saved
+// (tier, reducedMotion). The same rule as the overlay's.
+export function invalidReason(flags, early, m = {}) {
   const why = [];
+  const fl = flags || {};
+  const mm = m || {};
   if (early) why.push(EARLY_CLICK);
-  if (flags && flags.hiddenMs > 500) why.push(`the window was hidden for ${(flags.hiddenMs / 1000).toFixed(1)} seconds`);
-  if (flags && flags.inputs > 0) why.push('the mouse or keyboard was used during the run');
+  if (fl.hiddenMs > 500) why.push(`the window was hidden for ${(fl.hiddenMs / 1000).toFixed(1)} seconds`);
+  if (fl.inputs > 0) why.push('the mouse or keyboard was used during the run');
+  if (fl.resizesAfterReady > 0) why.push(RESIZED);
+  if (fl.lost > 0) why.push(LOST);
+  if (mm.reducedMotion) why.push(REDUCED);
+  if (mm.tier === 'LOW') why.push(PHONE);
   return why.length ? why.join('; ') : null;
 }
 
 // The verdict lines a person reads, and whether the run passed. The same
-// wording as the overlay's panel.
-export function verdictLines({ rows, flags, invalid, reducedMotion, tier, error, must = MUST, floor = FLOOR }) {
+// wording as the overlay's panel. The failed and missing phases come from the
+// shared verdict() in tools/lib/perf-phases.mjs.
+export function verdictLines({ rows, flags, invalid, machine, error, must = MUST, floor = FLOOR }) {
   const lines = [];
+  const fl = flags || {};
+  const m = machine || {};
   if (error) lines.push(`The run ended with an error: ${error}.`);
+  const errs = fl.pageErrors > 0 ? fl.pageErrors : 0;
+  if (errs) lines.push(`${errs} page error${errs === 1 ? '' : 's'} during the run. The first: ${String(fl.firstError || 'no message').replace(/\.+$/, '')}.`);
   if (invalid) lines.push(`Not valid: ${invalid}. Run it again.`);
-  if (flags && flags.capped) {
-    lines.push(`This browser is capped at about ${flags.refreshHz} frames a second. Turn Low Power Mode or Energy Saver off and run again.`);
+  if (fl.capped) {
+    lines.push(`This browser is capped at about ${fl.refreshHz} frames a second. Turn Low Power Mode or Energy Saver off and run again.`);
   }
-  if (reducedMotion) lines.push('Reduced motion is on in this browser.');
-  if (tier === 'LOW') lines.push('This is the phone tier.');
-  const has = (r) => r && r.frames > 0;
-  const missing = must.filter((p) => !has(rows.find((r) => r.phase === p)));
-  const failed = rows.filter((r) => must.includes(r.phase) && has(r) && !(r.fps >= floor));
-  if (failed.length) lines.push(`Under ${floor} fps: ${failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}.`);
-  if (missing.length) lines.push(`No frames in: ${missing.join(', ')}.`);
-  const pass = !error && !invalid && !failed.length && !missing.length;
+  if (Array.isArray(m.inner) && Array.isArray(m.avail) && m.inner[0] < 0.9 * m.avail[0]) {
+    lines.push(`The window was ${m.inner[0]} px wide on a screen ${m.avail[0]} px wide. Make it fill the screen next time.`);
+  }
+  const v = verdict(rows, { floor, must });
+  if (v.failed.length) lines.push(`Under ${floor} fps: ${v.failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}.`);
+  if (v.missing.length) lines.push(`No frames in: ${v.missing.join(', ')}.`);
+  const pass = !error && !errs && !invalid && v.pass;
   if (pass) lines.push(`Every phase held ${floor} fps or more.`);
-  return { pass, failed: failed.map((r) => ({ phase: r.phase, fps: r.fps })), missing, lines };
+  return { pass, failed: v.failed, missing: v.missing, lines };
+}
+
+// ── the server's rules, as pure functions ─────────────────────────────────
+
+export const USAGE = [
+  'usage: node tools/m1-kit.mjs [--port 5443] [--http] [--host <address>] [--dir dist]',
+  '                             [--out docs/verify/recut/m1] [--openssl <file>] [--once] [--report]',
+].join('\n');
+const VALUED = { '--port': 'port', '--dir': 'dir', '--out': 'out', '--host': 'host', '--openssl': 'openssl' };
+const SWITCHES = { '--http': 'http', '--once': 'once', '--report': 'report' };
+
+// The kit's options, or { error } for an unknown option, an option with no
+// value, or a port that is not one.
+export function parseKitArgs(argv) {
+  const opts = { port: 5443, dir: 'dist', out: 'docs/verify/recut/m1', host: null, openssl: 'openssl', http: false, once: false, report: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (SWITCHES[a]) { opts[SWITCHES[a]] = true; continue; }
+    if (!VALUED[a]) return { error: `unknown option ${a}` };
+    const v = argv[i + 1];
+    if (v === undefined || v === '' || v.startsWith('--')) return { error: `${a} expects a value` };
+    opts[VALUED[a]] = v;
+    i++;
+  }
+  if (typeof opts.port === 'string') {
+    const n = Number(opts.port);
+    if (!/^\d+$/.test(opts.port) || !(n > 0 && n <= 65535)) return { error: '--port expects a port number' };
+    opts.port = n;
+  }
+  return { opts };
+}
+
+// True when a request came from this Mac: the loopback address, or one of
+// `own` (every address of this Mac's interfaces), in either IPv4 form.
+export function isLocalAddress(addr, own = []) {
+  if (typeof addr !== 'string' || !addr) return false;
+  const a = addr.replace(/^::ffff:/i, '');
+  if (a === '::1' || /^127\./.test(a)) return true;
+  return own.some((o) => String(o).replace(/^::ffff:/i, '') === a);
+}
+
+// The file name of the built page's entry script (its module script), or null.
+export function entryOf(html) {
+  const m = /<script\b[^>]*type="module"[^>]*\bsrc="([^"]+)"/i.exec(String(html || ''))
+    || /<script\b[^>]*\bsrc="([^"]+)"[^>]*type="module"/i.exec(String(html || ''));
+  return m ? m[1].split('/').pop() : null;
+}
+
+// What a saved result is besides a run on another machine: never a bare PASS
+// for a result made on this Mac, by the automatic click, or from part of the run.
+export function originNotes(r) {
+  const notes = [];
+  if (r.local === undefined) notes.push('sender not recorded');
+  else if (r.local) notes.push('made on this Mac');
+  const f = r.addressFlags || {};
+  if (f.m1auto) notes.push('automatic click');
+  if (f.m1steps) notes.push('only some steps (m1steps)');
+  if (f.m1fail) notes.push('a step failed on purpose (m1fail)');
+  return notes;
+}
+export const verdictWord = (pass, notes) => `${pass ? 'PASS' : 'FAIL'}${notes && notes.length ? ` (${notes.join('; ')})` : ''}`;
+
+// How many results one start of the kit saves at most.
+export const MAX_RESULTS = 50;
+
+// The most entries an upload may hold in each list. 400000 frames is 55
+// minutes at 120 frames a second; the run is about 5.
+export const LIMITS = { frames: 400000, log: 20000, levels: 2000, programs: 20000, rb: 2000, vis: 10000, input: 20000, resize: 10000, lost: 1000 };
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const isNum = (v) => num(v) !== null;
+const isNums = (a) => Array.isArray(a) && a.every(isNum);
+const isPair = (p) => Array.isArray(p) && p.length === 2 && isNums(p);
+const tuple = (e, n) => Array.isArray(e) && e.length === n && isNum(e[0]);
+const plainValue = (v) => v === null || typeof v === 'boolean' || isNum(v) || (typeof v === 'string' && v.length <= 100);
+const VIS = ['visible', 'hidden'];
+const INPUTS = ['pointerdown', 'keydown', 'wheel'];
+const WAKE = ['granted', 'refused', 'not available'];
+const over = (k, n) => `${k} holds ${n} entries, over the limit of ${LIMITS[k]}`;
+
+// Why an upload is refused, or null. Sizes are checked before any entry is
+// looked at, so a large body costs no more than its length.
+export function checkRaw(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return 'the body is not an object';
+  const F = b.frames;
+  if (!F || typeof F !== 'object') return 'no frames';
+  if (Array.isArray(F.t) && F.t.length > LIMITS.frames) return over('frames', F.t.length);
+  if (!isNums(F.t) || !isNums(F.dt) || F.t.length !== F.dt.length) return 'frames.t and frames.dt must be number arrays of one length';
+  for (const k of ['js', 'draws', 'vp', 'cb', 'mn']) if (!Array.isArray(F[k]) || F[k].length !== F.t.length) return `frames.${k} must be an array as long as frames.t`;
+  if (!isNums(F.js) || !isNums(F.draws)) return 'frames.js and frames.draws must be numbers';
+  if (!F.vp.every(isPair)) return 'frames.vp must be [w, h] pairs';
+  if (!F.cb.every((p) => p === null || isPair(p))) return 'frames.cb must be [w, h] pairs or null';
+  if (!F.mn.every((x) => typeof x === 'boolean')) return 'frames.mn must be true or false';
+  const sk = storyKindsProblem(F.sk, F.t.length);
+  if (sk) return sk;
+  if (!Array.isArray(b.log)) return 'log must be an array of [time, key, value]';
+  if (b.log.length > LIMITS.log) return over('log', b.log.length);
+  if (!b.log.every((e) => tuple(e, 3) && PROBE_KEYS.includes(e[1]) && plainValue(e[2]))) return 'log must be an array of [time, key, value] with the probe\'s own keys and plain values';
+  for (let i = 1; i < b.log.length; i++) if (b.log[i][0] < b.log[i - 1][0]) return 'log must be in time order';
+  if (typeof b.tClick !== 'number' || !Number.isFinite(b.tClick)) return 'tClick must be a number';
+  if (typeof b.end !== 'number' || !Number.isFinite(b.end)) return 'end must be a number';
+  for (const k of ['levels', 'programs', 'rb', 'vis', 'input', 'resize', 'lost']) {
+    if (b[k] == null) continue;
+    if (!Array.isArray(b[k])) return `${k} must be an array`;
+    if (b[k].length > LIMITS[k]) return over(k, b[k].length);
+  }
+  if (b.levels != null && !b.levels.every((e) => tuple(e, 2) && isNums(e))) return 'levels must be [time, level] pairs';
+  if (b.programs != null && !isNums(b.programs)) return 'programs must be numbers';
+  if (b.rb != null && !b.rb.every((e) => tuple(e, 4) && isNums(e))) return 'rb must be [time, samples, w, h] numbers';
+  if (b.vis != null && !b.vis.every((e) => tuple(e, 2) && VIS.includes(e[1]))) return 'vis must be [time, state] pairs, the state visible or hidden';
+  if (b.input != null && !b.input.every((e) => tuple(e, 2) && INPUTS.includes(e[1]))) return 'input must be [time, type] pairs, the type pointerdown, keydown or wheel';
+  if (b.resize != null && !b.resize.every((e) => tuple(e, 3) && isNums(e))) return 'resize must be [time, w, h] numbers';
+  if (b.lost != null && !isNums(b.lost)) return 'lost must be numbers';
+  if (b.errors != null && !(typeof b.errors === 'object' && !Array.isArray(b.errors) && isNum(b.errors.count) && b.errors.count >= 0)) return 'errors must be { count, first }';
+  return null;
+}
+
+// The machine as saved: only the known fields, each of its own type.
+export function savedMachine(m) {
+  if (!m || typeof m !== 'object') return null;
+  return {
+    cores: num(m.cores), memoryGb: num(m.memoryGb), screen: numPair(m.screen), avail: numPair(m.avail), devicePixelRatio: num(m.devicePixelRatio),
+    inner: numPair(m.inner), gpu: m.gpu == null ? null : clean(m.gpu), tier: m.tier == null ? null : clean(m.tier, 12),
+    reducedMotion: !!m.reducedMotion, secure: !!m.secure,
+  };
+}
+const numPair = (a) => (isPair(a) ? a.slice() : null);
+
+// The step start times and the load snapshot as saved: known shapes only.
+export function stepsOf(st) {
+  if (!st || typeof st !== 'object') return null;
+  const out = {};
+  for (const k of SAVED_STEPS) if (num(st[k]) !== null) out[k] = st[k];
+  return out;
+}
+export function loadOf(l) {
+  if (!l || typeof l !== 'object') return null;
+  const out = { level: num(l.level), dpr: num(l.dpr), locked: !!l.locked };
+  if (l.capped !== undefined) out.capped = !!l.capped;
+  return out;
+}
+export const wakeLockOf = (v) => (WAKE.includes(v) ? v : null);
+function addressFlagsOf(f) {
+  if (!f || typeof f !== 'object') return null;
+  return {
+    m1auto: !!f.m1auto,
+    m1steps: f.m1steps == null || f.m1steps === '' ? null : clean(f.m1steps, 100),
+    m1fail: f.m1fail == null || f.m1fail === '' ? null : clean(f.m1fail, 20),
+  };
+}
+
+// The upload as it is cut and saved, after checkRaw: only the known keys, each
+// in its known shape, every text cleaned. Nothing else of the body is kept.
+export function rawOf(b) {
+  const F = b.frames;
+  const frames = { t: F.t, dt: F.dt, js: F.js, draws: F.draws, vp: F.vp.map((p) => [p[0], p[1]]), cb: F.cb.map((p) => (p ? [p[0], p[1]] : null)), mn: F.mn };
+  if (F.sk !== undefined) frames.sk = F.sk;
+  const list = (a, map) => (Array.isArray(a) ? a.map(map) : []);
+  const er = b.errors && typeof b.errors === 'object' ? b.errors : null;
+  return {
+    frames,
+    log: b.log.map(([t, k, v]) => [t, k, typeof v === 'string' ? clean(v, 100) : v]),
+    levels: list(b.levels, (e) => [e[0], e[1]]),
+    programs: list(b.programs, (t) => t),
+    rb: list(b.rb, (e) => [e[0], e[1], e[2], e[3]]),
+    vis: list(b.vis, (e) => [e[0], e[1]]),
+    input: list(b.input, (e) => [e[0], e[1]]),
+    resize: list(b.resize, (e) => [e[0], e[1], e[2]]),
+    lost: list(b.lost, (t) => t),
+    errors: er ? { count: Math.floor(er.count), first: er.count > 0 && er.first != null ? clean(er.first, 300) : null } : { count: 0, first: null },
+    secure: !!b.secure, maxSamples: num(b.maxSamples), hooked: !!b.hooked,
+    tClick: b.tClick, end: b.end,
+    steps: stepsOf(b.steps),
+    early: b.early === true,
+    wakeLock: wakeLockOf(b.wakeLock),
+    addressFlags: addressFlagsOf(b.addressFlags),
+  };
 }

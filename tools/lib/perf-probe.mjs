@@ -5,11 +5,15 @@
 // state into window.__probe. The phases are cut from what it records by
 // tools/lib/perf-phases.mjs.
 
+// The store keys the probe logs: the only keys a state log may hold (the M1
+// kit refuses an upload with any other).
+export const PROBE_KEYS = ['introStarted', 'introPhase', 'filmStarted', 'overtureActive', 'overtureBeat', 'heroUp', 'overtureDone', 'tmPhase', 'selectedNode', 'sizeMode'];
+
 // Installed with evaluateOnNewDocument, so it wraps the page's first
 // requestAnimationFrame and its first WebGL2 context.
 export const PROBE = `(() => {
   if (window.__probe) return;
-  const KEYS = ['introStarted', 'introPhase', 'filmStarted', 'overtureActive', 'overtureBeat', 'heroUp', 'overtureDone', 'tmPhase', 'selectedNode', 'sizeMode'];
+  const KEYS = ${JSON.stringify(PROBE_KEYS)};
   const P = window.__probe = {
     t: [], dt: [], js: [], draws: [], vp: [],   // one entry per frame
     cb: [],                                     // per frame: composer input buffer [w, h], or null
@@ -22,6 +26,9 @@ export const PROBE = `(() => {
     log: [],                                    // [time, key, value] per state change
     vis: [],                                    // [time, 'visible' | 'hidden'], at install and per visibilitychange
     input: [],                                  // [time, type] per pointerdown, keydown, wheel the page receives
+    resize: [],                                 // [time, innerWidth, innerHeight] per resize of the window
+    lost: [],                                   // time of each webglcontextlost on the probe's canvas
+    errors: { count: 0, first: null },          // uncaught errors and unhandled rejections: the count and the first message
     secure: window.isSecureContext,
     maxSamples: null, hooked: false,
   };
@@ -40,6 +47,14 @@ export const PROBE = `(() => {
   for (const type of ['pointerdown', 'keydown', 'wheel']) {
     window.addEventListener(type, (e) => P.input.push([performance.now(), e.type]), { capture: true, passive: true });
   }
+  // Event listeners only: nothing here runs per frame.
+  window.addEventListener('resize', () => P.resize.push([performance.now(), window.innerWidth, window.innerHeight]));
+  const pageError = (msg) => {
+    P.errors.count++;
+    if (P.errors.first === null) P.errors.first = String(msg == null ? '' : msg).replace(/[\\x00-\\x1f\\x7f-\\x9f]/g, ' ').slice(0, 300);
+  };
+  window.addEventListener('error', (e) => pageError(e.message || (e.error && e.error.message) || 'an error with no message'));
+  window.addEventListener('unhandledrejection', (e) => pageError('unhandled rejection: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason))));
   // A frame's viewport is the largest of the one in effect at its start (the
   // last one set; GL state persists and three.js skips repeat calls) and any set in it.
   let draws = 0, vpMax = [0, 0], vpCur = [0, 0];
@@ -60,7 +75,11 @@ export const PROBE = `(() => {
   const origGet = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, ...a) {
     const ctx = origGet.call(this, type, ...a);
-    if (ctx && type === 'webgl2' && !P.gl) { P.gl = ctx; P.canvas = this; arm(ctx); }
+    if (ctx && type === 'webgl2' && !P.gl) {
+      P.gl = ctx; P.canvas = this; arm(ctx);
+      // A lost context leaves the canvas blank while every later frame is fast.
+      this.addEventListener('webglcontextlost', () => P.lost.push(performance.now()));
+    }
     return ctx;
   };
   // heroUp is derived: a caption carrying heroLine is on screen (the hold).

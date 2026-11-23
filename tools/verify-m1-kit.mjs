@@ -3,14 +3,20 @@
 // the kit itself as a child process, always bound to 127.0.0.1, and stops it
 // on every exit path.
 //
-//   node tools/verify-m1-kit.mjs [--only server,upload,https,run,input,early,error]
+//   node tools/verify-m1-kit.mjs [--only server,upload,cap,https,run,input,early,error,faults,reduced]
+//
+// It never touches the real results folder (docs/verify/recut/m1/): every kit
+// it starts saves into a folder of its own, .m1-kit/verify-results/, which is
+// emptied at the start and removed at the end, on SIGINT and on SIGTERM.
 //
 // server  --http --port 5332: GET / holds the probe before the first module
-//         script, /__m1/overlay.mjs is 200, /../package.json is 404, PUT is 405.
+//         script, /__m1/overlay.mjs is 200, /../package.json is 404, PUT is 405;
+//         the kit refuses an unknown option and an option with no value (exit 2).
 // upload  POST /__m1/result without the page's token is 403; with it, "not
 //         json" is 400 and 26 MB is 413 (declared, and sent chunked with no
 //         length); none writes a file, and the server answers a normal
-//         request straight after.
+//         request straight after; a saved result says where it came from.
+// cap     a kit of its own on port 5334 saves 50 results, then answers 429.
 // https   without --http on port 5333: GET / over https is 200 and the
 //         certificate names every address of lanAddresses.
 // run     headed Chrome opens ?fps=1&film=1&m1auto=1 and waits (7 min at
@@ -26,12 +32,18 @@
 //         the early click, a file is saved with invalid set.
 // error   m1steps=film&m1fail=tour (the tour's wait fails at once): the state
 //         ends error, a file is saved holding frames and the error text.
-// The result files the check saved are deleted at the end.
+// faults  a short run (m1steps=film) where, after the click, the window
+//         changes size, the page throws an error and the graphics context is
+//         lost: the state ends invalid, the reason names the resize and the
+//         lost context, the verdict names the page error, and it is not a pass.
+// reduced the page with reduced motion on: the panel stops at once (state
+//         stopped), names the setting, and nothing is saved.
 import puppeteer from 'puppeteer-core';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -39,13 +51,23 @@ import { PROBE } from './lib/perf-probe.mjs';
 import { MUST, lanAddresses } from './m1/kit-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = resolve(ROOT, 'docs/verify/recut/m1');
+// A results folder of the check's own (git-ignored with .m1-kit/).
+const OUT = resolve(ROOT, '.m1-kit/verify-results');
+const CAP_OUT = resolve(OUT, 'cap');
 const STILLS = resolve(ROOT, 'docs/verify/recut');
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const HTTP_PORT = 5332, HTTPS_PORT = 5333;
+const HTTP_PORT = 5332, HTTPS_PORT = 5333, CAP_PORT = 5334;
+const NAMES = ['server', 'upload', 'cap', 'https', 'run', 'input', 'early', 'error', 'faults', 'reduced'];
 const args = process.argv.slice(2);
-const onlyArg = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : null;
+const onlyArg = args.includes('--only') ? String(args[args.indexOf('--only') + 1] || '').split(',').filter(Boolean) : null;
+if (onlyArg && (!onlyArg.length || onlyArg.some((n) => !NAMES.includes(n)))) {
+  console.error(`verify-m1-kit: --only takes names from ${NAMES.join(', ')}`);
+  process.exit(2);
+}
 const want = (name) => !onlyArg || onlyArg.includes(name);
+// The longest wait below is the full run's 7 minutes; every protocol call
+// must be allowed longer, so that wait fails with its own message.
+const PROTOCOL_TIMEOUT = 9 * 60000;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const results = [];
@@ -73,8 +95,10 @@ function stopKit(kid) {
   });
 }
 const killAll = () => { for (const k of kids) { try { k.kill('SIGKILL'); } catch { /* gone */ } } };
+// Only the check's own folder is ever removed.
+const removeOwn = () => { try { rmSync(OUT, { recursive: true, force: true }); } catch { /* gone */ } };
 process.on('exit', killAll);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { killAll(); process.exit(130); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { killAll(); removeOwn(); process.exit(130); });
 
 // A raw request: the path is sent as written (no normalisation). The server
 // may answer and close before the whole body is sent (413, 403): the answer
@@ -109,12 +133,14 @@ function request({ method = 'GET', path: p = '/', body, port = HTTP_PORT, secure
 }
 const tokenOf = (html) => { const m = /<meta name="m1-token" content="([0-9a-f]+)">/.exec(html); return m ? m[1] : null; };
 const files = () => (existsSync(OUT) ? readdirSync(OUT).filter((n) => n.endsWith('.json')) : []);
+const kitRun = (extra) => spawnSync(process.execPath, [resolve(ROOT, 'tools/m1-kit.mjs'), ...extra], { cwd: ROOT, encoding: 'utf8', timeout: 20000 });
 
-const before = new Set(files());
+removeOwn();
+mkdirSync(OUT, { recursive: true });
 let kit = null, browser = null;
 try {
-  if (want('server') || want('upload') || want('run') || want('input') || want('early') || want('error')) {
-    kit = await startKit(['--http', '--port', String(HTTP_PORT), '--host', '127.0.0.1']);
+  if (want('server') || want('upload') || want('run') || want('input') || want('early') || want('error') || want('faults') || want('reduced')) {
+    kit = await startKit(['--http', '--port', String(HTTP_PORT), '--host', '127.0.0.1', '--out', OUT]);
   }
 
   if (want('server')) {
@@ -140,6 +166,11 @@ try {
     check('server: a built asset is served with its type', a.status === 200 && /javascript/.test(a.headers['content-type']), `${asset} ${a.status} ${a.headers['content-type']}`);
     const put = await request({ method: 'PUT', path: '/', body: 'x' });
     check('server: PUT is 405', put.status === 405, String(put.status));
+    check('server: the kit printed the build it serves', /build: entry index-[^ ]+\.js, commit [0-9a-f]+, tree /.test(kit.log()), (/build: .*/.exec(kit.log()) || ['none'])[0]);
+    for (const bad of [['--onse'], ['--port'], ['--out', '--http'], ['--dir'], ['--host'], ['--openssl']]) {
+      const r = kitRun(bad);
+      check(`server: the kit refuses ${bad.join(' ')} with exit 2 and the usage`, r.status === 2 && /usage: node tools\/m1-kit\.mjs/.test(r.stderr), `exit ${r.status}: ${r.stderr.split('\n')[0]}`);
+    }
   }
 
   if (want('upload')) {
@@ -183,10 +214,35 @@ try {
     check('upload: control characters never reach the terminal or the file', ok.status === 200 && added.length === 1
       && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(printed) && !/\\u001b|\\u0007/.test(rec) && JSON.parse(rec).machine.gpu === ']52;c;ZWNobyBoaQ==Apple GPU',
       `${ok.status}, ${added.join(', ')}, gpu ${rec && JSON.stringify(JSON.parse(rec).machine.gpu)}`);
+    const saved = rec ? JSON.parse(rec) : {};
+    check('upload: the saved result says where it came from and which build', saved.from && /127\.0\.0\.1/.test(saved.from) && saved.mode === 'http' && saved.local === true
+      && saved.build && /^index-.+\.js$/.test(saved.build.entry) && /^[0-9a-f]+$/.test(saved.build.commit) && typeof saved.build.clean === 'boolean',
+      `from ${saved.from}, mode ${saved.mode}, local ${saved.local}, build ${JSON.stringify(saved.build)}`);
+    check('upload: the answer names the file relative to the repo', !!JSON.parse(ok.body).file && !JSON.parse(ok.body).file.startsWith('/'), JSON.parse(ok.body).file);
+    check('upload: a result made on this Mac never prints as a bare PASS or FAIL', /verdict: FAIL \(made on this Mac\)/i.test(printed), (/Verdict: [A-Z]+[^.]*/.exec(printed) || ['none'])[0]);
+    const many = JSON.parse(okBody);
+    many.log = Array.from({ length: 20001 }, () => [0, 'introPhase', 1]);
+    const tooMany = await request({ method: 'POST', path: '/__m1/result', headers: T, body: JSON.stringify(many) });
+    check('upload: a log over 20000 entries is 400', tooMany.status === 400 && /over the limit of 20000/.test(tooMany.body), `${tooMany.status} ${tooMany.body}`);
+  }
+
+  if (want('cap')) {
+    mkdirSync(CAP_OUT, { recursive: true });
+    const ck = await startKit(['--http', '--port', String(CAP_PORT), '--out', CAP_OUT]);
+    try {
+      const token = tokenOf((await request({ path: '/', port: CAP_PORT })).body);
+      const T = { 'Content-Type': 'application/json', 'X-M1-Token': token };
+      const body = JSON.stringify({ frames: { t: [1, 2], dt: [16, 16], js: [1, 1], draws: [1, 1], vp: [[1, 1], [1, 1]], cb: [null, null], mn: [false, false] }, log: [], tClick: 0, end: 3 });
+      let okCount = 0;
+      for (let i = 0; i < 50; i++) if ((await request({ method: 'POST', path: '/__m1/result', port: CAP_PORT, body, headers: T })).status === 200) okCount++;
+      const next = await request({ method: 'POST', path: '/__m1/result', port: CAP_PORT, body, headers: T });
+      const n = readdirSync(CAP_OUT).filter((x) => x.endsWith('.json')).length;
+      check('cap: 50 results are saved, the 51st is 429', okCount === 50 && next.status === 429 && n === 50, `${okCount} saved, then ${next.status} ${next.body}; ${n} files`);
+    } finally { await stopKit(ck); }
   }
 
   if (want('https')) {
-    const sk = await startKit(['--port', String(HTTPS_PORT), '--host', '127.0.0.1']);
+    const sk = await startKit(['--port', String(HTTPS_PORT), '--host', '127.0.0.1', '--out', OUT]);
     try {
       const r = await request({ path: '/', port: HTTPS_PORT, secure: true });
       check('https: GET / over https is 200', r.status === 200 && r.body.includes('data-m1-probe'), String(r.status));
@@ -199,12 +255,13 @@ try {
     } finally { await stopKit(sk); }
   }
 
-  if (want('run') || want('input') || want('early') || want('error')) {
+  if (want('run') || want('input') || want('early') || want('error') || want('faults') || want('reduced')) {
     mkdirSync(STILLS, { recursive: true });
     browser = await puppeteer.launch({
       executablePath: CHROME,
       headless: false,
       defaultViewport: null,
+      protocolTimeout: PROTOCOL_TIMEOUT,
       args: [
         '--window-size=1440,990',
         '--disable-backgrounding-occluded-windows',
@@ -251,6 +308,13 @@ try {
       check('run: the panel shows one line per phase', perPhase.length === MUST.length, `${perPhase.length} of ${MUST.length}`);
       check('run: the saved file holds the machine, steps and load', !!(saved.machine && saved.steps && 'load' in saved && saved.kit === 1 && saved.browser === 'chrome'), `browser ${saved.browser}, tier ${saved.machine && saved.machine.tier}, gpu ${saved.machine && saved.machine.gpu}`);
       check('run: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+      check('run: the probe saw no page error and no lost context', saved.flags && saved.flags.pageErrors === 0 && saved.flags.lost === 0, JSON.stringify(saved.flags));
+      check('run: the file says it was made on this Mac with the automatic click', saved.local === true && saved.addressFlags && saved.addressFlags.m1auto === true,
+        `local ${saved.local}, flags ${JSON.stringify(saved.addressFlags)}`);
+      check('run: the wake lock is recorded', ['granted', 'refused', 'not available'].includes(saved.wakeLock), String(saved.wakeLock));
+      check('run: no resize after Ready', saved.flags && saved.flags.resizesAfterReady === 0, `${saved.flags && saved.flags.resizes} resizes, ${saved.flags && saved.flags.resizesAfterReady} after Ready`);
+      const printedRun = kit.log().split('== result from').slice(-1)[0];
+      check('run: the terminal never shows a bare verdict for it', /Verdict: (PASS|FAIL) \(made on this Mac; automatic click\)/.test(printedRun), (/Verdict: [^.]*/.exec(printedRun) || ['none'])[0]);
       console.log(`\n-- panel at the end --\n${panelText}\n`);
       console.log(`-- the kit printed --\n${kit.log().split('== result from').slice(-1)[0]}`);
     }
@@ -319,13 +383,57 @@ try {
         saved ? `${fresh[0]}: ${saved.frames.t.length} frames, error "${saved.error}"` : 'no file');
       check('error: the kit printed the error above the table', /RUN ENDED WITH AN ERROR: the wait in tour failed/.test(kit.log()));
     }
+
+    if (want('faults')) {
+      const n0 = new Set(files());
+      const page = await freshPage();
+      await page.goto(`http://127.0.0.1:${HTTP_PORT}/?fps=1&film=1&m1auto=1&m1steps=film`, { waitUntil: 'load', timeout: 60000 });
+      await page.waitForFunction('window.__m1 && window.__m1.state() === "running"', { timeout: 120000, polling: 100 });
+      await wait(3000);
+      await page.setViewport({ ...VIEW, width: VIEW.width - 200 });
+      // From an inline script of the page itself: an error thrown from a script
+      // the page did not load reads as "Script error." with its message hidden.
+      await page.addScriptTag({ content: "setTimeout(() => { throw new Error('a test error from the kit check'); }, 0);" });
+      await wait(1000);
+      const lostOk = await page.evaluate(() => {
+        const gl = window.__probe && window.__probe.gl;
+        const ext = gl && gl.getExtension('WEBGL_lose_context');
+        if (!ext) return false;
+        ext.loseContext();
+        return true;
+      });
+      await page.waitForFunction(ended, { timeout: 180000, polling: 500 });
+      const st = await stateOf(page);
+      const fresh = files().filter((n) => !n0.has(n));
+      const saved = fresh.length === 1 ? JSON.parse(readFileSync(resolve(OUT, fresh[0]), 'utf8')) : null;
+      const inv = (saved && saved.invalid) || '';
+      const lines = (saved && saved.verdict && saved.verdict.lines) || [];
+      check('faults: the context could be lost on purpose', lostOk);
+      check('faults: the state ends invalid or error', st === 'invalid' || st === 'error', st);
+      check('faults: the reason names the resize after Ready', inv.includes('changed size after the panel said Ready'), inv);
+      check('faults: the reason names the lost context', inv.includes('graphics context was lost'), inv);
+      check('faults: the verdict names the page error and is not a pass', !!saved && saved.verdict.pass === false && lines.some((l) => /^\d+ page errors? during the run\. The first: .*a test error from the kit check/.test(l)), lines.join(' | '));
+      check('faults: the kit printed the page error above the table', /PAGE ERRORS: \d+ page errors? during the run/.test(kit.log().split('== result from').slice(-1)[0]));
+    }
+
+    if (want('reduced')) {
+      const n0 = new Set(files());
+      const page = await freshPage();
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+      await page.goto(`http://127.0.0.1:${HTTP_PORT}/?fps=1&film=1&m1auto=1`, { waitUntil: 'load', timeout: 60000 });
+      await page.waitForFunction('document.querySelector("[data-m1-panel]") && document.querySelector("[data-m1-panel]").getAttribute("data-m1-state") === "stopped"', { timeout: 10000, polling: 100 });
+      const text = await page.evaluate(() => document.querySelector('[data-m1-panel]').textContent);
+      await wait(5000);
+      check('reduced: the panel stops at once and names the setting', /reduced motion is on/.test(text) && text.includes('System Settings, Accessibility, Display, Reduce motion'), text.split('\n')[0]);
+      check('reduced: nothing is measured or sent', files().filter((n) => !n0.has(n)).length === 0 && (await page.evaluate(() => window.__m1.result())) === null);
+    }
   }
 } catch (e) {
   check('the check ran to the end', false, e.stack || e.message);
 } finally {
   if (browser) await browser.close().catch(() => {});
   await stopKit(kit);
-  for (const n of files()) if (!before.has(n)) rmSync(resolve(OUT, n));
+  removeOwn();
 }
 
 const failed = results.filter((r) => !r.ok);

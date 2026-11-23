@@ -1,11 +1,12 @@
 // tools/m1-kit.mjs
 // The M1 run kit: serves the built site to a MacBook on the same network,
 // with the frame probe and the run overlay (tools/m1/overlay.mjs) put into the
-// page, and saves each result the page sends back in docs/verify/recut/m1/.
-// Nothing here enters the site itself.
+// page, and saves each result the page sends back in the results folder
+// (docs/verify/recut/m1/ unless --out names another). Nothing here enters the
+// site itself.
 //
 //   node tools/m1-kit.mjs [--port 5443] [--http] [--host <address>] [--dir dist]
-//                         [--openssl <file>] [--once] [--report]
+//                         [--out docs/verify/recut/m1] [--openssl <file>] [--once] [--report]
 //
 // Default: a self-signed certificate is made with openssl (kept in .m1-kit/
 // and reused while it has more than a day left and names today's addresses),
@@ -14,12 +15,31 @@
 // --http     plain http, always on 127.0.0.1, no certificate (a browser on
 //            this same Mac, and tools/verify-m1-kit.mjs).
 // --host     the address to bind in https mode (automated runs pass 127.0.0.1).
+// --dir      the built site to serve (default dist).
+// --out      the results folder (default docs/verify/recut/m1); the only
+//            place results are written.
 // --openssl  the openssl binary (default: openssl on the PATH).
 // --once     exit 0 once the first result is saved.
 // --report   no server: print a markdown block for every saved result, exit.
+// An unknown option, or one of --port, --dir, --out, --host, --openssl with
+// no value, prints the usage and exits 2.
 //
-// The server writes only inside docs/verify/recut/m1/ and .m1-kit/, and runs
-// no shell command: openssl is called with a fixed argument array.
+// The built page (dir/index.html) is read once at start, so a rebuild while
+// the kit serves cannot mix two builds in one result; its entry script, the
+// commit and whether the tree was clean are printed at start and saved with
+// every result, beside the sender's address, the mode (http or https),
+// whether the sender is this Mac, and the page's address flags. A result
+// made on this Mac or by the automatic click never prints as a bare PASS.
+//
+// What is cleaned: a body is refused unless every list is within LIMITS and
+// of its known shape (tools/m1/kit-lib.mjs checkRaw); what is saved is built
+// by rawOf from the known keys only (frames, the log with the probe's own
+// keys and plain values, vis and input as their known words, rb and the other
+// lists as numbers), with every text from the request cleaned of control
+// characters and cut to a length. One start saves at most MAX_RESULTS results.
+//
+// The server writes only inside the results folder and .m1-kit/, and runs no
+// shell command: openssl and git are called with fixed argument arrays.
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
@@ -27,48 +47,59 @@ import { execFileSync } from 'node:child_process';
 import { X509Certificate, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, createReadStream, chmodSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, extname, resolve } from 'node:path';
+import { dirname, extname, relative, resolve } from 'node:path';
 import { PROBE } from './lib/perf-probe.mjs';
-import { cutPhases, runFlags, tableText, tableMarkdown } from './lib/perf-phases.mjs';
+import { cutPhases, runFlags, tableText, tableMarkdown, errorsLine } from './lib/perf-phases.mjs';
 import {
   MUST, injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, testerSteps, invalidReason, verdictLines, clean,
-  SAVED_STEPS, storyKindsProblem,
+  parseKitArgs, USAGE, isLocalAddress, entryOf, checkRaw, rawOf, savedMachine, loadOf, originNotes, verdictWord, MAX_RESULTS,
 } from './m1/kit-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = resolve(ROOT, 'docs/verify/recut/m1');
 const KIT = resolve(ROOT, '.m1-kit');
 const MAX_BODY = 25 * 1024 * 1024;
 // Put into the page this server sends; a result without it is refused, so
 // only a page served by this run of the kit can add results.
 const TOKEN = randomBytes(16).toString('hex');
 const CN = 'MedGalaxy M1 kit (local test)';
+const rel = (p) => relative(ROOT, p) || '.';
 
-const args = process.argv.slice(2);
-const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null; };
-const useHttp = args.includes('--http');
-const once = args.includes('--once');
-const port = Number(get('--port') || 5443);
-const dir = resolve(ROOT, get('--dir') || 'dist');
-const opensslBin = get('--openssl') || 'openssl';
-let host = useHttp ? '127.0.0.1' : (get('--host') || '0.0.0.0');
-if (useHttp && get('--host') && get('--host') !== '127.0.0.1') {
-  console.log(`m1-kit: --http always binds 127.0.0.1 (ignoring --host ${get('--host')})`);
+const parsed = parseKitArgs(process.argv.slice(2));
+if (parsed.error) {
+  console.error(`m1-kit: ${parsed.error}\n${USAGE}`);
+  process.exit(2);
+}
+const opt = parsed.opts;
+const useHttp = opt.http;
+const once = opt.once;
+const port = opt.port;
+const dir = resolve(ROOT, opt.dir);
+const OUT = resolve(ROOT, opt.out);
+const opensslBin = opt.openssl;
+const host = useHttp ? '127.0.0.1' : (opt.host || '0.0.0.0');
+if (useHttp && opt.host && opt.host !== '127.0.0.1') {
+  console.log(`m1-kit: --http always binds 127.0.0.1 (ignoring --host ${opt.host})`);
 }
 
-// ── --report ──────────────────────────────────────────────────────────────
+// ── printing a result (the terminal and --report) ─────────────────────────
 const fmt = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
 
-// Every value below may come from a request: each one goes through clean()
-// before it is printed.
+// Every value below may come from a request or an older file: each one goes
+// through clean() before it is printed.
 function loadLine(load) {
   if (!load || typeof load !== 'object') return 'not reported';
   const capped = load.capped === undefined ? 'not reported' : load.capped ? 'yes' : 'no';
   return `level ${clean(load.level, 20)}, pixel ratio ${clean(load.dpr, 20)}, locked ${load.locked ? 'yes' : 'no'}, gave up lowering quality (load.capped): ${capped}`;
 }
-function flagsLine(f) {
+function flagsLine(f, wake) {
   if (!f) return 'not reported';
-  return `hidden ${fmt(f.hiddenMs / 1000)} s, inputs ${clean(f.inputs, 20)}, refresh about ${Number.isFinite(f.refreshHz) ? f.refreshHz : 'n/a'} Hz, refresh under 55 (flags.capped): ${f.capped ? 'yes' : 'no'}`;
+  const resizes = f.resizes === undefined ? 'not recorded' : `${clean(f.resizes, 20)} (after Ready: ${clean(f.resizesAfterReady, 20)})`;
+  return [
+    `hidden ${fmt(f.hiddenMs / 1000)} s from the first frame`, `inputs ${clean(f.inputs, 20)}`, `resizes ${resizes}`,
+    `graphics context lost ${f.lost === undefined ? 'not recorded' : clean(f.lost, 20)}`,
+    `refresh about ${Number.isFinite(f.refreshHz) ? f.refreshHz : 'n/a'} Hz, refresh under 55 (flags.capped): ${f.capped ? 'yes' : 'no'}`,
+    `wake lock ${wake ? clean(wake, 20) : 'not recorded'}`,
+  ].join(', ');
 }
 function stepsLine(levelSteps) {
   const l = levelSteps || [];
@@ -81,51 +112,94 @@ function machineLine(m) {
   if (!m || typeof m !== 'object') return 'not reported';
   return [
     `${clean(m.cores, 12)} cores`, `memory ${m.memoryGb == null ? 'n/a' : `${clean(m.memoryGb, 12)} GB`}`,
-    `screen ${pair(m.screen)}`, `pixel ratio ${clean(m.devicePixelRatio, 12)}`, `window ${pair(m.inner)}`,
+    `screen ${pair(m.screen)} (free ${pair(m.avail)})`, `pixel ratio ${clean(m.devicePixelRatio, 12)}`, `window ${pair(m.inner)}`,
     `GPU ${clean(m.gpu) || 'n/a'}`, `tier ${clean(m.tier, 12) || 'n/a'}`, `reduced motion ${m.reducedMotion ? 'on' : 'off'}`, `secure ${m.secure ? 'yes' : 'no'}`,
   ].join(', ');
 }
-// The machine as saved: only the known fields, each of its own type.
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const numPair = (a) => (Array.isArray(a) && a.length === 2 && a.every((x) => num(x) !== null) ? a.slice() : null);
-function savedMachine(m) {
-  if (!m || typeof m !== 'object') return null;
-  return {
-    cores: num(m.cores), memoryGb: num(m.memoryGb), screen: numPair(m.screen), devicePixelRatio: num(m.devicePixelRatio),
-    inner: numPair(m.inner), gpu: m.gpu == null ? null : clean(m.gpu), tier: m.tier == null ? null : clean(m.tier, 12),
-    reducedMotion: !!m.reducedMotion, secure: !!m.secure,
-  };
+function fromLine(r) {
+  if (r.local === undefined) return 'not recorded (saved before the kit recorded the sender)';
+  const f = r.addressFlags || {};
+  const flags = [f.m1auto ? 'm1auto=1' : null, f.m1steps ? `m1steps=${clean(f.m1steps, 100)}` : null, f.m1fail ? `m1fail=${clean(f.m1fail, 20)}` : null].filter(Boolean);
+  return `${clean(r.from, 60) || 'unknown'} over ${clean(r.mode, 8)}${r.local ? ' (made on this Mac)' : ' (another machine)'}; address flags: ${flags.length ? flags.join(' ') : 'none'}`;
+}
+function buildLine(b) {
+  if (!b || typeof b !== 'object') return 'not recorded';
+  const tree = b.clean === true ? 'tree clean' : b.clean === false ? `tree not clean (${clean(b.changed, 12)} changed files)` : 'tree state unknown';
+  return `entry ${clean(b.entry, 80) || 'unknown'}, commit ${clean(b.commit, 40) || 'unknown'}, ${tree}`;
 }
 
-if (args.includes('--report')) {
+// The lines that describe one result: errors above the table, the verdict
+// with its origin notes last. `md` picks the markdown table.
+function describe(r, md) {
+  const errs = r.flags ? errorsLine(r.flags.pageErrors, clean(r.flags.firstError, 300)) : null;
+  const v = r.verdict || {};
+  return [
+    `- From: ${fromLine(r)}`,
+    `- Build: ${buildLine(r.build)}`,
+    ...(r.error ? [`- RUN ENDED WITH AN ERROR: ${clean(r.error, 300)}`] : []),
+    ...(errs ? [`- PAGE ERRORS: ${errs}`] : []),
+    ...(r.flags && r.flags.lost > 0 ? [`- GRAPHICS CONTEXT LOST: ${clean(r.flags.lost, 12)} time(s); the page drew nothing after it`] : []),
+    `- Machine: ${machineLine(r.machine)}`,
+    '', md ? tableMarkdown(r.rows || []) : tableText(r.rows || []), '',
+    `- Load level: ${stepsLine(r.levelSteps)}`,
+    `- Load governor: ${loadLine(r.load)}`,
+    `- Flags: ${flagsLine(r.flags, r.wakeLock)}`,
+    `- Invalid: ${clean(r.invalid, 400) || 'no'}`,
+    `- Verdict: ${verdictWord(!!v.pass, originNotes(r))}. ${(v.lines || []).map((x) => clean(x, 400)).join(' ')}`,
+  ];
+}
+
+if (opt.report) {
   const files = existsSync(OUT) ? readdirSync(OUT).filter((n) => n.endsWith('.json')).sort() : [];
-  if (!files.length) console.log(`No results in ${OUT}.`);
+  if (!files.length) console.log(`No results in ${rel(OUT)}.`);
+  const blocks = [];
+  let away = 0, here = 0, unknown = 0;
   for (const name of files) {
     let r;
-    try { r = JSON.parse(readFileSync(resolve(OUT, name), 'utf8')); } catch (e) { console.log(`### ${name}\n\nUnreadable: ${clean(e.message)}\n`); continue; }
-    console.log([
-      `### ${name}`, '',
+    try { r = JSON.parse(readFileSync(resolve(OUT, name), 'utf8')); } catch (e) { blocks.push(`### ${name}\n\nUnreadable: ${clean(e.message)}\n`); continue; }
+    if (r.local === undefined) unknown++; else if (r.local) here++; else away++;
+    blocks.push([
+      `### ${rel(resolve(OUT, name))}`, '',
       `- Browser: ${clean(r.browser, 12)} (${clean(r.userAgent, 400)})`,
       `- When: ${clean(r.when, 40)}`,
-      ...(r.error ? [`- RUN ENDED WITH AN ERROR: ${clean(r.error, 300)}`] : []),
-      `- Machine: ${machineLine(r.machine)}`,
-      '', tableMarkdown(r.rows || []), '',
-      `- Load level: ${stepsLine(r.levelSteps)}`,
-      `- Load governor: ${loadLine(r.load)}`,
-      `- Flags: ${flagsLine(r.flags)}`,
-      `- Invalid: ${clean(r.invalid, 300) || 'no'}`,
-      `- Verdict: ${r.verdict && r.verdict.pass ? 'PASS' : 'FAIL'}. ${((r.verdict && r.verdict.lines) || []).map((x) => clean(x, 400)).join(' ')}`,
+      ...describe(r, true),
       '',
     ].join('\n'));
   }
+  if (files.length) {
+    console.log(`${files.length} result(s) in ${rel(OUT)}: ${away} from another machine, ${here} made on this Mac, ${unknown} with the sender not recorded.\n`);
+  }
+  for (const b of blocks) console.log(b);
   process.exit(0);
 }
 
-if (!Number.isInteger(port) || port <= 0 || port > 65535) { console.error('m1-kit: --port expects a port number'); process.exit(2); }
-if (!existsSync(resolve(dir, 'index.html'))) { console.error(`m1-kit: no index.html in ${dir} (the built site)`); process.exit(2); }
+// ── the build, read once ──────────────────────────────────────────────────
+let INDEX;
+try { INDEX = readFileSync(resolve(dir, 'index.html'), 'utf8'); } catch {
+  console.error(`m1-kit: no index.html in ${rel(dir)} (the built site; run npm run build first)`);
+  process.exit(2);
+}
+let PAGE;
+try { PAGE = injectProbe(INDEX, PROBE, TOKEN); } catch (e) {
+  console.error(`m1-kit: could not put the probe into ${rel(dir)}/index.html: ${e.message}`);
+  process.exit(2);
+}
+function git(argv) {
+  try { return execFileSync('git', argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch { return null; }
+}
+const BUILD = (() => {
+  const commit = git(['rev-parse', '--short', 'HEAD']);
+  const status = git(['status', '--porcelain']);
+  const changed = status == null ? null : status.split('\n').filter((l) => l.trim()).length;
+  return { entry: entryOf(INDEX), commit: commit ? commit.trim() : null, clean: changed == null ? null : changed === 0, changed };
+})();
+console.log(`build: ${buildLine(BUILD)} (${rel(dir)}/index.html read once, at start)`);
+console.log(`results: ${rel(OUT)} (at most ${MAX_RESULTS} for this start)`);
 
 // ── certificate ───────────────────────────────────────────────────────────
-const lan = lanAddresses(os.networkInterfaces());
+const IFS = os.networkInterfaces();
+const lan = lanAddresses(IFS);
+const OWN = Object.values(IFS).flat().filter(Boolean).map((a) => a.address);
 const hostname = os.hostname();
 const SAN = altNames(lan, hostname);
 
@@ -178,81 +252,39 @@ function send(res, code, body, headers = {}) {
 }
 const sendJson = (res, code, obj) => send(res, code, JSON.stringify(obj), { 'Content-Type': 'application/json; charset=utf-8' });
 
-const isNums = (a) => Array.isArray(a) && a.every((v) => typeof v === 'number' && Number.isFinite(v));
-function checkRaw(b) {
-  if (!b || typeof b !== 'object' || Array.isArray(b)) return 'the body is not an object';
-  const F = b.frames;
-  if (!F || typeof F !== 'object') return 'no frames';
-  if (!isNums(F.t) || !isNums(F.dt) || F.t.length !== F.dt.length) return 'frames.t and frames.dt must be number arrays of one length';
-  for (const k of ['js', 'draws', 'vp', 'cb', 'mn']) if (!Array.isArray(F[k]) || F[k].length !== F.t.length) return `frames.${k} must be an array as long as frames.t`;
-  if (!isNums(F.js) || !isNums(F.draws)) return 'frames.js and frames.draws must be numbers';
-  const isPair = (p) => Array.isArray(p) && p.length === 2 && isNums(p);
-  if (!F.vp.every(isPair)) return 'frames.vp must be [w, h] pairs';
-  if (!F.cb.every((p) => p === null || isPair(p))) return 'frames.cb must be [w, h] pairs or null';
-  if (!F.mn.every((x) => typeof x === 'boolean')) return 'frames.mn must be true or false';
-  const sk = storyKindsProblem(F.sk, F.t.length);
-  if (sk) return sk;
-  if (!Array.isArray(b.log) || !b.log.every((e) => Array.isArray(e) && typeof e[0] === 'number' && typeof e[1] === 'string')) return 'log must be an array of [time, key, value]';
-  if (typeof b.tClick !== 'number' || !Number.isFinite(b.tClick)) return 'tClick must be a number';
-  if (typeof b.end !== 'number' || !Number.isFinite(b.end)) return 'end must be a number';
-  for (const k of ['levels', 'programs', 'rb', 'vis', 'input']) if (b[k] != null && !Array.isArray(b[k])) return `${k} must be an array`;
-  if (b.levels != null && !b.levels.every((e) => Array.isArray(e) && isNums(e))) return 'levels must be [time, level] pairs';
-  if (b.programs != null && !isNums(b.programs)) return 'programs must be numbers';
-  if (b.vis != null && !b.vis.every((e) => Array.isArray(e) && typeof e[0] === 'number' && typeof e[1] === 'string')) return 'vis must be [time, state] pairs';
-  if (b.input != null && !b.input.every((e) => Array.isArray(e) && typeof e[0] === 'number')) return 'input must be [time, type] pairs';
-  return null;
-}
-
-// The step start times and the load snapshot as saved: known shapes only.
-function stepsOf(st) {
-  if (!st || typeof st !== 'object') return null;
-  const out = {};
-  for (const k of SAVED_STEPS) if (num(st[k]) !== null) out[k] = st[k];
-  return out;
-}
-function loadOf(l) {
-  if (!l || typeof l !== 'object') return null;
-  const out = { level: num(l.level), dpr: num(l.dpr), locked: !!l.locked };
-  if (l.capped !== undefined) out.capped = !!l.capped;
-  return out;
-}
-
-function saveResult(body, userAgentHeader) {
-  const raw = body;
-  const { rows, levelSteps } = cutPhases(raw, { phases: MUST });
+let saved = 0;
+function saveResult(body, req) {
+  const raw = rawOf(body);
+  const { rows, levelSteps, unclassified } = cutPhases(raw, { phases: MUST });
   const flags = runFlags(raw, rows);
-  const invalid = invalidReason(flags, raw.early === true);
-  const machine = savedMachine(raw.machine);
-  const error = raw.error == null ? null : clean(raw.error, 300) || 'unknown';
-  const v = verdictLines({ rows, flags, invalid, error, reducedMotion: !!(machine && machine.reducedMotion), tier: machine && machine.tier });
+  const machine = savedMachine(body.machine);
+  const invalid = invalidReason(flags, raw.early, machine || {});
+  const error = body.error == null ? null : clean(body.error, 300) || 'unknown';
+  const v = verdictLines({ rows, flags, invalid, error, machine });
+  const userAgentHeader = req.headers['user-agent'];
   const browser = browserOf(userAgentHeader);
+  const from = clean(req.socket.remoteAddress, 60);
   mkdirSync(OUT, { recursive: true });
   const now = new Date();
   const name = resultName(now, browser, new Set(readdirSync(OUT)));
   const result = {
     kit: 1,
     when: now.toISOString(),
-    userAgent: clean(typeof raw.userAgent === 'string' ? raw.userAgent : userAgentHeader, 400),
+    from, mode: useHttp ? 'http' : 'https', local: isLocalAddress(req.socket.remoteAddress, OWN),
+    build: BUILD,
+    userAgent: clean(typeof body.userAgent === 'string' ? body.userAgent : userAgentHeader, 400),
     browser,
     machine,
-    frames: raw.frames, levels: raw.levels || [], programs: raw.programs || [], rb: raw.rb || [], log: raw.log,
-    vis: raw.vis || [], input: raw.input || [], secure: raw.secure, maxSamples: raw.maxSamples, hooked: raw.hooked,
-    tClick: raw.tClick, end: raw.end, steps: stepsOf(raw.steps),
-    rows, levelSteps, flags, load: loadOf(raw.load),
-    early: raw.early === true, error, verdict: v, invalid, capped: !!flags.capped,
+    ...raw,
+    rows, levelSteps, unclassified, flags, load: loadOf(body.load),
+    error, verdict: v, invalid, capped: !!flags.capped,
   };
   const file = resolve(OUT, name);
   writeFileSync(file, JSON.stringify(result), { flag: 'wx' });
-  console.log(`\n== result from ${browser}: ${file}`);
-  if (error) console.log(`RUN ENDED WITH AN ERROR: ${error}`);
-  console.log(`machine: ${machineLine(result.machine)}`);
-  console.log(tableText(rows));
-  console.log(`load level: ${stepsLine(levelSteps)}`);
-  console.log(`load governor: ${loadLine(result.load)}`);
-  console.log(`flags: ${flagsLine(flags)}`);
-  if (invalid) console.log(`INVALID: ${invalid}`);
-  console.log(`verdict: ${v.pass ? 'PASS' : 'FAIL'}. ${v.lines.join(' ')}`);
-  return { file: `docs/verify/recut/m1/${name}`, verdict: v, flags };
+  saved++;
+  console.log(`\n== result from ${browser}: ${rel(file)} (${saved} of at most ${MAX_RESULTS})`);
+  console.log(describe(result, false).map((l) => l.replace(/^- /, '')).join('\n'));
+  return { file: rel(file), verdict: v, flags };
 }
 
 // Answers at once and closes the connection without reading the rest of the
@@ -273,6 +305,7 @@ function tokenOk(req) {
 
 function handleResult(req, res) {
   if (!tokenOk(req)) return refuse(req, res, 403, 'this result was not sent by a page this kit served');
+  if (saved >= MAX_RESULTS) return refuse(req, res, 429, `this kit has saved ${MAX_RESULTS} results; start it again to save more`);
   const declared = Number(req.headers['content-length']);
   if (Number.isFinite(declared) && declared > MAX_BODY) return refuseTooBig(req, res);
   let size = 0, tooBig = false;
@@ -290,8 +323,9 @@ function handleResult(req, res) {
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return sendJson(res, 400, { ok: false, error: 'the body is not JSON' }); }
     const bad = checkRaw(body);
     if (bad) return sendJson(res, 400, { ok: false, error: bad });
+    if (saved >= MAX_RESULTS) return sendJson(res, 429, { ok: false, error: `this kit has saved ${MAX_RESULTS} results; start it again to save more` });
     let out;
-    try { out = saveResult(body, req.headers['user-agent']); } catch (e) {
+    try { out = saveResult(body, req); } catch (e) {
       console.error(`m1-kit: could not save a result: ${clean(e.message)}`);
       return sendJson(res, 400, { ok: false, error: 'the result could not be read' });
     }
@@ -309,9 +343,9 @@ function handle(req, res) {
   }
   const head = req.method === 'HEAD';
   if (rawPath === '/' || rawPath === '/index.html') {
-    let html;
-    try { html = injectProbe(readFileSync(resolve(dir, 'index.html'), 'utf8'), PROBE, TOKEN); } catch (e) { return send(res, 500, `index.html: ${e.message}`); }
-    return send(res, 200, head ? undefined : html, { 'Content-Type': TYPES['.html'] });
+    // Read once at start; without it the kit would not have started.
+    if (!PAGE) return send(res, 503, 'The built site is not ready.', { 'Content-Type': TYPES['.txt'] });
+    return send(res, 200, head ? undefined : PAGE, { 'Content-Type': TYPES['.html'] });
   }
   if (KIT_FILES[rawPath]) {
     return send(res, 200, head ? undefined : readFileSync(KIT_FILES[rawPath]), { 'Content-Type': TYPES['.mjs'] });
@@ -329,6 +363,18 @@ function handle(req, res) {
   createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
+// One unexpected throw answers 500 with a short line (the detail goes to this
+// terminal only, never to the client) and the server goes on.
+function safeHandle(req, res) {
+  try { handle(req, res); } catch (e) {
+    console.error(`m1-kit: a request failed: ${clean(e && e.message)}`);
+    try {
+      if (!res.headersSent) send(res, 500, 'The kit could not answer this request.', { 'Content-Type': TYPES['.txt'] });
+      else res.destroy();
+    } catch { /* the connection is gone */ }
+  }
+}
+
 let server;
 function stop(code) {
   if (!server) process.exit(code);
@@ -340,7 +386,7 @@ process.on('SIGINT', () => stop(0));
 process.on('SIGTERM', () => stop(0));
 
 if (useHttp) {
-  server = http.createServer(handle);
+  server = http.createServer(safeHandle);
 } else {
   let c;
   try { c = certificate(); } catch (e) {
@@ -348,14 +394,14 @@ if (useHttp) {
     process.exit(1);
   }
   console.log(`certificate: ${c.reused ? 'reused' : 'made'} .m1-kit/cert.pem (${CN}, names ${SAN})`);
-  server = https.createServer({ key: c.key, cert: c.cert }, handle);
+  server = https.createServer({ key: c.key, cert: c.cert }, safeHandle);
 }
 // A request (a result upload included) must arrive within 120 s.
 server.requestTimeout = 120000;
 server.on('error', (e) => { console.error(`m1-kit: ${e.message}`); process.exit(1); });
 server.listen(port, host, () => {
   const scheme = useHttp ? 'http' : 'https';
-  console.log(`m1-kit: serving ${dir} over ${scheme} on ${host}:${port}`);
+  console.log(`m1-kit: serving ${rel(dir)} over ${scheme} on ${host}:${port}`);
   if (useHttp) {
     console.log(`open: http://127.0.0.1:${port}/?fps=1&film=1  (this Mac only)`);
     return;

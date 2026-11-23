@@ -12,13 +12,20 @@
 // timers, and the only per-frame loop is the short "camera at rest" wait.
 // Plain modern JavaScript, so it runs in Safari as it does in Chrome.
 //
-// Address flags (read by this file only):
+// With reduced motion on, the page plays no fly-in and no title, so the run
+// cannot pass: the panel stops at once, says which setting to turn off, and
+// nothing is measured or sent. At the click it asks for a screen wake lock
+// (released when the run finishes) so the display does not sleep; the result
+// says whether it was granted, and the panel says when it was refused.
+//
+// Address flags (read by this file only, and sent with the result so the
+// Mac that saves it can mark it):
 //   m1auto=1      click the title by itself 3 s after it is up (checks only)
 //   m1steps=a,b   run only these steps (film, home, tour, selected, deaths,
 //                 minute, edge), in their fixed order (checks only)
 //   m1fail=step   that step is run and its wait fails at once, so the error
 //                 path can be checked (checks only)
-import { BASE_PHASES, cutPhases, runFlags } from './perf-phases.mjs';
+import { BASE_PHASES, cutPhases, runFlags, verdict } from './perf-phases.mjs';
 
 const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute', 'edge'];
 const FLOOR = 55;
@@ -38,6 +45,9 @@ const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: 
 let state = 'waiting';
 let tClick = null;
 let early = false;
+// The screen wake lock: 'granted', 'refused' or 'not available'; null before the click.
+let wakeLock = null, wakeSentinel = null;
+const WAKE_REFUSED = 'The wake lock was refused, so the display may sleep: set it to stay on for ten minutes (System Settings, Lock Screen).';
 let result = null;
 let resultJson = null;
 const steps = {};
@@ -73,7 +83,32 @@ function flush() {
   if (st !== shownState) { panel.setAttribute('data-m1-state', st); shownState = st; }
   lastWrite = now();
 }
-function setState(st, lines) { state = st; show(st, lines); }
+function setState(st, lines) {
+  state = st;
+  show(st, wakeLock === 'refused' && st !== 'waiting' && st !== 'ready' && st !== 'stopped' ? [...lines, WAKE_REFUSED] : lines);
+}
+let lastLines = [];
+const say = (st, lines) => { lastLines = lines; setState(st, lines); };
+
+// Asked for at the click; may not exist (older browsers, plain http on another
+// address) or may be refused.
+function askWakeLock() {
+  try {
+    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') { wakeLock = 'not available'; return; }
+    navigator.wakeLock.request('screen').then((s) => {
+      wakeSentinel = s;
+      wakeLock = 'granted';
+      if (state === 'done' || state === 'invalid' || state === 'error') s.release().catch(() => {});
+    }, () => {
+      wakeLock = 'refused';
+      if (state === 'running') setState(state, lastLines);
+    });
+  } catch (e) { wakeLock = 'refused'; }
+}
+function releaseWakeLock() {
+  try { if (wakeSentinel) wakeSentinel.release().catch(() => {}); } catch (e) { /* already gone */ }
+  wakeSentinel = null;
+}
 
 // "Copy results": the clipboard, else the JSON in a read-only, selected box.
 function offerCopy() {
@@ -117,6 +152,7 @@ document.addEventListener('click', (e) => {
   if (tClick != null || !e.target || !e.target.closest || !e.target.closest('[data-title-root]')) return;
   tClick = now();
   if (state === 'waiting') early = true;
+  askWakeLock();
 }, true);
 
 // ── helpers ───────────────────────────────────────────────────────────────
@@ -166,7 +202,7 @@ function cameraAtRest() {
 }
 const running = (step) => {
   steps[step] = now();
-  setState('running', [`Measuring: ${LABEL[step]}. Hands off until this says Done.`]);
+  say('running', [`Measuring: ${LABEL[step]}. Hands off until this says Done.`]);
   if (step === FAIL) throw new Error(`the wait in ${step} failed on purpose (m1fail)`);
 };
 // The film started while the panel still said to wait: the run ends now.
@@ -179,27 +215,30 @@ const startedEarly = () => {
 
 // ── the run ───────────────────────────────────────────────────────────────
 async function begin() {
+  if (reducedMotion()) {
+    // No fly-in and no title with reduced motion (the film starts by itself),
+    // so two phases the run must measure never happen: stop now.
+    setState('stopped', [
+      'Stopped: reduced motion is on, so this run cannot pass (no fly-in and no title).',
+      'Turn it off in System Settings, Accessibility, Display, Reduce motion, then reload this page.',
+      'Nothing was measured or sent.',
+    ]);
+    return;
+  }
   setState('waiting', ['Getting ready. Do not click yet. Wait until this says Ready.']);
   steps.wait = now();
   await poll(() => window._store && typeof window._store.subscribe === 'function', 100, 120000, 'the page loading');
-  const rm = reducedMotion();
-  if (rm) {
-    // No title with reduced motion: the film starts by itself.
-    await when((s) => s.filmStarted, 120000, 'the film starting');
-    tClick = now();
-  } else {
-    await when((s) => (s.sceneReady && s.introPhase >= 5) || s.filmStarted, 120000, 'the fly-in landing');
-    if (startedEarly()) return finish();
-    await poll(() => !!document.querySelector('[data-title-root]') || S().filmStarted || early, 100, 30000, 'the title');
-    if (startedEarly()) return finish();
-    // The film starts from the title's click handler; the click's time is
-    // taken by the capture listener above, else when filmStarted turns true.
-    const started = when((s) => s.filmStarted, 0, 'the click on the title').then(() => { if (tClick == null) tClick = now(); });
-    steps.ready = now();
-    setState('ready', ['Ready. Click the title once, then hands off.']);
-    if (AUTO) setTimeout(() => { const el = document.querySelector('[data-title-root]'); if (el && tClick == null) el.click(); }, 3000);
-    await started;
-  }
+  await when((s) => (s.sceneReady && s.introPhase >= 5) || s.filmStarted, 120000, 'the fly-in landing');
+  if (startedEarly()) return finish();
+  await poll(() => !!document.querySelector('[data-title-root]') || S().filmStarted || early, 100, 30000, 'the title');
+  if (startedEarly()) return finish();
+  // The film starts from the title's click handler; the click's time is
+  // taken by the capture listener above, else when filmStarted turns true.
+  const started = when((s) => s.filmStarted, 0, 'the click on the title').then(() => { if (tClick == null) tClick = now(); });
+  steps.ready = now();
+  setState('ready', ['Ready. Click the title once, then hands off.']);
+  if (AUTO) setTimeout(() => { const el = document.querySelector('[data-title-root]'); if (el && tClick == null) el.click(); }, 3000);
+  await started;
 
   if (STEPS.includes('film')) {
     running('film');
@@ -287,6 +326,7 @@ function machine(P) {
     tier: words.length ? words[words.length - 1] : null,
     reducedMotion: reducedMotion(),
     secure: window.isSecureContext,
+    avail: [screen.availWidth, screen.availHeight],
   };
 }
 
@@ -294,30 +334,40 @@ const plain = (o) => { try { return o == null ? null : JSON.parse(JSON.stringify
 const f1 = (n) => (Number.isFinite(n) ? n.toFixed(1) : 'n/a');
 
 // The same rule and wording as invalidReason and verdictLines in
-// tools/m1/kit-lib.mjs (tests/m1Kit.test.js keeps the two the same). The
-// panel uses this copy only when the result could not be sent.
-function invalidReason(flags, early) {
+// tools/m1/kit-lib.mjs (tests/m1Kit.test.js keeps the two the same); the
+// failed and missing phases come from the shared verdict(). The panel uses
+// this copy only when the result could not be sent.
+function invalidReason(flags, early, m) {
   const why = [];
+  const fl = flags || {};
+  const mm = m || {};
   if (early) why.push('the title was clicked before the panel said Ready');
-  if (flags.hiddenMs > 500) why.push(`the window was hidden for ${(flags.hiddenMs / 1000).toFixed(1)} seconds`);
-  if (flags.inputs > 0) why.push('the mouse or keyboard was used during the run');
+  if (fl.hiddenMs > 500) why.push(`the window was hidden for ${(fl.hiddenMs / 1000).toFixed(1)} seconds`);
+  if (fl.inputs > 0) why.push('the mouse or keyboard was used during the run');
+  if (fl.resizesAfterReady > 0) why.push('the window changed size after the panel said Ready');
+  if (fl.lost > 0) why.push('the graphics context was lost, so the page stopped drawing');
+  if (mm.reducedMotion) why.push('reduced motion is on, so the page plays no fly-in and no title');
+  if (mm.tier === 'LOW') why.push('the site treated this as a phone (its phone tier): the window is narrower than 768 px or the screen is a touch screen');
   return why.length ? why.join('; ') : null;
 }
 function verdictLines(rows, flags, invalid, m, error) {
   const lines = [];
+  const fl = flags || {};
+  const mm = m || {};
   if (error) lines.push(`The run ended with an error: ${error}.`);
+  const errs = fl.pageErrors > 0 ? fl.pageErrors : 0;
+  if (errs) lines.push(`${errs} page error${errs === 1 ? '' : 's'} during the run. The first: ${String(fl.firstError || 'no message').replace(/\.+$/, '')}.`);
   if (invalid) lines.push(`Not valid: ${invalid}. Run it again.`);
-  if (flags.capped) lines.push(`This browser is capped at about ${flags.refreshHz} frames a second. Turn Low Power Mode or Energy Saver off and run again.`);
-  if (m.reducedMotion) lines.push('Reduced motion is on in this browser.');
-  if (m.tier === 'LOW') lines.push('This is the phone tier.');
-  const has = (r) => r && r.frames > 0;
-  const missing = MUST.filter((p) => !has(rows.find((r) => r.phase === p)));
-  const failed = rows.filter((r) => MUST.indexOf(r.phase) >= 0 && has(r) && !(r.fps >= FLOOR));
-  if (failed.length) lines.push(`Under ${FLOOR} fps: ${failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}.`);
-  if (missing.length) lines.push(`No frames in: ${missing.join(', ')}.`);
-  const pass = !error && !invalid && !failed.length && !missing.length;
+  if (fl.capped) lines.push(`This browser is capped at about ${fl.refreshHz} frames a second. Turn Low Power Mode or Energy Saver off and run again.`);
+  if (Array.isArray(mm.inner) && Array.isArray(mm.avail) && mm.inner[0] < 0.9 * mm.avail[0]) {
+    lines.push(`The window was ${mm.inner[0]} px wide on a screen ${mm.avail[0]} px wide. Make it fill the screen next time.`);
+  }
+  const v = verdict(rows, { floor: FLOOR, must: MUST });
+  if (v.failed.length) lines.push(`Under ${FLOOR} fps: ${v.failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}.`);
+  if (v.missing.length) lines.push(`No frames in: ${v.missing.join(', ')}.`);
+  const pass = !error && !errs && !invalid && v.pass;
   if (pass) lines.push(`Every phase held ${FLOOR} fps or more.`);
-  return { pass, failed: failed.map((r) => ({ phase: r.phase, fps: r.fps })), missing, lines };
+  return { pass, failed: v.failed, missing: v.missing, lines };
 }
 
 // Cuts, shows and sends whatever the probe holds: at the end of the run, after
@@ -326,23 +376,28 @@ async function finish(error = null) {
   const P = window.__probe || {};
   const end = now();
   if (tClick == null) tClick = end;
+  releaseWakeLock();
   const sc = window.__scene || {};
   const arr = (a) => (Array.isArray(a) ? a.slice() : []);
   // Copies, so nothing that happens after the run (the Copy click) reaches them.
   const raw = {
     frames: { t: arr(P.t), dt: arr(P.dt), js: arr(P.js), draws: arr(P.draws), vp: arr(P.vp), cb: arr(P.cb), mn: arr(P.mn), sk: arr(P.sk) },
     levels: arr(P.levels), programs: arr(P.programs), rb: arr(P.rb), log: arr(P.log),
-    vis: arr(P.vis), input: arr(P.input), secure: P.secure, maxSamples: P.maxSamples, hooked: P.hooked,
-    tClick, end,
+    vis: arr(P.vis), input: arr(P.input), resize: arr(P.resize), lost: arr(P.lost),
+    errors: P.errors ? { count: P.errors.count, first: P.errors.first } : { count: 0, first: null },
+    secure: P.secure, maxSamples: P.maxSamples, hooked: P.hooked,
+    tClick, end, steps: Object.assign({}, steps),
   };
   const { rows, levelSteps } = cutPhases(raw, { phases: MUST });
   const flags = runFlags(raw, rows);
-  const invalid = invalidReason(flags, early);
   const m = machine(P);
+  const invalid = invalidReason(flags, early, m);
   const v = verdictLines(rows, flags, invalid, m, error);
+  const addressFlags = { m1auto: AUTO, m1steps: q.get('m1steps'), m1fail: FAIL };
   result = {
     kit: 1, when: new Date().toISOString(), userAgent: navigator.userAgent, machine: m,
-    ...raw, steps, early, error, rows, levelSteps, flags, load: plain(sc.load), verdict: v, invalid, capped: !!flags.capped,
+    ...raw, early, error, rows, levelSteps, flags, load: plain(sc.load), verdict: v, invalid, capped: !!flags.capped,
+    wakeLock, addressFlags,
   };
   resultJson = JSON.stringify(result);
 
@@ -382,7 +437,7 @@ async function finish(error = null) {
       sent ? 'Results sent to the Mac that serves this page.' : 'Could not send the results.', 'Reload the page to run again.']
     : [...phaseLines, levelLine, ...verdictShown,
       sent ? 'Done. Results sent to the Mac that serves this page.' : 'Done. Could not send the results.'];
-  setState(error ? 'error' : invalid ? 'invalid' : 'done', lines);
+  say(error ? 'error' : invalid ? 'invalid' : 'done', lines);
   if (!sent) offerCopy();
 }
 
