@@ -24,20 +24,23 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, createReadStream, chmodSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, extname, resolve } from 'node:path';
 import { PROBE } from './lib/perf-probe.mjs';
 import { cutPhases, runFlags, tableText, tableMarkdown } from './lib/perf-phases.mjs';
 import {
-  MUST, injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, testerSteps, invalidReason, verdictLines,
+  MUST, injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, testerSteps, invalidReason, verdictLines, clean,
 } from './m1/kit-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'docs/verify/recut/m1');
 const KIT = resolve(ROOT, '.m1-kit');
 const MAX_BODY = 25 * 1024 * 1024;
+// Put into the page this server sends; a result without it is refused, so
+// only a page served by this run of the kit can add results.
+const TOKEN = randomBytes(16).toString('hex');
 const CN = 'MedGalaxy M1 kit (local test)';
 
 const args = process.argv.slice(2);
@@ -55,28 +58,42 @@ if (useHttp && get('--host') && get('--host') !== '127.0.0.1') {
 // ── --report ──────────────────────────────────────────────────────────────
 const fmt = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : 'n/a');
 
+// Every value below may come from a request: each one goes through clean()
+// before it is printed.
 function loadLine(load) {
-  if (!load) return 'not reported';
+  if (!load || typeof load !== 'object') return 'not reported';
   const capped = load.capped === undefined ? 'not reported' : load.capped ? 'yes' : 'no';
-  return `level ${load.level}, pixel ratio ${load.dpr}, locked ${load.locked ? 'yes' : 'no'}, gave up lowering quality (load.capped): ${capped}`;
+  return `level ${clean(load.level, 20)}, pixel ratio ${clean(load.dpr, 20)}, locked ${load.locked ? 'yes' : 'no'}, gave up lowering quality (load.capped): ${capped}`;
 }
 function flagsLine(f) {
   if (!f) return 'not reported';
-  return `hidden ${fmt(f.hiddenMs / 1000)} s, inputs ${f.inputs}, refresh about ${Number.isFinite(f.refreshHz) ? f.refreshHz : 'n/a'} Hz, refresh under 55 (flags.capped): ${f.capped ? 'yes' : 'no'}`;
+  return `hidden ${fmt(f.hiddenMs / 1000)} s, inputs ${clean(f.inputs, 20)}, refresh about ${Number.isFinite(f.refreshHz) ? f.refreshHz : 'n/a'} Hz, refresh under 55 (flags.capped): ${f.capped ? 'yes' : 'no'}`;
 }
 function stepsLine(levelSteps) {
   const l = levelSteps || [];
   if (!l.length) return 'not reported';
   const later = l.slice(1);
-  return `start ${l[0].level}; steps: ${later.length ? later.map((x) => `${x.level} at ${fmt(x.sinceClickSec, 2)} s`).join(', ') : 'none'}`;
+  return `start ${clean(l[0].level, 20)}; steps: ${later.length ? later.map((x) => `${clean(x.level, 20)} at ${fmt(x.sinceClickSec, 2)} s`).join(', ') : 'none'}`;
 }
+const pair = (a) => (Array.isArray(a) ? a.slice(0, 2).map((x) => clean(x, 12)).join('x') : 'n/a');
 function machineLine(m) {
-  if (!m) return 'not reported';
+  if (!m || typeof m !== 'object') return 'not reported';
   return [
-    `${m.cores} cores`, `memory ${m.memoryGb == null ? 'n/a' : `${m.memoryGb} GB`}`,
-    `screen ${(m.screen || []).join('x')}`, `pixel ratio ${m.devicePixelRatio}`, `window ${(m.inner || []).join('x')}`,
-    `GPU ${m.gpu || 'n/a'}`, `tier ${m.tier || 'n/a'}`, `reduced motion ${m.reducedMotion ? 'on' : 'off'}`, `secure ${m.secure ? 'yes' : 'no'}`,
+    `${clean(m.cores, 12)} cores`, `memory ${m.memoryGb == null ? 'n/a' : `${clean(m.memoryGb, 12)} GB`}`,
+    `screen ${pair(m.screen)}`, `pixel ratio ${clean(m.devicePixelRatio, 12)}`, `window ${pair(m.inner)}`,
+    `GPU ${clean(m.gpu) || 'n/a'}`, `tier ${clean(m.tier, 12) || 'n/a'}`, `reduced motion ${m.reducedMotion ? 'on' : 'off'}`, `secure ${m.secure ? 'yes' : 'no'}`,
   ].join(', ');
+}
+// The machine as saved: only the known fields, each of its own type.
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const numPair = (a) => (Array.isArray(a) && a.length === 2 && a.every((x) => num(x) !== null) ? a.slice() : null);
+function savedMachine(m) {
+  if (!m || typeof m !== 'object') return null;
+  return {
+    cores: num(m.cores), memoryGb: num(m.memoryGb), screen: numPair(m.screen), devicePixelRatio: num(m.devicePixelRatio),
+    inner: numPair(m.inner), gpu: m.gpu == null ? null : clean(m.gpu), tier: m.tier == null ? null : clean(m.tier, 12),
+    reducedMotion: !!m.reducedMotion, secure: !!m.secure,
+  };
 }
 
 if (args.includes('--report')) {
@@ -84,18 +101,19 @@ if (args.includes('--report')) {
   if (!files.length) console.log(`No results in ${OUT}.`);
   for (const name of files) {
     let r;
-    try { r = JSON.parse(readFileSync(resolve(OUT, name), 'utf8')); } catch (e) { console.log(`### ${name}\n\nUnreadable: ${e.message}\n`); continue; }
+    try { r = JSON.parse(readFileSync(resolve(OUT, name), 'utf8')); } catch (e) { console.log(`### ${name}\n\nUnreadable: ${clean(e.message)}\n`); continue; }
     console.log([
       `### ${name}`, '',
-      `- Browser: ${r.browser} (${r.userAgent})`,
-      `- When: ${r.when}`,
+      `- Browser: ${clean(r.browser, 12)} (${clean(r.userAgent, 400)})`,
+      `- When: ${clean(r.when, 40)}`,
+      ...(r.error ? [`- RUN ENDED WITH AN ERROR: ${clean(r.error, 300)}`] : []),
       `- Machine: ${machineLine(r.machine)}`,
       '', tableMarkdown(r.rows || []), '',
       `- Load level: ${stepsLine(r.levelSteps)}`,
       `- Load governor: ${loadLine(r.load)}`,
       `- Flags: ${flagsLine(r.flags)}`,
-      `- Invalid: ${r.invalid || 'no'}`,
-      `- Verdict: ${r.verdict && r.verdict.pass ? 'PASS' : 'FAIL'}. ${((r.verdict && r.verdict.lines) || []).join(' ')}`,
+      `- Invalid: ${clean(r.invalid, 300) || 'no'}`,
+      `- Verdict: ${r.verdict && r.verdict.pass ? 'PASS' : 'FAIL'}. ${((r.verdict && r.verdict.lines) || []).map((x) => clean(x, 400)).join(' ')}`,
       '',
     ].join('\n'));
   }
@@ -166,20 +184,44 @@ function checkRaw(b) {
   if (!F || typeof F !== 'object') return 'no frames';
   if (!isNums(F.t) || !isNums(F.dt) || F.t.length !== F.dt.length) return 'frames.t and frames.dt must be number arrays of one length';
   for (const k of ['js', 'draws', 'vp', 'cb', 'mn']) if (!Array.isArray(F[k]) || F[k].length !== F.t.length) return `frames.${k} must be an array as long as frames.t`;
+  if (!isNums(F.js) || !isNums(F.draws)) return 'frames.js and frames.draws must be numbers';
+  const isPair = (p) => Array.isArray(p) && p.length === 2 && isNums(p);
+  if (!F.vp.every(isPair)) return 'frames.vp must be [w, h] pairs';
+  if (!F.cb.every((p) => p === null || isPair(p))) return 'frames.cb must be [w, h] pairs or null';
+  if (!F.mn.every((x) => typeof x === 'boolean')) return 'frames.mn must be true or false';
   if (!Array.isArray(b.log) || !b.log.every((e) => Array.isArray(e) && typeof e[0] === 'number' && typeof e[1] === 'string')) return 'log must be an array of [time, key, value]';
   if (typeof b.tClick !== 'number' || !Number.isFinite(b.tClick)) return 'tClick must be a number';
   if (typeof b.end !== 'number' || !Number.isFinite(b.end)) return 'end must be a number';
   for (const k of ['levels', 'programs', 'rb', 'vis', 'input']) if (b[k] != null && !Array.isArray(b[k])) return `${k} must be an array`;
+  if (b.levels != null && !b.levels.every((e) => Array.isArray(e) && isNums(e))) return 'levels must be [time, level] pairs';
+  if (b.programs != null && !isNums(b.programs)) return 'programs must be numbers';
+  if (b.vis != null && !b.vis.every((e) => Array.isArray(e) && typeof e[0] === 'number' && typeof e[1] === 'string')) return 'vis must be [time, state] pairs';
+  if (b.input != null && !b.input.every((e) => Array.isArray(e) && typeof e[0] === 'number')) return 'input must be [time, type] pairs';
   return null;
+}
+
+// The step start times and the load snapshot as saved: known shapes only.
+function stepsOf(st) {
+  if (!st || typeof st !== 'object') return null;
+  const out = {};
+  for (const k of ['wait', 'ready', 'film', 'home', 'tour', 'selected', 'deaths', 'minute', 'done']) if (num(st[k]) !== null) out[k] = st[k];
+  return out;
+}
+function loadOf(l) {
+  if (!l || typeof l !== 'object') return null;
+  const out = { level: num(l.level), dpr: num(l.dpr), locked: !!l.locked };
+  if (l.capped !== undefined) out.capped = !!l.capped;
+  return out;
 }
 
 function saveResult(body, userAgentHeader) {
   const raw = body;
   const { rows, levelSteps } = cutPhases(raw, { phases: MUST });
   const flags = runFlags(raw, rows);
-  const invalid = invalidReason(flags);
-  const m = raw.machine && typeof raw.machine === 'object' ? raw.machine : {};
-  const v = verdictLines({ rows, flags, invalid, reducedMotion: !!m.reducedMotion, tier: m.tier });
+  const invalid = invalidReason(flags, raw.early === true);
+  const machine = savedMachine(raw.machine);
+  const error = raw.error == null ? null : clean(raw.error, 300) || 'unknown';
+  const v = verdictLines({ rows, flags, invalid, error, reducedMotion: !!(machine && machine.reducedMotion), tier: machine && machine.tier });
   const browser = browserOf(userAgentHeader);
   mkdirSync(OUT, { recursive: true });
   const now = new Date();
@@ -187,19 +229,19 @@ function saveResult(body, userAgentHeader) {
   const result = {
     kit: 1,
     when: now.toISOString(),
-    userAgent: typeof raw.userAgent === 'string' ? raw.userAgent : String(userAgentHeader || ''),
+    userAgent: clean(typeof raw.userAgent === 'string' ? raw.userAgent : userAgentHeader, 400),
     browser,
-    machine: raw.machine || null,
+    machine,
     frames: raw.frames, levels: raw.levels || [], programs: raw.programs || [], rb: raw.rb || [], log: raw.log,
     vis: raw.vis || [], input: raw.input || [], secure: raw.secure, maxSamples: raw.maxSamples, hooked: raw.hooked,
-    tClick: raw.tClick, end: raw.end, steps: raw.steps || null,
-    rows, levelSteps, flags, load: raw.load === undefined ? null : raw.load,
-    verdict: v, invalid, capped: !!flags.capped,
-    page: { invalid: raw.invalid === undefined ? null : raw.invalid, error: raw.error || null },
+    tClick: raw.tClick, end: raw.end, steps: stepsOf(raw.steps),
+    rows, levelSteps, flags, load: loadOf(raw.load),
+    early: raw.early === true, error, verdict: v, invalid, capped: !!flags.capped,
   };
   const file = resolve(OUT, name);
   writeFileSync(file, JSON.stringify(result), { flag: 'wx' });
   console.log(`\n== result from ${browser}: ${file}`);
+  if (error) console.log(`RUN ENDED WITH AN ERROR: ${error}`);
   console.log(`machine: ${machineLine(result.machine)}`);
   console.log(tableText(rows));
   console.log(`load level: ${stepsLine(levelSteps)}`);
@@ -210,26 +252,44 @@ function saveResult(body, userAgentHeader) {
   return { file: `docs/verify/recut/m1/${name}`, verdict: v, flags };
 }
 
+// Answers at once and closes the connection without reading the rest of the
+// body. The close waits one second after the answer, so a client still
+// sending gets to read the answer before its write fails.
+function refuse(req, res, code, error) {
+  if (res.headersSent) return;
+  req.pause();
+  res.writeHead(code, { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8', Connection: 'close' });
+  res.end(JSON.stringify({ ok: false, error }), () => setTimeout(() => req.destroy(), 1000).unref());
+}
+const refuseTooBig = (req, res) => refuse(req, res, 413, 'the body is over 25 MB');
+function tokenOk(req) {
+  const got = Buffer.from(String(req.headers['x-m1-token'] || ''));
+  const want = Buffer.from(TOKEN);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
 function handleResult(req, res) {
+  if (!tokenOk(req)) return refuse(req, res, 403, 'this result was not sent by a page this kit served');
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_BODY) return refuseTooBig(req, res);
   let size = 0, tooBig = false;
   const chunks = [];
-  const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > MAX_BODY) tooBig = true;
   req.on('data', (c) => {
+    if (tooBig) return;
     size += c.length;
-    if (size > MAX_BODY) tooBig = true;
-    if (!tooBig) chunks.push(c);
+    if (size > MAX_BODY) { tooBig = true; chunks.length = 0; refuseTooBig(req, res); return; }
+    chunks.push(c);
   });
   req.on('error', () => {});
   req.on('end', () => {
-    if (tooBig) return sendJson(res, 413, { ok: false, error: 'the body is over 25 MB' });
+    if (tooBig) return;
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return sendJson(res, 400, { ok: false, error: 'the body is not JSON' }); }
     const bad = checkRaw(body);
     if (bad) return sendJson(res, 400, { ok: false, error: bad });
     let out;
     try { out = saveResult(body, req.headers['user-agent']); } catch (e) {
-      console.error(`m1-kit: could not save a result: ${e.message}`);
+      console.error(`m1-kit: could not save a result: ${clean(e.message)}`);
       return sendJson(res, 400, { ok: false, error: 'the result could not be read' });
     }
     sendJson(res, 200, { ok: true, ...out });
@@ -247,7 +307,7 @@ function handle(req, res) {
   const head = req.method === 'HEAD';
   if (rawPath === '/' || rawPath === '/index.html') {
     let html;
-    try { html = injectProbe(readFileSync(resolve(dir, 'index.html'), 'utf8'), PROBE); } catch (e) { return send(res, 500, `index.html: ${e.message}`); }
+    try { html = injectProbe(readFileSync(resolve(dir, 'index.html'), 'utf8'), PROBE, TOKEN); } catch (e) { return send(res, 500, `index.html: ${e.message}`); }
     return send(res, 200, head ? undefined : html, { 'Content-Type': TYPES['.html'] });
   }
   if (KIT_FILES[rawPath]) {
@@ -287,7 +347,8 @@ if (useHttp) {
   console.log(`certificate: ${c.reused ? 'reused' : 'made'} .m1-kit/cert.pem (${CN}, names ${SAN})`);
   server = https.createServer({ key: c.key, cert: c.cert }, handle);
 }
-server.requestTimeout = 0;
+// A request (a result upload included) must arrive within 120 s.
+server.requestTimeout = 120000;
 server.on('error', (e) => { console.error(`m1-kit: ${e.message}`); process.exit(1); });
 server.listen(port, host, () => {
   const scheme = useHttp ? 'http' : 'https';

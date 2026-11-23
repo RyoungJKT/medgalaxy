@@ -1,7 +1,9 @@
 // tools/m1/kit-lib.mjs
-// Pure helpers of the M1 run kit (tools/m1-kit.mjs): no file, network or
-// process access, so they are tested on their own (tests/m1Kit.test.js).
+// Helpers of the M1 run kit (tools/m1-kit.mjs): no network or process access
+// and no writes (safePath only reads where a link points), so they are tested
+// on their own (tests/m1Kit.test.js).
 import { resolve, sep } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { BASE_PHASES } from '../lib/perf-phases.mjs';
 
 // Every phase the M1 run must give frames for.
@@ -11,18 +13,32 @@ export const FLOOR = 55;
 const PROBE_MARK = 'data-m1-probe';
 const OVERLAY_TAG = '<script type="module" src="/__m1/overlay.mjs"></script>';
 
+// The reason a run is invalid when the title was clicked during the fly-in.
+export const EARLY_CLICK = 'the title was clicked before the panel said Ready';
+
 // The built page with, as the first children of <head>, the probe (a classic
-// inline script, so it runs before any other script) and the overlay module.
-// Html that already holds the probe comes back unchanged.
-export function injectProbe(html, probe) {
+// inline script, so it runs before any other script), the server's token for
+// sending results (a meta tag, when given) and the overlay module. Html that
+// already holds the probe comes back unchanged.
+export function injectProbe(html, probe, token) {
   if (typeof probe !== 'string' || /<\/script/i.test(probe)) {
     throw new Error('injectProbe: the probe must be a string with no closing script tag');
   }
+  if (token != null && !/^[0-9a-f]{16,128}$/.test(token)) throw new Error('injectProbe: the token must be hex');
   if (html.includes(PROBE_MARK)) return html;
   const m = /<head(\s[^>]*)?>/i.exec(html);
   if (!m) throw new Error('injectProbe: the page has no <head>');
   const at = m.index + m[0].length;
-  return `${html.slice(0, at)}\n<script ${PROBE_MARK}>${probe}</script>\n${OVERLAY_TAG}${html.slice(at)}`;
+  const meta = token != null ? `<meta name="m1-token" content="${token}">\n` : '';
+  return `${html.slice(0, at)}\n<script ${PROBE_MARK}>${probe}</script>\n${meta}${OVERLAY_TAG}${html.slice(at)}`;
+}
+
+// Any value as a printable string: control characters (C0, DEL, C1) removed,
+// at most `max` characters. For every value taken from a request before it is
+// printed or put in a file.
+export function clean(value, max = 200) {
+  if (value == null) return '';
+  return String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, max);
 }
 
 // One of chrome, safari, firefox, other. Chrome's user agent also names
@@ -58,8 +74,15 @@ export function safePath(root, urlPath) {
   if (p.includes('\0')) return null;
   const base = resolve(root);
   const file = resolve(base, `.${p}`);
-  if (file !== base && !file.startsWith(base + sep)) return null;
-  return file;
+  const inside = (f, b) => f === b || f.startsWith(b + sep);
+  if (!inside(file, base)) return null;
+  // A symbolic link must not lead out of the root either. A file that does
+  // not exist is returned as it is (the server answers 404 for it).
+  let real;
+  try { real = realpathSync(file); } catch { return file; }
+  let realBase;
+  try { realBase = realpathSync(base); } catch { return null; }
+  return inside(real, realBase) ? file : null;
 }
 
 // The non-internal IPv4 addresses of os.networkInterfaces(), once each.
@@ -93,7 +116,7 @@ export function testerSteps(address) {
     'On the M1 MacBook:',
     '1. Plug in the charger. Turn Low Power Mode off (System Settings, Battery). In Chrome turn Energy Saver off (Settings, Performance). Close other apps and tabs.',
     '2. Open the address above in Chrome. The browser warns about the certificate, which this Mac made for this one test: choose Advanced, then Proceed. In Safari choose Show Details, then "visit this website"; Safari asks for that Mac\'s password to remember the certificate.',
-    '3. Make the window fill the screen. When the title is up, click it once.',
+    '3. Make the window fill the screen. Wait until the small panel at the top left says Ready, then click the title once.',
     '4. Hands off the mouse and keyboard until the panel says Done. It takes about 4 minutes.',
     '5. Do the same in Safari.',
     'The results arrive on this Mac by themselves. Afterwards the certificate can be removed on the M1 in Keychain Access: search for "MedGalaxy M1 kit".',
@@ -101,8 +124,9 @@ export function testerSteps(address) {
 }
 
 // Why a run's numbers cannot be used, or null. The same rule as the overlay's.
-export function invalidReason(flags) {
+export function invalidReason(flags, early) {
   const why = [];
+  if (early) why.push(EARLY_CLICK);
   if (flags && flags.hiddenMs > 500) why.push(`the window was hidden for ${(flags.hiddenMs / 1000).toFixed(1)} seconds`);
   if (flags && flags.inputs > 0) why.push('the mouse or keyboard was used during the run');
   return why.length ? why.join('; ') : null;
@@ -110,9 +134,10 @@ export function invalidReason(flags) {
 
 // The verdict lines a person reads, and whether the run passed. The same
 // wording as the overlay's panel.
-export function verdictLines({ rows, flags, invalid, reducedMotion, tier, must = MUST, floor = FLOOR }) {
+export function verdictLines({ rows, flags, invalid, reducedMotion, tier, error, must = MUST, floor = FLOOR }) {
   const lines = [];
-  if (invalid) lines.push(`Not valid: ${invalid}. Run it again without touching the mouse or keyboard.`);
+  if (error) lines.push(`The run ended with an error: ${error}.`);
+  if (invalid) lines.push(`Not valid: ${invalid}. Run it again.`);
   if (flags && flags.capped) {
     lines.push(`This browser is capped at about ${flags.refreshHz} frames a second. Turn Low Power Mode or Energy Saver off and run again.`);
   }
@@ -123,7 +148,7 @@ export function verdictLines({ rows, flags, invalid, reducedMotion, tier, must =
   const failed = rows.filter((r) => must.includes(r.phase) && has(r) && !(r.fps >= floor));
   if (failed.length) lines.push(`Under ${floor} fps: ${failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}.`);
   if (missing.length) lines.push(`No frames in: ${missing.join(', ')}.`);
-  const pass = !invalid && !failed.length && !missing.length;
+  const pass = !error && !invalid && !failed.length && !missing.length;
   if (pass) lines.push(`Every phase held ${floor} fps or more.`);
   return { pass, failed: failed.map((r) => ({ phase: r.phase, fps: r.fps })), missing, lines };
 }

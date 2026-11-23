@@ -3,12 +3,14 @@
 // the kit itself as a child process, always bound to 127.0.0.1, and stops it
 // on every exit path.
 //
-//   node tools/verify-m1-kit.mjs [--only server,upload,https,run,input]
+//   node tools/verify-m1-kit.mjs [--only server,upload,https,run,input,early,error]
 //
 // server  --http --port 5332: GET / holds the probe before the first module
 //         script, /__m1/overlay.mjs is 200, /../package.json is 404, PUT is 405.
-// upload  POST /__m1/result of "not json" is 400, of 26 MB is 413, neither
-//         writes a file, and the server still answers.
+// upload  POST /__m1/result without the page's token is 403; with it, "not
+//         json" is 400 and 26 MB is 413 (declared, and sent chunked with no
+//         length); none writes a file, and the server answers a normal
+//         request straight after.
 // https   without --http on port 5333: GET / over https is 200 and the
 //         certificate names every address of lanAddresses.
 // run     headed Chrome opens ?fps=1&film=1&m1auto=1 and waits (7 min at
@@ -19,6 +21,11 @@
 // input   a short run (m1steps=film) with a key pressed 8 s after the click:
 //         the state ends invalid, the reason names the keyboard, the saved
 //         file has invalid set.
+// early   a short run (m1steps=film) where the title is clicked 1 s after
+//         load, during the fly-in: the state ends invalid, the reason names
+//         the early click, a file is saved with invalid set.
+// error   m1steps=film&m1fail=tour (the tour's wait fails at once): the state
+//         ends error, a file is saved holding frames and the error text.
 // The result files the check saved are deleted at the end.
 import puppeteer from 'puppeteer-core';
 import { spawn } from 'node:child_process';
@@ -69,27 +76,44 @@ const killAll = () => { for (const k of kids) { try { k.kill('SIGKILL'); } catch
 process.on('exit', killAll);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { killAll(); process.exit(130); });
 
-// A raw request: the path is sent as written (no normalisation).
-function request({ method = 'GET', path: p = '/', body, port = HTTP_PORT, secure = false, headers = {} }) {
+// A raw request: the path is sent as written (no normalisation). The server
+// may answer and close before the whole body is sent (413, 403): the answer
+// still counts, and the write error that follows is ignored.
+function request({ method = 'GET', path: p = '/', body, port = HTTP_PORT, secure = false, headers = {}, chunks: parts }) {
   return new Promise((res, rej) => {
     const lib = secure ? https : http;
-    const req = lib.request({ host: '127.0.0.1', port, method, path: p, headers, rejectUnauthorized: false }, (r) => {
-      const chunks = [];
+    let answered = null, done = false;
+    const finish = () => { if (!done && answered) { done = true; res(answered); } };
+    const req = lib.request({ host: '127.0.0.1', port, method, path: p, headers, rejectUnauthorized: false, agent: false }, (r) => {
+      const got = [];
       const cert = secure ? r.socket.getPeerCertificate() : null;
-      r.on('data', (c) => chunks.push(c));
-      r.on('end', () => res({ status: r.statusCode, headers: r.headers, body: Buffer.concat(chunks).toString('utf8'), cert }));
+      answered = { status: r.statusCode, headers: r.headers, body: '', cert };
+      r.on('data', (c) => { got.push(c); answered.body = Buffer.concat(got).toString('utf8'); });
+      r.on('end', finish);
+      r.on('close', finish);
+      r.on('error', finish);
     });
-    req.on('error', rej);
+    req.on('error', (e) => { if (answered) finish(); else if (!done) { done = true; rej(e); } });
+    if (parts) {
+      let i = 0;
+      const next = () => {
+        if (answered || i >= parts.length) { req.end(); return; }
+        if (req.write(parts[i++])) setImmediate(next); else req.once('drain', next);
+      };
+      next();
+      return;
+    }
     if (body !== undefined) req.write(body);
     req.end();
   });
 }
+const tokenOf = (html) => { const m = /<meta name="m1-token" content="([0-9a-f]+)">/.exec(html); return m ? m[1] : null; };
 const files = () => (existsSync(OUT) ? readdirSync(OUT).filter((n) => n.endsWith('.json')) : []);
 
 const before = new Set(files());
 let kit = null, browser = null;
 try {
-  if (want('server') || want('upload') || want('run') || want('input')) {
+  if (want('server') || want('upload') || want('run') || want('input') || want('early') || want('error')) {
     kit = await startKit(['--http', '--port', String(HTTP_PORT), '--host', '127.0.0.1']);
   }
 
@@ -97,6 +121,7 @@ try {
     const root = await request({ path: '/' });
     const probeAt = root.body.indexOf(PROBE);
     const firstModule = root.body.indexOf('type="module"');
+    check('server: the page carries a token', !!tokenOf(root.body));
     check('server: GET / is 200 with no-store', root.status === 200 && root.headers['cache-control'] === 'no-store', `${root.status} ${root.headers['cache-control']}`);
     check('server: the probe comes before the first module script', probeAt > 0 && firstModule > probeAt, `probe at ${probeAt}, first module at ${firstModule}`);
     const firstScript = root.body.indexOf('<script');
@@ -119,16 +144,45 @@ try {
 
   if (want('upload')) {
     const n0 = files().length;
-    const bad = await request({ method: 'POST', path: '/__m1/result', body: 'not json', headers: { 'Content-Type': 'application/json' } });
+    const token = tokenOf((await request({ path: '/' })).body);
+    const T = { 'Content-Type': 'application/json', 'X-M1-Token': token };
+    // A body the server would save, sent without the token and with a wrong one.
+    const okBody = JSON.stringify({ frames: { t: [1, 2], dt: [16, 16], js: [1, 1], draws: [1, 1], vp: [[1, 1], [1, 1]], cb: [null, null], mn: [false, false] }, log: [], tClick: 0, end: 3 });
+    const no = await request({ method: 'POST', path: '/__m1/result', body: okBody, headers: { 'Content-Type': 'application/json' } });
+    check('upload: a result without the token is 403', no.status === 403 && JSON.parse(no.body).ok === false, `${no.status} ${no.body}`);
+    const wrong = await request({ method: 'POST', path: '/__m1/result', body: okBody, headers: { 'Content-Type': 'application/json', 'X-M1-Token': '0'.repeat(32) } });
+    check('upload: a result with a wrong token is 403', wrong.status === 403, String(wrong.status));
+    const bad = await request({ method: 'POST', path: '/__m1/result', body: 'not json', headers: T });
     check('upload: "not json" is 400', bad.status === 400 && JSON.parse(bad.body).ok === false, `${bad.status} ${bad.body}`);
     const big = Buffer.alloc(26 * 1024 * 1024, 0x20);
-    const huge = await request({ method: 'POST', path: '/__m1/result', body: big, headers: { 'Content-Type': 'application/json', 'Content-Length': big.length } });
+    const huge = await request({ method: 'POST', path: '/__m1/result', body: big, headers: { ...T, 'Content-Length': big.length } });
     check('upload: a 26 MB body is 413', huge.status === 413 && JSON.parse(huge.body).ok === false, `${huge.status} ${huge.body}`);
-    const shape = await request({ method: 'POST', path: '/__m1/result', body: JSON.stringify({ frames: { t: [1], dt: [] }, log: [], tClick: 0 }) });
+    const t413 = Date.now();
+    const after = await request({ path: '/__m1/overlay.mjs' });
+    check('upload: a normal request straight after is answered', after.status === 200, `${after.status} in ${Date.now() - t413} ms`);
+    const parts = Array.from({ length: 26 }, () => Buffer.alloc(1024 * 1024, 0x20));
+    const chunked = await request({ method: 'POST', path: '/__m1/result', chunks: parts, headers: T });
+    check('upload: a 26 MB body sent with no length is 413', chunked.status === 413, `${chunked.status} ${chunked.body}`);
+    const shape = await request({ method: 'POST', path: '/__m1/result', headers: T, body: JSON.stringify({ frames: { t: [1], dt: [] }, log: [], tClick: 0 }) });
     check('upload: a body of the wrong shape is 400', shape.status === 400, `${shape.status} ${shape.body}`);
     check('upload: nothing was written', files().length === n0, `${files().length - n0} new files`);
     const still = await request({ path: '/' });
     check('upload: the server still answers', still.status === 200, String(still.status));
+    const evil = await request({ method: 'POST', path: '/__m1/result', headers: T, body: okBody.replace('"vp":[[1,1],[1,1]]', `"vp":[${JSON.stringify(['\u001b]52;c;eA==\u0007', 1])},[1,1]]`) });
+    check('upload: a viewport that is not numbers is 400', evil.status === 400 && /frames\.vp/.test(evil.body), `${evil.status} ${evil.body}`);
+    // Text from the request is stripped of control characters before it is printed or saved.
+    const esc = JSON.parse(okBody);
+    esc.machine = { gpu: '\u001b]52;c;ZWNobyBoaQ==\u0007Apple GPU', tier: 'HIGH\n\u001b[2J', cores: 8 };
+    esc.error = 'step failed\u001b[31m';
+    esc.userAgent = 'UA\u001b[0m';
+    const n1 = new Set(files());
+    const ok = await request({ method: 'POST', path: '/__m1/result', headers: T, body: JSON.stringify(esc) });
+    const added = files().filter((n) => !n1.has(n));
+    const rec = added.length === 1 ? readFileSync(resolve(OUT, added[0]), 'utf8') : '';
+    const printed = kit.log().slice(kit.log().lastIndexOf('== result from'));
+    check('upload: control characters never reach the terminal or the file', ok.status === 200 && added.length === 1
+      && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(printed) && !/\\u001b|\\u0007/.test(rec) && JSON.parse(rec).machine.gpu === ']52;c;ZWNobyBoaQ==Apple GPU',
+      `${ok.status}, ${added.join(', ')}, gpu ${rec && JSON.stringify(JSON.parse(rec).machine.gpu)}`);
   }
 
   if (want('https')) {
@@ -145,7 +199,7 @@ try {
     } finally { await stopKit(sk); }
   }
 
-  if (want('run') || want('input')) {
+  if (want('run') || want('input') || want('early') || want('error')) {
     mkdirSync(STILLS, { recursive: true });
     browser = await puppeteer.launch({
       executablePath: CHROME,
@@ -218,6 +272,52 @@ try {
       const fresh = files().filter((n) => !n0.has(n));
       const saved = fresh.length === 1 ? JSON.parse(readFileSync(resolve(OUT, fresh[0]), 'utf8')) : null;
       check('input: the saved file has invalid set', !!(saved && saved.invalid && saved.invalid.includes('keyboard')), fresh.join(', ') || 'no file');
+    }
+
+    // A fresh tab for each short run, the others closed.
+    const freshPage = async () => {
+      const page = await browser.newPage();
+      for (const p of await browser.pages()) if (p !== page) await p.close();
+      await page.setViewport(VIEW);
+      return page;
+    };
+    const ended = '["done","invalid","error"].indexOf(document.querySelector("[data-m1-panel]").getAttribute("data-m1-state")) >= 0';
+
+    if (want('early')) {
+      const n0 = new Set(files());
+      const page = await freshPage();
+      await page.goto(`http://127.0.0.1:${HTTP_PORT}/?fps=1&film=1&m1steps=film`, { waitUntil: 'load', timeout: 60000 });
+      await wait(1000);
+      const during = await page.evaluate(() => ({ state: window.__m1.state(), phase: window._store && window._store.getState().introPhase }));
+      // A DOM click, as a tester's would arrive at the title's handler.
+      await page.waitForSelector('[data-title-root]', { timeout: 30000 });
+      await page.evaluate(() => document.querySelector('[data-title-root]').click());
+      await page.waitForFunction(ended, { timeout: 120000, polling: 500 });
+      const st = await stateOf(page);
+      const res = await page.evaluate(() => window.__m1.result());
+      check('early: the click came while the panel said to wait', during.state === 'waiting', `state ${during.state}, introPhase ${during.phase}`);
+      check('early: the state ends invalid', st === 'invalid', st);
+      check('early: the reason names the early click', !!(res && res.invalid && res.invalid.includes('before the panel said Ready')), res && res.invalid);
+      const fresh = files().filter((n) => !n0.has(n));
+      const saved = fresh.length === 1 ? JSON.parse(readFileSync(resolve(OUT, fresh[0]), 'utf8')) : null;
+      check('early: a file is saved with invalid set', !!(saved && saved.invalid && saved.invalid.includes('before the panel said Ready') && saved.early === true), fresh.join(', ') || 'no file');
+    }
+
+    if (want('error')) {
+      const n0 = new Set(files());
+      const page = await freshPage();
+      await page.goto(`http://127.0.0.1:${HTTP_PORT}/?fps=1&film=1&m1auto=1&m1steps=film&m1fail=tour`, { waitUntil: 'load', timeout: 60000 });
+      await page.waitForFunction(ended, { timeout: 180000, polling: 500 });
+      const st = await stateOf(page);
+      const panelText = await page.evaluate(() => document.querySelector('[data-m1-panel]').textContent);
+      check('error: the state ends error', st === 'error', st);
+      check('error: the panel names the error and says the results were sent', /The run ended with an error: the wait in tour failed/.test(panelText) && panelText.includes('Results sent to the Mac'), panelText.split('\n').filter((l) => /error|sent|send/i.test(l)).join(' | '));
+      const fresh = files().filter((n) => !n0.has(n));
+      const saved = fresh.length === 1 ? JSON.parse(readFileSync(resolve(OUT, fresh[0]), 'utf8')) : null;
+      const beat1 = saved && saved.rows.find((r) => r.phase === 'beat1');
+      check('error: a file is saved holding frames and the error text', !!(saved && saved.frames.t.length > 1000 && beat1 && beat1.frames > 0 && /the wait in tour failed/.test(saved.error) && saved.verdict.pass === false),
+        saved ? `${fresh[0]}: ${saved.frames.t.length} frames, error "${saved.error}"` : 'no file');
+      check('error: the kit printed the error above the table', /RUN ENDED WITH AN ERROR: the wait in tour failed/.test(kit.log()));
     }
   }
 } catch (e) {

@@ -16,6 +16,8 @@
 //   m1auto=1      click the title by itself 3 s after it is up (checks only)
 //   m1steps=a,b   run only these steps (film, home, tour, selected, deaths,
 //                 minute), in their fixed order (checks only)
+//   m1fail=step   that step is run and its wait fails at once, so the error
+//                 path can be checked (checks only)
 import { BASE_PHASES, cutPhases, runFlags } from './perf-phases.mjs';
 
 const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute'];
@@ -27,13 +29,15 @@ const LABEL = {
 };
 const q = new URLSearchParams(location.search);
 const AUTO = q.get('m1auto') === '1';
-const STEPS = q.get('m1steps') ? ALL_STEPS.filter((s) => q.get('m1steps').split(',').includes(s)) : ALL_STEPS;
+const FAIL = q.get('m1fail');
+const STEPS = q.get('m1steps') ? ALL_STEPS.filter((s) => q.get('m1steps').split(',').includes(s) || s === FAIL) : ALL_STEPS;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.now();
 const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
 
 let state = 'waiting';
 let tClick = null;
+let early = false;
 let result = null;
 let resultJson = null;
 const steps = {};
@@ -102,6 +106,19 @@ function offerCopy() {
 
 window.__m1 = { state: () => state, result: () => result };
 
+// The tester's click on the title, taken in the capture phase from the start,
+// so a click during the fly-in (the title is on screen from mount, and a
+// click there starts the film) is caught too and makes the run invalid.
+// Note: this time is the click event's, a little later than the time
+// tools/perf-standin.mjs reads before its press. The gap is far inside the
+// 500 ms margin runFlags leaves after the click for inputs, and the phases are
+// cut from the state log, not from this time.
+document.addEventListener('click', (e) => {
+  if (tClick != null || !e.target || !e.target.closest || !e.target.closest('[data-title-root]')) return;
+  tClick = now();
+  if (state === 'waiting') early = true;
+}, true);
+
 // ── helpers ───────────────────────────────────────────────────────────────
 const store = () => window._store;
 const S = () => window._store.getState();
@@ -150,11 +167,19 @@ function cameraAtRest() {
 const running = (step) => {
   steps[step] = now();
   setState('running', [`Measuring: ${LABEL[step]}. Hands off until this says Done.`]);
+  if (step === FAIL) throw new Error(`the wait in ${step} failed on purpose (m1fail)`);
+};
+// The film started while the panel still said to wait: the run ends now.
+const startedEarly = () => {
+  if (!S().filmStarted && !early) return false;
+  if (tClick == null) tClick = now();
+  early = true;
+  return true;
 };
 
 // ── the run ───────────────────────────────────────────────────────────────
 async function begin() {
-  setState('waiting', ['Getting ready. Wait for the title.']);
+  setState('waiting', ['Getting ready. Do not click yet. Wait until this says Ready.']);
   steps.wait = now();
   await poll(() => window._store && typeof window._store.subscribe === 'function', 100, 120000, 'the page loading');
   const rm = reducedMotion();
@@ -163,27 +188,17 @@ async function begin() {
     await when((s) => s.filmStarted, 120000, 'the film starting');
     tClick = now();
   } else {
-    await when((s) => s.sceneReady && s.introPhase >= 5, 120000, 'the fly-in landing');
-    await poll(() => !!document.querySelector('[data-title-root]') || S().filmStarted, 100, 30000, 'the title');
-    if (!S().filmStarted) {
-      // The film starts from the title's click handler; the moment is taken
-      // in the capture phase, before it, as tools/perf-standin.mjs does.
-      const started = new Promise((res) => {
-        const onClick = (e) => {
-          if (tClick == null && e.target && e.target.closest && e.target.closest('[data-title-root]')) tClick = now();
-        };
-        document.addEventListener('click', onClick, true);
-        const un = store().subscribe((s) => {
-          if (s.filmStarted) { if (tClick == null) tClick = now(); un(); document.removeEventListener('click', onClick, true); res(); }
-        });
-      });
-      steps.ready = now();
-      setState('ready', ['Ready. Click the title once.']);
-      if (AUTO) setTimeout(() => { const el = document.querySelector('[data-title-root]'); if (el && tClick == null) el.click(); }, 3000);
-      await started;
-    } else if (tClick == null) {
-      tClick = now();
-    }
+    await when((s) => (s.sceneReady && s.introPhase >= 5) || s.filmStarted, 120000, 'the fly-in landing');
+    if (startedEarly()) return finish();
+    await poll(() => !!document.querySelector('[data-title-root]') || S().filmStarted || early, 100, 30000, 'the title');
+    if (startedEarly()) return finish();
+    // The film starts from the title's click handler; the click's time is
+    // taken by the capture listener above, else when filmStarted turns true.
+    const started = when((s) => s.filmStarted, 0, 'the click on the title').then(() => { if (tClick == null) tClick = now(); });
+    steps.ready = now();
+    setState('ready', ['Ready. Click the title once, then hands off.']);
+    if (AUTO) setTimeout(() => { const el = document.querySelector('[data-title-root]'); if (el && tClick == null) el.click(); }, 3000);
+    await started;
   }
 
   if (STEPS.includes('film')) {
@@ -240,7 +255,7 @@ async function begin() {
 function machine(P) {
   let gpu = null;
   try {
-    const gl = P.gl;
+    const gl = P && P.gl;
     const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
     if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
   } catch (e) { gpu = null; }
@@ -262,16 +277,20 @@ function machine(P) {
 const plain = (o) => { try { return o == null ? null : JSON.parse(JSON.stringify(o)); } catch (e) { return null; } };
 const f1 = (n) => (Number.isFinite(n) ? n.toFixed(1) : 'n/a');
 
-function invalidReason(flags) {
+// The same rule and wording as invalidReason and verdictLines in
+// tools/m1/kit-lib.mjs (tests/m1Kit.test.js keeps the two the same). The
+// panel uses this copy only when the result could not be sent.
+function invalidReason(flags, early) {
   const why = [];
+  if (early) why.push('the title was clicked before the panel said Ready');
   if (flags.hiddenMs > 500) why.push(`the window was hidden for ${(flags.hiddenMs / 1000).toFixed(1)} seconds`);
   if (flags.inputs > 0) why.push('the mouse or keyboard was used during the run');
   return why.length ? why.join('; ') : null;
 }
-// The same wording as verdictLines in tools/m1/kit-lib.mjs.
-function verdictLines(rows, flags, invalid, m) {
+function verdictLines(rows, flags, invalid, m, error) {
   const lines = [];
-  if (invalid) lines.push(`Not valid: ${invalid}. Run it again without touching the mouse or keyboard.`);
+  if (error) lines.push(`The run ended with an error: ${error}.`);
+  if (invalid) lines.push(`Not valid: ${invalid}. Run it again.`);
   if (flags.capped) lines.push(`This browser is capped at about ${flags.refreshHz} frames a second. Turn Low Power Mode or Energy Saver off and run again.`);
   if (m.reducedMotion) lines.push('Reduced motion is on in this browser.');
   if (m.tier === 'LOW') lines.push('This is the phone tier.');
@@ -280,30 +299,34 @@ function verdictLines(rows, flags, invalid, m) {
   const failed = rows.filter((r) => MUST.indexOf(r.phase) >= 0 && has(r) && !(r.fps >= FLOOR));
   if (failed.length) lines.push(`Under ${FLOOR} fps: ${failed.map((r) => `${r.phase} ${r.fps.toFixed(1)}`).join(', ')}.`);
   if (missing.length) lines.push(`No frames in: ${missing.join(', ')}.`);
-  const pass = !invalid && !failed.length && !missing.length;
+  const pass = !error && !invalid && !failed.length && !missing.length;
   if (pass) lines.push(`Every phase held ${FLOOR} fps or more.`);
   return { pass, failed: failed.map((r) => ({ phase: r.phase, fps: r.fps })), missing, lines };
 }
 
-async function finish() {
-  const P = window.__probe;
+// Cuts, shows and sends whatever the probe holds: at the end of the run, after
+// an early click, or after a step failed (`error`).
+async function finish(error = null) {
+  const P = window.__probe || {};
   const end = now();
+  if (tClick == null) tClick = end;
   const sc = window.__scene || {};
+  const arr = (a) => (Array.isArray(a) ? a.slice() : []);
   // Copies, so nothing that happens after the run (the Copy click) reaches them.
   const raw = {
-    frames: { t: P.t.slice(), dt: P.dt.slice(), js: P.js.slice(), draws: P.draws.slice(), vp: P.vp.slice(), cb: P.cb.slice(), mn: P.mn.slice() },
-    levels: P.levels.slice(), programs: P.programs.slice(), rb: P.rb.slice(), log: P.log.slice(),
-    vis: P.vis.slice(), input: P.input.slice(), secure: P.secure, maxSamples: P.maxSamples, hooked: P.hooked,
+    frames: { t: arr(P.t), dt: arr(P.dt), js: arr(P.js), draws: arr(P.draws), vp: arr(P.vp), cb: arr(P.cb), mn: arr(P.mn) },
+    levels: arr(P.levels), programs: arr(P.programs), rb: arr(P.rb), log: arr(P.log),
+    vis: arr(P.vis), input: arr(P.input), secure: P.secure, maxSamples: P.maxSamples, hooked: P.hooked,
     tClick, end,
   };
   const { rows, levelSteps } = cutPhases(raw, { phases: MUST });
   const flags = runFlags(raw, rows);
-  const invalid = invalidReason(flags);
+  const invalid = invalidReason(flags, early);
   const m = machine(P);
-  const v = verdictLines(rows, flags, invalid, m);
+  const v = verdictLines(rows, flags, invalid, m, error);
   result = {
     kit: 1, when: new Date().toISOString(), userAgent: navigator.userAgent, machine: m,
-    ...raw, steps, rows, levelSteps, flags, load: plain(sc.load), verdict: v, invalid, capped: !!flags.capped,
+    ...raw, steps, early, error, rows, levelSteps, flags, load: plain(sc.load), verdict: v, invalid, capped: !!flags.capped,
   };
   resultJson = JSON.stringify(result);
 
@@ -314,28 +337,46 @@ async function finish() {
   const levelLine = `Load level: start ${levelSteps.length ? levelSteps[0].level : 'n/a'}; steps: ${later.length
     ? later.map((x) => `${x.level} at ${x.sinceClickSec.toFixed(1)} s`).join(', ') : 'none'}`;
 
-  let sent = false;
+  let sent = false, verdictShown = v.lines;
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const to = ctl ? setTimeout(() => ctl.abort(), 60000) : null;
   try {
-    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-    const to = ctl ? setTimeout(() => ctl.abort(), 60000) : null;
+    const meta = document.querySelector('meta[name="m1-token"]');
     const r = await fetch('/__m1/result', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: resultJson, signal: ctl ? ctl.signal : undefined,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-M1-Token': meta ? meta.getAttribute('content') : '' },
+      body: resultJson,
+      signal: ctl ? ctl.signal : undefined,
     });
-    if (to) clearTimeout(to);
     const answer = await r.json();
     sent = !!(r.ok && answer && answer.ok);
-    if (sent) result.saved = answer.file;
-  } catch (e) { sent = false; }
+    if (sent) {
+      result.saved = answer.file;
+      // The Mac's own wording, from the numbers it cut itself.
+      if (answer.verdict && Array.isArray(answer.verdict.lines)) verdictShown = answer.verdict.lines.map(String);
+    }
+  } catch (e) {
+    sent = false;
+  } finally {
+    if (to) clearTimeout(to);
+  }
 
-  const lines = [...phaseLines, levelLine, ...v.lines,
-    sent ? 'Done. Results sent to the Mac that serves this page.' : 'Done. Could not send the results.'];
-  setState(invalid ? 'invalid' : 'done', lines);
+  const lines = error
+    ? [...phaseLines, levelLine, ...verdictShown,
+      sent ? 'Results sent to the Mac that serves this page.' : 'Could not send the results.', 'Reload the page to run again.']
+    : [...phaseLines, levelLine, ...verdictShown,
+      sent ? 'Done. Results sent to the Mac that serves this page.' : 'Done. Could not send the results.'];
+  setState(error ? 'error' : invalid ? 'invalid' : 'done', lines);
   if (!sent) offerCopy();
 }
 
 begin().catch((e) => {
-  const reason = e && e.message ? e.message : String(e);
   if (result) return;
+  const reason = e && e.message ? e.message : String(e);
+  return finish(reason);
+}).catch((e) => {
+  // Even cutting the phases failed: show the reason and offer what there is.
+  const reason = e && e.message ? e.message : String(e);
   result = { kit: 1, error: reason, steps, tClick };
   resultJson = JSON.stringify(result);
   setState('error', [`Stopped: ${reason}.`, 'Reload the page to run again.']);

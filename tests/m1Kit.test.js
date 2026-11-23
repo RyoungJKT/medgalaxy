@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { resolve, sep } from 'node:path';
+import { resolve, sep, join } from 'node:path';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import {
-  injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, MUST, testerSteps, verdictLines,
+  injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, MUST, FLOOR, testerSteps, verdictLines,
+  invalidReason, clean, EARLY_CLICK,
 } from '../tools/m1/kit-lib.mjs';
 import { BASE_PHASES } from '../tools/lib/perf-phases.mjs';
 
@@ -54,6 +57,17 @@ describe('injectProbe', () => {
   it('refuses html with no head', () => {
     expect(() => injectProbe('<html><body></body></html>', PROBE)).toThrow();
   });
+  it('puts the token in a meta tag, once, before the overlay module', () => {
+    const tok = 'a'.repeat(32);
+    const out = injectProbe(HTML, PROBE, tok);
+    const meta = `<meta name="m1-token" content="${tok}">`;
+    expect(count(out, meta)).toBe(1);
+    expect(out.indexOf(meta)).toBeLessThan(out.indexOf('/__m1/overlay.mjs'));
+    expect(injectProbe(out, PROBE, tok)).toBe(out);
+  });
+  it('refuses a token that is not hex', () => {
+    expect(() => injectProbe(HTML, PROBE, '"><script>')).toThrow();
+  });
 });
 
 describe('browserOf', () => {
@@ -102,6 +116,36 @@ describe('safePath', () => {
   it('a path that is a sibling folder with the same prefix is outside', () => {
     expect(safePath(root, '/../dist2/a.js')).toBeNull();
   });
+  it('a symbolic link that points out of the root is refused, one inside is kept', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'm1kit-'));
+    try {
+      const r = join(tmp, 'dist');
+      mkdirSync(join(r, 'assets'), { recursive: true });
+      writeFileSync(join(tmp, 'secret.txt'), 'secret');
+      writeFileSync(join(r, 'assets', 'a.js'), 'a');
+      symlinkSync(join(tmp, 'secret.txt'), join(r, 'leak.txt'));
+      symlinkSync(tmp, join(r, 'up'));
+      symlinkSync(join(r, 'assets', 'a.js'), join(r, 'inside.js'));
+      expect(safePath(r, '/leak.txt')).toBeNull();
+      expect(safePath(r, '/up/secret.txt')).toBeNull();
+      expect(safePath(r, '/inside.js')).toBe(join(resolve(r), 'inside.js'));
+      expect(safePath(r, '/assets/a.js')).toBe(join(resolve(r), 'assets', 'a.js'));
+      expect(realpathSync(safePath(r, '/inside.js'))).toBe(realpathSync(join(r, 'assets', 'a.js')));
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  });
+});
+
+describe('clean', () => {
+  it('strips control characters, cuts to the limit and takes any value', () => {
+    const osc52 = 'Apple\x1b]52;c;ZWNobyBoaQ==\x07 GPU';
+    expect(clean(osc52)).toBe('Apple]52;c;ZWNobyBoaQ== GPU');
+    expect(clean('a\nb\r\tc\x9b')).toBe('abc');
+    expect(clean('x'.repeat(5000))).toHaveLength(200);
+    expect(clean('x'.repeat(5000), 10)).toBe('xxxxxxxxxx');
+    expect(clean(8)).toBe('8');
+    expect(clean(null)).toBe('');
+    expect(clean(undefined)).toBe('');
+  });
 });
 
 describe('lanAddresses and altNames', () => {
@@ -143,6 +187,7 @@ describe('testerSteps', () => {
     expect(text).toContain('https://192.168.1.5:5443/?fps=1&film=1');
     expect(text).toContain('On the M1 MacBook:');
     expect(text).toContain('5. Do the same in Safari.');
+    expect(text).toContain('3. Make the window fill the screen. Wait until the small panel at the top left says Ready, then click the title once.');
     expect(text).toContain('search for "MedGalaxy M1 kit"');
   });
   it('holds no em dash and no section sign', () => {
@@ -176,9 +221,52 @@ describe('verdictLines', () => {
     expect(text).toContain('beat1 50.0');
     expect(text).toContain('minute');
   });
+  it('an early click makes the run invalid with its own reason', () => {
+    expect(invalidReason({ hiddenMs: 0, inputs: 0 }, true)).toBe(EARLY_CLICK);
+    expect(EARLY_CLICK).toBe('the title was clicked before the panel said Ready');
+    expect(invalidReason({ hiddenMs: 0, inputs: 0 }, false)).toBeNull();
+    expect(invalidReason({ hiddenMs: 2500, inputs: 1 }, false)).toBe('the window was hidden for 2.5 seconds; the mouse or keyboard was used during the run');
+  });
+  it('a run that ended with an error does not pass and says so', () => {
+    const v = verdictLines({ rows, flags: { capped: false }, invalid: null, error: 'the end of the tour did not happen within 240 s' });
+    expect(v.pass).toBe(false);
+    expect(v.lines[0]).toBe('The run ended with an error: the end of the tour did not happen within 240 s.');
+  });
   it('an invalid run does not pass', () => {
     const v = verdictLines({ rows, flags: { capped: false }, invalid: 'the mouse or keyboard was used during the run' });
     expect(v.pass).toBe(false);
     expect(v.lines[0]).toContain('the mouse or keyboard was used during the run');
   });
+});
+
+// The overlay keeps its own copy of the wording (the page cannot load
+// kit-lib.mjs); both copies must give the same lines and pass flag.
+describe('the overlay copy of the verdict wording', () => {
+  const src = readFileSync(resolve(__dirname, '../tools/m1/overlay.mjs'), 'utf8');
+  const a = src.indexOf('function invalidReason');
+  const b = src.indexOf('async function finish');
+  const page = new Function('MUST', 'FLOOR', `${src.slice(a, b)}; return { invalidReason, verdictLines };`)(MUST, FLOOR);
+  const rows = MUST.map((phase) => ({ phase, frames: 100, fps: 60 }));
+  const slow = rows.map((r) => (r.phase === 'beat1' ? { ...r, fps: 50.04 } : r));
+  const missing = rows.map((r) => (r.phase === 'minute' ? { ...r, frames: 0, fps: NaN } : r));
+  const cases = {
+    pass: { rows, flags: { hiddenMs: 0, inputs: 0, capped: false, refreshHz: 60 } },
+    capped: { rows, flags: { hiddenMs: 0, inputs: 0, capped: true, refreshHz: 30 } },
+    'reduced motion and the phone tier': { rows, flags: { hiddenMs: 0, inputs: 0, capped: false }, reducedMotion: true, tier: 'LOW' },
+    slow: { rows: slow, flags: { hiddenMs: 0, inputs: 0, capped: false } },
+    missing: { rows: missing, flags: { hiddenMs: 0, inputs: 0, capped: false } },
+    invalid: { rows, flags: { hiddenMs: 4000, inputs: 2, capped: false } },
+    early: { rows, flags: { hiddenMs: 0, inputs: 0, capped: false }, early: true },
+    error: { rows: missing, flags: { hiddenMs: 0, inputs: 0, capped: false }, error: 'One minute starting did not happen within 10 s' },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    it(`gives the same lines: ${name}`, () => {
+      const invalid = invalidReason(c.flags, !!c.early);
+      expect(page.invalidReason(c.flags, !!c.early)).toBe(invalid);
+      const lib = verdictLines({ rows: c.rows, flags: c.flags, invalid, reducedMotion: !!c.reducedMotion, tier: c.tier, error: c.error || null });
+      const pg = page.verdictLines(c.rows, c.flags, invalid, { reducedMotion: !!c.reducedMotion, tier: c.tier }, c.error || null);
+      expect(pg.lines).toEqual(lib.lines);
+      expect(pg.pass).toBe(lib.pass);
+    });
+  }
 });
