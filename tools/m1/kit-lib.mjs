@@ -9,6 +9,25 @@ import { BASE_PHASES } from '../lib/perf-phases.mjs';
 // Every phase the M1 run must give frames for.
 export const MUST = [...BASE_PHASES, 'selected', 'deaths', 'minute', 'edge'];
 
+// The measured run's steps, in order (tools/m1/overlay.mjs keeps its own
+// copy, ALL_STEPS, since the page cannot load this file; a test keeps the two
+// the same), and the step times a saved result keeps: the wait, the ready,
+// each step and the end.
+export const RUN_STEPS = ['film', 'home', 'tour', 'selected', 'deaths', 'minute', 'edge'];
+export const SAVED_STEPS = ['wait', 'ready', ...RUN_STEPS, 'done'];
+
+// Why an upload's frames.sk (which cinematic story each frame belongs to) is
+// refused, or null. Absent is an older page; otherwise an array as long as
+// the frames, each entry null, 'minute' or 'edge'.
+export function storyKindsProblem(sk, frames) {
+  if (sk === undefined) return null;
+  if (!Array.isArray(sk) || sk.length !== frames) return 'frames.sk must be an array as long as frames.t';
+  for (let i = 0; i < sk.length; i++) {
+    if (!(i in sk) || !(sk[i] === null || sk[i] === 'minute' || sk[i] === 'edge')) return 'frames.sk must be null, minute or edge';
+  }
+  return null;
+}
+
 export const FLOOR = 55;
 const PROBE_MARK = 'data-m1-probe';
 const OVERLAY_TAG = '<script type="module" src="/__m1/overlay.mjs"></script>';

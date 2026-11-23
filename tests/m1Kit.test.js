@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, realp
 import { tmpdir } from 'node:os';
 import {
   injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, MUST, FLOOR, testerSteps, verdictLines,
-  invalidReason, clean, EARLY_CLICK,
+  invalidReason, clean, EARLY_CLICK, RUN_STEPS, SAVED_STEPS, storyKindsProblem,
 } from '../tools/m1/kit-lib.mjs';
 import { BASE_PHASES } from '../tools/lib/perf-phases.mjs';
 
@@ -277,4 +277,47 @@ describe('the overlay copy of the verdict wording', () => {
       expect(pg.pass).toBe(lib.pass);
     });
   }
+});
+
+// The run's steps: one list in kit-lib, the overlay's own copy (the page
+// cannot load kit-lib) the same, and the step times the server saves read
+// from it, the edge's beside the minute's.
+describe('the run steps', () => {
+  const src = readFileSync(resolve(__dirname, '../tools/m1/overlay.mjs'), 'utf8');
+  it('kit-lib and the overlay list the same steps, edge after minute', () => {
+    const m = /const ALL_STEPS = \[([^\]]*)\];/.exec(src);
+    expect(m[1].split(',').map((x) => x.trim().replace(/'/g, ''))).toEqual(RUN_STEPS);
+    expect(RUN_STEPS.slice(-2)).toEqual(['minute', 'edge']);
+  });
+  it('the saved step times are the wait, the ready, every run step and the end', () => {
+    expect(SAVED_STEPS).toEqual(['wait', 'ready', ...RUN_STEPS, 'done']);
+  });
+  it('the server reads the saved step names from kit-lib, not a list of its own', () => {
+    const kit = readFileSync(resolve(__dirname, '../tools/m1-kit.mjs'), 'utf8');
+    const body = kit.slice(kit.indexOf('function stepsOf'), kit.indexOf('function loadOf'));
+    expect(body).toContain('SAVED_STEPS');
+    expect(body).not.toMatch(/'minute'/);
+  });
+});
+
+// frames.sk (which story a frame belongs to), checked as frames.mn is.
+describe('storyKindsProblem', () => {
+  it('accepts no sk (an older page) and an array of null, minute and edge as long as the frames', () => {
+    expect(storyKindsProblem(undefined, 3)).toBeNull();
+    expect(storyKindsProblem([null, 'minute', 'edge'], 3)).toBeNull();
+    expect(storyKindsProblem([], 0)).toBeNull();
+  });
+  it('refuses anything else with a message in the form of the mn refusal', () => {
+    expect(storyKindsProblem(null, 2)).toBe('frames.sk must be an array as long as frames.t');
+    expect(storyKindsProblem('edge', 2)).toBe('frames.sk must be an array as long as frames.t');
+    expect(storyKindsProblem([null], 2)).toBe('frames.sk must be an array as long as frames.t');
+    expect(storyKindsProblem([null, 'tour'], 2)).toBe('frames.sk must be null, minute or edge');
+    expect(storyKindsProblem([true, null], 2)).toBe('frames.sk must be null, minute or edge');
+    expect(storyKindsProblem([null, undefined], 2)).toBe('frames.sk must be null, minute or edge');
+  });
+  it('is what the server checks the upload with', () => {
+    const kit = readFileSync(resolve(__dirname, '../tools/m1-kit.mjs'), 'utf8');
+    const body = kit.slice(kit.indexOf('function checkRaw'), kit.indexOf('function stepsOf'));
+    expect(body).toContain('storyKindsProblem(F.sk, F.t.length)');
+  });
 });

@@ -32,6 +32,7 @@ import { PROBE } from './lib/perf-probe.mjs';
 import { cutPhases, runFlags, tableText, tableMarkdown } from './lib/perf-phases.mjs';
 import {
   MUST, injectProbe, browserOf, resultName, safePath, lanAddresses, altNames, testerSteps, invalidReason, verdictLines, clean,
+  SAVED_STEPS, storyKindsProblem,
 } from './m1/kit-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -189,6 +190,8 @@ function checkRaw(b) {
   if (!F.vp.every(isPair)) return 'frames.vp must be [w, h] pairs';
   if (!F.cb.every((p) => p === null || isPair(p))) return 'frames.cb must be [w, h] pairs or null';
   if (!F.mn.every((x) => typeof x === 'boolean')) return 'frames.mn must be true or false';
+  const sk = storyKindsProblem(F.sk, F.t.length);
+  if (sk) return sk;
   if (!Array.isArray(b.log) || !b.log.every((e) => Array.isArray(e) && typeof e[0] === 'number' && typeof e[1] === 'string')) return 'log must be an array of [time, key, value]';
   if (typeof b.tClick !== 'number' || !Number.isFinite(b.tClick)) return 'tClick must be a number';
   if (typeof b.end !== 'number' || !Number.isFinite(b.end)) return 'end must be a number';
@@ -204,7 +207,7 @@ function checkRaw(b) {
 function stepsOf(st) {
   if (!st || typeof st !== 'object') return null;
   const out = {};
-  for (const k of ['wait', 'ready', 'film', 'home', 'tour', 'selected', 'deaths', 'minute', 'done']) if (num(st[k]) !== null) out[k] = st[k];
+  for (const k of SAVED_STEPS) if (num(st[k]) !== null) out[k] = st[k];
   return out;
 }
 function loadOf(l) {
