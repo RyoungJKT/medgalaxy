@@ -146,7 +146,14 @@ export const sceneRefs = {
   // indices always named when they fit; `cap` (phone: `capPhone`) how many
   // further names may show, the spheres drawn largest this frame first. A
   // sphere whose flash or spark is above 0.2 is named beyond the cap. No name
-  // touches the caption or the clock (labelLayout.js storyLabelPlan).
+  // touches the caption or the clock, and no name but the subject's shows
+  // when its sphere is outside the frame (labelLayout.js storyLabelPlan).
+  // The disc rule: a live or further name that would lie on another sphere
+  // is dropped (it would read as that sphere's name). A pinned name is never
+  // dropped for that: it moves below its own sphere when that place is clear,
+  // else keeps its usual place on the other sphere. A pinned name on a name
+  // already placed also tries below its sphere, and is dropped if that is not
+  // clear; on the caption or the clock it is dropped.
   storyLabels: null,
   // null, or Float32Array(count * 3): added to every sphere's position while
   // set (DiseaseNodes, before the matrix and the node frame, so the rings and

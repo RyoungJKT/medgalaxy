@@ -139,9 +139,9 @@ export default function NodeLabels() {
     const discPool = [];
     for (let i = 0; i < n; i++) discPool.push({ i, x: 0, y: 0, r: 0 });
     const discs = [];
-    const plan = { subject: -1, pinned: live, cap: 0, live, radii: rA, boxes, keepOut: [], limits: { top: 0, bottom: 0 }, out: planOut, discs };
+    const plan = { subject: -1, pinned: NO_PINS, cap: 0, live, radii: rA, boxes, keepOut: [], limits: { top: 0, bottom: 0 }, out: planOut, discs, frame: null };
     const pool = [];
-    for (let i = 0; i < n; i++) pool.push({ i, x: 0, top: 0, w: 0, h: 0, pri: 0, pinned: false });
+    for (let i = 0; i < n; i++) pool.push({ i, x: 0, top: 0, w: 0, h: 0, pri: 0, pinned: false, ax: 0, ay: 0, below: 0 });
     const cands = [];
     const byPriority = (a, b) => b.pri - a.pri;
 
@@ -150,6 +150,7 @@ export default function NodeLabels() {
     // height are read below, and getBoundingClientRect in a 60 fps loop is a
     // forced layout on every frame.
     const rc = { width: 0, height: 0 };
+    plan.frame = rc;
     let measured = null;
     let ro = null;
     const measure = () => {
@@ -213,6 +214,10 @@ export default function NodeLabels() {
       }
     };
     const captionKey = (c) => (c ? (c.lines || []).join('\n') + '\n' + (c.data || '') : '');
+    // The tally's width in digits: the clock block widens when a count gains
+    // a digit, so it is measured again then (rare), not on every tick.
+    const digits = (v) => { let d = 1; let x = Math.abs(Math.floor(Number(v) || 0)); while (x >= 10) { x = Math.floor(x / 10); d += 1; } return d; };
+    const tallyLen = (t) => (t ? digits(t.deaths) + digits(t.papers) : 0);
     const unsubMinute = useMinute.subscribe((st, prev) => {
       if (st.active !== prev.active) {
         // A new story: nothing measured yet, so the shade's band and the top
@@ -223,10 +228,13 @@ export default function NodeLabels() {
         if (st.active) { soon('cap'); soon('clock'); }
       }
       if (!st.active) return;
-      if (captionKey(st.caption) !== captionKey(prev.caption)) soon('cap');
+      // Keys are built only when the caption object itself changed (the store
+      // writes on every tally tick).
+      if (st.caption !== prev.caption && captionKey(st.caption) !== captionKey(prev.caption)) soon('cap');
       const pk = st.paper ? st.paper.k : null;
       const ppk = prev.paper ? prev.paper.k : null;
       if (pk !== ppk) soon('clock');
+      else if (st.tally !== prev.tally && tallyLen(st.tally) !== tallyLen(prev.tally)) soon('clock');
     });
     const onResizeKeep = () => {
       if (!useMinute.getState().active) return;
@@ -593,9 +601,6 @@ export default function NodeLabels() {
         }
         const role = i === subject ? 2 : pinMark[i] ? 1 : 0;
         if (screenR < 0.3 && role === 0) continue;
-        // A name whose sphere is out of the frame would point at nothing: only
-        // the subject's is kept (clamped in, below).
-        if (role !== 2 && (sxRaw < 0 || sxRaw > rc.width || sy < 0 || sy > rc.height)) continue;
 
         const fs = role === 2 ? STORY_FS.subject[k] : role === 1 ? STORY_FS.pinned[k] : STORY_FS.rest[k];
         const gfs = role === 2 ? STORY_FS.gloss[k] : 0;
@@ -617,6 +622,12 @@ export default function NodeLabels() {
 
         const c = pool[i];
         c.x = sx; c.top = top; c.w = w; c.h = h;
+        // The sphere's centre (the planner drops a name whose sphere is out
+        // of the frame, the subject's excepted) and the top of the name's
+        // place below its sphere (where a pinned name goes when its usual
+        // place lies on another sphere).
+        c.ax = sxRaw; c.ay = sy;
+        c.below = sy + Math.max(screenR * 1.1, 3) + BLOCK_GAP;
         boxes[i] = c;
         rA[i] = screenR;
         fsA[i] = fs;

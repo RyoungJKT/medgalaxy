@@ -267,45 +267,107 @@ function hitsAny(box, rects) {
 // Reused between calls: which indices this call has already considered.
 let seen = new Uint8Array(0);
 
-// Place index i unless it was considered already, has no box, or touches a
-// keep-out rectangle or a name placed before it. Marks it considered.
-function placeClear(i, boxes, keepOut, res, discs) {
+function hitsDisc(b, i, discs) {
+  if (!discs) return false;
+  for (let k = 0; k < discs.length; k++) {
+    const d = discs[k];
+    if (d.i !== i && rectHitsDisc(b, d)) return true;
+  }
+  return false;
+}
+
+function hitsPlaced(b, boxes, res) {
+  for (let k = 0; k < res.length; k++) if (rectsOverlap(b, boxes[res[k]])) return true;
+  return false;
+}
+
+// Is the sphere of box b outside the frame? Only when a frame is given and
+// the box carries its sphere's centre (ax, ay).
+function offFrame(b, frame) {
+  return !!frame && b.ax != null && b.ay != null &&
+    (b.ax < 0 || b.ax > frame.width || b.ay < 0 || b.ay > frame.height);
+}
+
+// Place index i unless it was considered already, has no box, its sphere is
+// out of the frame, or it touches a keep-out rectangle or a name placed
+// before it. A further name (pin false) is also dropped on another sphere's
+// disc. A pinned name on another sphere's disc or on an earlier name is tried
+// below its own sphere (`below`) first; failing that it keeps its usual place
+// on the disc, or is dropped on the name. Marks it considered; may move a
+// pinned box's `top`.
+function placeClear(i, boxes, keepOut, res, discs, frame, pin, lo, hi) {
   if (i < 0 || i >= boxes.length || seen[i]) return;
   seen[i] = 1;
   const b = boxes[i];
-  if (!b || hitsAny(b, keepOut)) return;
-  if (discs) {
-    for (let k = 0; k < discs.length; k++) {
-      const d = discs[k];
-      if (d.i !== i && rectHitsDisc(b, d)) return;
-    }
+  if (!b || offFrame(b, frame) || hitsAny(b, keepOut)) return;
+  const onName = hitsPlaced(b, boxes, res);
+  if (!pin) {
+    if (onName || hitsDisc(b, i, discs)) return;
+    res.push(i);
+    return;
   }
-  for (let k = 0; k < res.length; k++) if (rectsOverlap(b, boxes[res[k]])) return;
+  // A pinned name: when its usual place is on a name already placed or on
+  // another sphere, below its own sphere is tried. Below is taken when it is
+  // clear of the caption, the clock, the names placed and the other spheres;
+  // a name that would otherwise be dropped (its usual place is on a name)
+  // also takes it when it is clear of all but the spheres. Failing that, a
+  // name on a sphere keeps its usual place and a name on a name is dropped.
+  if (onName || hitsDisc(b, i, discs)) {
+    const below = b.below;
+    let moved = false;
+    if (below != null && below === below && below >= lo && below + b.h <= hi) {
+      const from = b.top;
+      b.top = below;
+      moved = !(hitsAny(b, keepOut) || hitsPlaced(b, boxes, res)) && (onName || !hitsDisc(b, i, discs));
+      if (!moved) b.top = from;
+    }
+    if (!moved && onName) return;
+  }
   res.push(i);
 }
 
 /**
  * Which names a cinematic story shows this frame, in priority order: the
  * subject, the pinned, the live (a flash or a spark above 0.2 this frame),
- * then the rest by the radius drawn this frame, at most `cap` of those. A box
- * that touches a keep-out rectangle or a box placed before it is dropped, and
- * so is any but the subject's that lies on another sphere's disc (`discs`, the
- * spheres drawn large enough to hide a name: a name on another sphere reads as
- * that sphere's). The
- * subject alone is first moved to the nearest clear place (above or below the
- * rectangle it touches, inside `limits`) and dropped only if none is left; its
- * box is moved in place, so the caller draws it where it was placed.
+ * then the rest by the radius drawn this frame, at most `cap` of those.
+ *
+ * Rules, in order:
+ * - Any name but the subject's is dropped when its own sphere is outside the
+ *   frame (`frame`, with the sphere's centre `ax, ay` on the box).
+ * - The subject's box, when it touches a keep-out rectangle (the caption or
+ *   the clock), is moved to the nearest clear place above or below that
+ *   rectangle inside `limits`, and dropped only if none is left.
+ * - Every other box that touches a keep-out rectangle is dropped, and so is
+ *   one that touches a name placed before it (a pinned name first tries the
+ *   place below its own sphere, as below).
+ * - The disc rule: a live or further name that lies on another sphere's disc
+ *   (`discs`, the spheres drawn large enough to hide a name; a name on another
+ *   sphere reads as that sphere's) is dropped. A pinned name is never dropped
+ *   for that: it is first tried below its own sphere (the box's `below`, its
+ *   top there), taken when that place is inside `limits` and clear of the
+ *   keep-out rectangles, the names already placed and the other discs;
+ *   otherwise it keeps its usual place on the disc. A pinned name whose usual
+ *   place is on a name already placed tries the same place below, and takes
+ *   it even on another disc (being named beats being dropped); if it is not
+ *   clear of the keep-out rectangles and the names, the pinned name is dropped.
+ *
+ * Not pure in two respects: it writes `top` of the subject's box and of a
+ * pinned box it moves below its sphere (so the caller draws each name where
+ * it was placed), and it reuses a module-level Uint8Array between calls. It
+ * fills `out` (when given) in place and returns it; nothing else is written.
  *
  * @param {{subject:number, pinned:number[], cap:number, live:number[],
- *   radii:ArrayLike<number>, boxes:Array<{x:number, top:number, w:number, h:number}|null>,
+ *   radii:ArrayLike<number>,
+ *   boxes:Array<{x:number, top:number, w:number, h:number, ax?:number, ay?:number, below?:number}|null>,
  *   keepOut:Array<{x:number, top:number, w:number, h:number}>,
  *   limits?:{top:number, bottom:number}, out?:number[],
- *   discs?:Array<{i:number, x:number, y:number, r:number}>}} p
- *   boxes[i] null: index i has no name this frame (off screen, not shown).
+ *   discs?:Array<{i:number, x:number, y:number, r:number}>,
+ *   frame?:{width:number, height:number}}} p
+ *   boxes[i] null: index i has no name this frame (behind the camera, not shown).
  *   out: an array to fill in place (no allocation), returned.
  * @returns {number[]}
  */
-export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepOut, limits, out, discs }) {
+export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepOut, limits, out, discs, frame }) {
   const res = out || [];
   res.length = 0;
   const n = boxes.length;
@@ -339,9 +401,9 @@ export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepO
       }
     }
   }
-  // Everyone else: dropped on a keep-out rectangle or an earlier name.
-  for (let k = 0; k < pinned.length; k++) placeClear(pinned[k], boxes, keepOut, res, discs);
-  for (let k = 0; k < live.length; k++) placeClear(live[k], boxes, keepOut, res, discs);
+  // Everyone else.
+  for (let k = 0; k < pinned.length; k++) placeClear(pinned[k], boxes, keepOut, res, discs, frame, true, lo, hi);
+  for (let k = 0; k < live.length; k++) placeClear(live[k], boxes, keepOut, res, discs, frame, false, lo, hi);
   // The rest by radius, biggest first, until `cap` more are placed. A scan
   // for the largest not yet seen, so nothing is sorted or allocated.
   let budget = cap > 0 ? cap : 0;
@@ -355,7 +417,7 @@ export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepO
     }
     if (pick < 0) break;
     const before = res.length;
-    placeClear(pick, boxes, keepOut, res, discs);
+    placeClear(pick, boxes, keepOut, res, discs, frame, false, lo, hi);
     if (res.length > before) budget -= 1;
   }
   return res;

@@ -134,7 +134,11 @@ describe('storyLabelPlan', () => {
     });
     f.boxes[0] = B(720, 400, 20, 16);
     const out = storyLabelPlan({ subject: 0, pinned: [], cap: 0, live: [], ...f, keepOut, limits: { top: 0, bottom: 900 } });
-    if (out.length) for (const k of keepOut) expect(rectsOverlap(f.boxes[0], k)).toBe(false);
+    // Above the caption is the clock and above the clock is off the frame, so
+    // the only clear place is under the caption.
+    expect(out).toEqual([0]);
+    expect(f.boxes[0].top).toBeCloseTo(keepOut[0].top + keepOut[0].h, 6);
+    for (const k of keepOut) expect(rectsOverlap(f.boxes[0], k)).toBe(false);
   });
 
   it('skips indices with no box (off screen) and does not count them', () => {
@@ -175,19 +179,101 @@ describe('storyLabelPlan', () => {
     expect(out.length).toBeLessThanOrEqual(1 + 3 + 2 + 8);
   });
 
-  it("drops a name that lies on another sphere's disc, but never the subject's", () => {
+  it("drops a further or live name that lies on another sphere's disc, but never the subject's", () => {
     const f = field(3);
     // Sphere 0 is drawn large at (400, 400); 1's name falls on it, 2's is clear.
     f.boxes[0] = B(400, 300, 12, 16);
     f.boxes[1] = B(420, 380);
     f.boxes[2] = B(900, 380);
     const discs = [{ i: 0, x: 400, y: 400, r: 80 }, { i: 2, x: 900, y: 480, r: 60 }];
-    expect(storyLabelPlan({ subject: -1, pinned: [1], cap: 5, live: [], ...f, keepOut: [], discs })).toEqual([0, 2]);
+    expect(storyLabelPlan({ subject: -1, pinned: [], cap: 5, live: [], ...f, keepOut: [], discs })).toEqual([0, 2]);
+    expect(storyLabelPlan({ subject: -1, pinned: [], cap: 5, live: [1], ...f, keepOut: [], discs })).toEqual([0, 2]);
     // The subject keeps its name even on another disc.
     const g = field(2);
     g.boxes[0] = B(400, 300);
     g.boxes[1] = B(420, 380);
     expect(storyLabelPlan({ subject: 1, pinned: [], cap: 5, live: [], ...g, keepOut: [], discs: [{ i: 0, x: 400, y: 400, r: 80 }] })).toEqual([1, 0]);
+  });
+
+  describe('a pinned name on another sphere', () => {
+    // Sphere 0 drawn large at (400, 400), r 80. Pinned 1's usual place
+    // (top 380) is on it; its own sphere is small, and below it is top 520.
+    const setup = () => {
+      const f = field(3);
+      f.boxes[0] = B(400, 300, 12, 16);
+      f.boxes[1] = { ...B(440, 380), below: 520 };
+      const discs = [{ i: 0, x: 400, y: 400, r: 80 }];
+      return { f, discs };
+    };
+
+    it('is moved below its own sphere when that place is clear', () => {
+      const { f, discs } = setup();
+      const out = storyLabelPlan({ subject: -1, pinned: [1], cap: 5, live: [], ...f, keepOut: [], discs });
+      expect(out).toEqual([1, 0]);
+      expect(f.boxes[1].top).toBe(520);
+    });
+
+    it('keeps its usual place on the disc when below is not free', () => {
+      const { f, discs } = setup();
+      // Below is taken by the subject's name (2), placed first.
+      f.boxes[2] = B(440, 515, 20, 16);
+      const out = storyLabelPlan({ subject: 2, pinned: [1], cap: 5, live: [], ...f, keepOut: [], discs });
+      expect(out).toEqual([2, 1, 0]);
+      expect(f.boxes[1].top).toBe(380);
+      // Below is the caption.
+      const g = setup();
+      const keepOut = storyKeepOut({ width: 1440, height: 900, captionRect: { left: 300, top: 510, width: 400, height: 100 }, clockRect: null });
+      expect(storyLabelPlan({ subject: -1, pinned: [1], cap: 0, live: [], ...g.f, keepOut, discs: g.discs })).toEqual([1]);
+      expect(g.f.boxes[1].top).toBe(380);
+      // Below is outside the limits.
+      const h = setup();
+      expect(storyLabelPlan({ subject: -1, pinned: [1], cap: 0, live: [], ...h.f, keepOut: [], discs: h.discs, limits: { top: 0, bottom: 530 } })).toEqual([1]);
+      expect(h.f.boxes[1].top).toBe(380);
+    });
+
+    it('on a name already placed, moves below its own sphere when that is clear', () => {
+      const f = field(3);
+      f.boxes[2] = B(440, 382, 20, 16);            // the subject's name, on 1's usual place
+      f.boxes[1] = { ...B(440, 380), below: 520 };
+      const out = storyLabelPlan({ subject: 2, pinned: [1], cap: 0, live: [], ...f, keepOut: [] });
+      expect(out).toEqual([2, 1]);
+      expect(f.boxes[1].top).toBe(520);
+    });
+
+    it('on a name already placed, takes the place below even when that lies on another sphere', () => {
+      const f = field(3);
+      f.boxes[2] = B(440, 382, 20, 16);            // the subject's name, on 1's usual place
+      f.boxes[1] = { ...B(440, 380), below: 520 };
+      const discs = [{ i: 0, x: 440, y: 560, r: 50 }];
+      const out = storyLabelPlan({ subject: 2, pinned: [1], cap: 0, live: [], ...f, keepOut: [], discs });
+      expect(out).toEqual([2, 1]);
+      expect(f.boxes[1].top).toBe(520);
+    });
+
+    it('is still dropped on the caption, on a name already placed, or with its sphere out of the frame', () => {
+      const { f, discs } = setup();
+      const keepOut = storyKeepOut({ width: 1440, height: 900, captionRect: { left: 300, top: 370, width: 400, height: 60 }, clockRect: null });
+      expect(storyLabelPlan({ subject: -1, pinned: [1], cap: 0, live: [], ...f, keepOut, discs })).toEqual([]);
+      const g = setup();
+      g.f.boxes[2] = B(440, 382, 20, 16);
+      // On the subject's name, and below its sphere is out of the limits.
+      expect(storyLabelPlan({ subject: 2, pinned: [1], cap: 0, live: [], ...g.f, keepOut: [], discs: g.discs, limits: { top: 0, bottom: 530 } })).toEqual([2]);
+      const h = setup();
+      h.f.boxes[1].ax = 1500; h.f.boxes[1].ay = 420;
+      expect(storyLabelPlan({ subject: -1, pinned: [1], cap: 0, live: [], ...h.f, keepOut: [], discs: h.discs, frame: { width: 1440, height: 900 } })).toEqual([]);
+    });
+  });
+
+  it('drops any name but the subject\'s whose own sphere is outside the frame', () => {
+    const f = field(4);
+    const frame = { width: 390, height: 844 };
+    f.boxes[0] = { ...B(60, 100), ax: -30, ay: 140 };   // left of the frame
+    f.boxes[1] = { ...B(200, 300), ax: 200, ay: 340 };  // inside
+    f.boxes[2] = { ...B(330, 800), ax: 330, ay: 900 };  // below the frame
+    f.boxes[3] = { ...B(300, 500), ax: 420, ay: 540 };  // the subject, right of the frame
+    expect(storyLabelPlan({ subject: 3, pinned: [2], cap: 5, live: [0], ...f, keepOut: [], frame })).toEqual([3, 1]);
+    // Without a frame, or without a sphere centre, nothing is dropped for it.
+    expect(storyLabelPlan({ subject: 3, pinned: [2], cap: 5, live: [0], ...f, keepOut: [] })).toEqual([3, 2, 0, 1]);
   });
 
   it('fills a given out array in place and returns it', () => {
