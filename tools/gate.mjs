@@ -35,6 +35,7 @@ const BROWSER = [
   ['wave2', 'tools/verify-wave2.mjs'],
   ['wave3', 'tools/verify-wave3.mjs'],
   ['wave4', 'tools/verify-wave4.mjs'],
+  ['wave4-stars', 'tools/verify-wave4.mjs', 'stars'],
   ['dpr', 'tools/verify-dpr.mjs'],
   ['edges', 'tools/verify-edges.mjs'],
   ['look-light', 'tools/verify-look-light.mjs'],

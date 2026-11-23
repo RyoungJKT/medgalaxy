@@ -159,9 +159,39 @@ function candidateSeats(hero, from, spheres, portrait, aspect) {
       if (ang < 1.25 * heroAng + Math.asin(o.r / od)) blockers++;
     }
     const heroH = screenHeight(pos, target, hero.pos, hero.r);
-    const rivals = inFrame(pos, target, spheres, aspect).filter((s) => s.h > RIVAL * heroH).length;
-    out.push({ az, el, pos, target, blockers, rivals });
+    const bruteRivals = inFrame(pos, target, spheres, aspect).filter((s) => s.h > RIVAL * heroH).map((s) => s.i);
+    out.push({ az, el, pos, target, blockers, rivals: bruteRivals.length, bruteRivals });
   }
+  return out;
+}
+
+// The rivals the module's box test counts at a seat and this file's brute
+// force does not, each with whether the difference is a legitimate one.
+// The module bounds a sphere's image by its axis-aligned box and calls it on
+// screen when the box overlaps the frame; the brute force asks whether a
+// sampled point of the disc itself lands in the frame. The two disagree,
+// without a bug in either, in two ways only:
+//   edge: the image straddles a frame edge (the box reaches past a side of
+//     the frame), so a corner of the box is in the frame while the disc
+//     beside it is not; a sphere crossing the camera plane is the same case
+//     for the frustum test, whose side planes are each widened by r;
+//   sample: the disc is in frame and its true height is within 2 percent of
+//     the rival threshold, which 800 sample points can read just under it
+//     (their spacing is about 0.13 rad, so the sampled height runs short by
+//     up to about 1 percent).
+function boxOnlyRivals(pos, target, hero, spheres, aspect, bruteRivals) {
+  const heroBox = screenBox(pos, target, hero.pos, hero.r, aspect).height;
+  const brute = new Set(bruteRivals);
+  const out = [];
+  spheres.forEach((o, i) => {
+    if (brute.has(i)) return;
+    const b = screenBox(pos, target, o.pos, o.rShown ?? o.r, aspect);
+    if (!(b.onScreen && (b.crossing || b.height > RIVAL * heroBox))) return;
+    const half = aspect / 2;
+    const edge = b.crossing || b.box.y[0] < -0.5 || b.box.y[1] > 0.5 || b.box.x[0] < -half || b.box.x[1] > half;
+    const sample = !b.crossing && b.height <= RIVAL * heroBox * 1.02;
+    out.push({ i, legit: edge || sample });
+  });
   return out;
 }
 
@@ -182,12 +212,33 @@ function checkSeat(f, camDist, portrait, { strict = true, label = '' } = {}) {
   for (const i of myRivals) expect(seat.rivals).toContain(i);
   const cands = candidateSeats(f.hero, from, f.spheres, portrait, aspect).filter((c) => c.blockers === 0);
   const fewest = Math.min(...cands.map((c) => c.rivals));
-  if (strict || fewest === 0) {
+  if (strict) {
     expect(seat.rivals).toEqual([]);
     expect(largest).toBeLessThanOrEqual(RIVAL * heroH);
   } else {
-    console.log(`no rival-free seat: ${label} camDist ${camDist} portrait ${portrait}, fewest ${fewest}`);
-    expect(seat.rivals.length).toBe(fewest);
+    // The module picks its seat by its own box count, which is the brute
+    // count plus the box-only rivals (see boxOnlyRivals). Every box-only
+    // rival, at the chosen seat and at the brute force's best seats, must be
+    // a legitimate one; the chosen seat may then have up to the fewest box-
+    // only rivals of a brute-best seat more than the brute fewest, and never
+    // more brute rivals than its box rivals allow.
+    const extra = boxOnlyRivals(seat.pos, seat.target, f.hero, f.spheres, aspect, myRivals);
+    expect(extra.filter((e) => !e.legit).map((e) => e.i)).toEqual([]);
+    const best = cands.filter((c) => c.rivals === fewest);
+    const allowance = Math.min(...best.map((c) => {
+      const e = boxOnlyRivals(c.pos, c.target, f.hero, f.spheres, aspect, c.bruteRivals);
+      expect(e.filter((x) => !x.legit).map((x) => x.i)).toEqual([]);
+      return e.length;
+    }));
+    if (fewest > 0 || allowance > 0) {
+      console.log(`no rival-free seat by both counts: ${label} camDist ${camDist} portrait ${portrait}, fewest ${fewest}, allowance ${allowance}`);
+    }
+    expect(myRivals.length).toBeGreaterThanOrEqual(fewest);
+    expect(seat.rivals.length).toBeLessThanOrEqual(fewest + allowance);
+    if (fewest === 0 && allowance === 0) {
+      expect(seat.rivals).toEqual([]);
+      expect(largest).toBeLessThanOrEqual(RIVAL * heroH);
+    }
   }
   const p = project(seat.pos, seat.target, f.hero.pos);
   expect(Math.abs(p.y - (portrait ? HERO_Y_PORTRAIT : HERO_Y))).toBeLessThan(0.01);
@@ -308,6 +359,15 @@ describe('the seat survives a data refresh', () => {
     const f = field(copy);
     expect(f.hero.r).toBeLessThan(today.hero.r);
     const label = 'deaths halved';
+    checkWayBack(f, DESKTOP, checkSeat(f, DESKTOP, false, { strict: false, label }));
+    checkWayBack(f, PHONE, checkSeat(f, PHONE, true, { strict: false, label }));
+  });
+
+  it('every papers count scaled by 1.07: seats pass', () => {
+    // A weekly refresh moves every count a little; 1.07 moves them all at once.
+    const copy = diseasesData.map((d) => ({ ...d, papers: d.papers * 1.07 }));
+    const f = field(copy);
+    const label = 'papers x1.07';
     checkWayBack(f, DESKTOP, checkSeat(f, DESKTOP, false, { strict: false, label }));
     checkWayBack(f, PHONE, checkSeat(f, PHONE, true, { strict: false, label }));
   });

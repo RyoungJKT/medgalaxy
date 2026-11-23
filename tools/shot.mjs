@@ -12,7 +12,9 @@
 //               title click, through window.__overture.seek(SEC) (the seek
 //               starts the film itself and lands a fly-in still in flight)
 //   home        the settled home view after the opening, +2 s (nothing starts
-//               a tour any more, so there is none to wait for)
+//               a tour any more, so there is none to wait for). A first visit
+//               starts the film and skips it 800 ms later, as a visitor does;
+//               every moment below that starts from home does the same.
 //   deaths      home with the size toggle on mortality, +2 s
 //   select:ID   home, then the disease with this id selected, +2.5 s
 //   deaths-select:ID  home with the size toggle on mortality, +2 s, then the
@@ -186,37 +188,54 @@ try {
       throw new Error(`film not held at ${filmSec} s: __overture.state() reports ${JSON.stringify(st)}`);
     }
   } else {
-    // Home: a returning visitor is there already; otherwise start the film
-    // (the title click) and finish it at once.
-    await page.evaluate(() => {
-      const s = window._store.getState();
-      if (!s.overtureDone && !s.filmStarted) s.startFilm();
-    });
-    await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
-    await page.evaluate(() => {
-      const s = window._store.getState();
-      if (!s.overtureDone) s.finishOverture();
-    });
-    await page.waitForFunction('window._store.getState().overtureDone', { timeout: 20000 });
+    // Home: a returning visitor is there already; otherwise end the film the
+    // way a visitor does: start it (the title click), then skip it 800 ms
+    // later. The skip runs the compressed film, whose pull-back flies the
+    // camera to the rest seat. (finishOverture() does not move the camera: it
+    // left a first visit's still at the fly-in's seat, 1.5 to 2.9 camDist.)
+    const firstVisit = await page.evaluate(() => !window._store.getState().overtureDone);
+    if (firstVisit) {
+      await page.evaluate(() => {
+        const s = window._store.getState();
+        if (!s.filmStarted) s.startFilm();
+      });
+      await page.waitForFunction('window._store.getState().overtureActive || window._store.getState().overtureDone', { timeout: 20000, polling: 50 });
+      await wait(800);
+      await page.evaluate(() => {
+        const s = window._store.getState();
+        if (!s.overtureDone) s.skipOverture();
+      });
+    }
+    await page.waitForFunction('window._store.getState().overtureDone', { timeout: 45000, polling: 100 });
     // Nothing starts a tour after the film any more; a still with one running
     // would not be home.
     await page.waitForFunction(
       'window._store.getState().tmPhase === "idle" && (!window.__scene.tm || (!window.__scene.tm.active && !window.__scene.tm.exit))',
       { timeout: 20000, polling: 100 },
     );
-    // The film's release tween carries the camera to its rest seat; wait for
-    // it to land so the still is the settled view. At rest the camera keeps
-    // turning about the orbit centre (autoRotate), so "landed" is: nothing
-    // but the ambient motion owns the camera, and its distance from the
-    // orbit centre holds.
-    await page.waitForFunction(`(() => {
+    // The camera at rest: nothing but the ambient motion owns it and its
+    // distance from the orbit centre changes by under 0.05 a frame for 30
+    // frames in a row (or 15 s pass). The distance, not the position: at rest
+    // the camera keeps turning about the centre (autoRotate), which moves it
+    // without changing the distance, and the breathing changes the distance
+    // by at most about 0.02 a frame.
+    const rest = await page.evaluate(() => new Promise((res) => {
       const sc = window.__scene;
-      const p = sc.camera.position, t = sc.controls ? sc.controls.target : { x: 0, y: 0, z: 0 };
-      const r = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
-      const prev = window.__shotCamPrev;
-      window.__shotCamPrev = r;
-      return prev != null && sc.cameraOwner === 'ambient' && Math.abs(r - prev) < 0.5;
-    })()`, { timeout: 30000, polling: 250 });
+      let prev = null, run = 0, frames = 0;
+      const t0 = performance.now();
+      const tick = () => {
+        const p = sc.camera.position, t = sc.controls ? sc.controls.target : { x: 0, y: 0, z: 0 };
+        const r = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
+        run = prev != null && sc.cameraOwner === 'ambient' && Math.abs(r - prev) < 0.05 ? run + 1 : 0;
+        prev = r;
+        frames++;
+        if (run >= 30) res({ ok: true, frames });
+        else if (performance.now() - t0 > 15000) res({ ok: false, frames });
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
+    if (!rest.ok) console.log(`camera not at rest after 15 s (${rest.frames} frames); the still is taken anyway`);
     await wait(2000);
     if (at === 'deaths' || deathsFirst) {
       await page.evaluate(() => window._store.getState().setSizeMode('mortality'));
@@ -267,6 +286,16 @@ try {
   if (!size) throw new Error('empty PNG');
   const level = await page.evaluate(() => (window.__scene && window.__scene.load ? window.__scene.load.level : null));
   if (level != null) console.log(`load level: ${level}`);
+  // The camera's distance from the centre over camDist (App.jsx: rawMax times
+  // 2.4 on a phone, else 1.4; isMob in src/utils/helpers.js).
+  const cam = await page.evaluate(() => {
+    const st = window._store && window._store.getState();
+    if (!st || !st.rawMax || !window.__scene || !window.__scene.camera) return null;
+    const mob = matchMedia('(pointer:coarse)').matches || window.innerWidth < 768;
+    const camDist = st.rawMax * (mob ? 2.4 : 1.4);
+    return { ratio: window.__scene.camera.position.length() / camDist, camDist };
+  });
+  if (cam) console.log(`camera: ${cam.ratio.toFixed(4)} camDist from the centre (camDist ${cam.camDist.toFixed(1)})`);
   console.log(`saved ${out} (${size} bytes)${errors.length ? `; page errors: ${errors.join(' | ')}` : ''}`);
   if (navigations > 1) {
     console.error(`RUN INVALID: the page navigated ${navigations - 1} time(s) after the first load`);
