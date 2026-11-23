@@ -16,7 +16,7 @@ import IdleDrift from './components/IdleDrift';
 import BackgroundParticles from './components/BackgroundParticles';
 import HtmlOverlay from './components/HtmlOverlay';
 import HighlightSystem from './components/HighlightSystem';
-import StoryEngine from './components/StoryEngine';
+import StoryEngine, { leaveStory } from './components/StoryEngine';
 import ExplodeView from './components/ExplodeView';
 import ConnectionsView from './components/ConnectionsView';
 import VelocityMap from './components/VelocityMap';
@@ -35,6 +35,9 @@ import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
 import SupernovaDust from './components/SupernovaDust';
 import { sceneRefs } from './sceneRefs';
+
+// Keys whose target is one of these reach it, even during the film.
+const isControl = (t) => !!t && !!t.closest && !!t.closest('button, a[href], input, select, textarea');
 
 export default function App() {
   const rawMax = useStore(s => s.rawMax);
@@ -100,6 +103,9 @@ export default function App() {
       if (e.type !== 'wheel') sceneRefs.pressAt = performance.now();
       const s = useStore.getState();
       if (!s.overtureActive) return;
+      // A key pressed on a focused control (the home buttons that arrive in
+      // the film's last seconds) belongs to that control, not to the skip.
+      if (e.type === 'keydown' && isControl(e.target)) return;
       if (skipGesture(e, st, performance.now())) s.skipOverture();
     };
     const opts = { capture: true, passive: true };
@@ -122,6 +128,9 @@ export default function App() {
       const s = useStore.getState();
       // Escape during the film asks to leave; it still gets the thesis
       if (s.overtureActive) { s.skipOverture(); return; }
+      // A story leaves through its one exit, mid-reveal included: nothing
+      // selected, the camera home, the chips back.
+      if (s.storyActive) { leaveStory(); return; }
       // Cancel supernova
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') {
         s.cancelSupernova();
@@ -146,8 +155,6 @@ export default function App() {
       if (s.activeMode) { s.setActiveMode(null); return; }
       // Stop spotlight
       if (s.spotlightActive) { s.setSpotlightActive(false); s.setSpotlightCaption(''); return; }
-      // Stop story
-      if (s.storyActive) { s.setStoryActive(null); s.setStoryCaption(''); s.setStoryStep(0); s.setStoryVisible(true); return; }
       // Exit neglect mode
       if (s.neglectMode) { s.setNeglectMode(false); return; }
     };

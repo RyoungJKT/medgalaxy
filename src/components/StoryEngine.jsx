@@ -1,155 +1,289 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import useStore from '../store';
-import { fmtFull, fmtWord, ppd, trendLabel, ratioStr as ppdStr } from '../utils/captions';
 import { storyProvenance } from '../utils/storyProvenance';
 import { storyViewFor } from '../utils/storyView';
+import { buildSequences, stepMs, isSubjectStep } from '../utils/storyTiming';
 
-// ─── Story sequences keyed by chipId ─────────────────────────────────────────
-// Every numeral below is derived at render time from live disease data
-// (papers/mortality/trend), so a weekly PubMed refresh can never leave a
-// stale figure baked into a caption string.
-function buildSequences(idMap, diseases) {
-  const find = (id) => idMap[id];
-  const d = (id) => diseases[idMap[id]];
+export { buildSequences };
+
+// ─── The story player ────────────────────────────────────────────────────────
+// A story plays by itself: each step holds for stepMs (its reveal plus reading
+// time), then moves on. Space, the right arrow or a click on the caption moves
+// on at once; a request made during a reveal waits for the reveal to complete.
+// Leaving, at the end or on Escape (App.jsx), goes through leaveStory() alone.
+// The clock only runs while the tab is visible. Timers, never a frame loop.
+
+const FLY_HOME_S = 3.0;
+const CHIPS_BACK_MS = 2800;
+
+const eng = {
+  id: null,
+  seq: null,
+  step: 0,
+  phase: 'idle',      // 'idle' | 'reveal' | 'read' | 'leaving'
+  accMs: 0,           // time this step has been on screen while the tab was visible
+  runningSince: null, // performance.now() while the clock runs, else null
+  timer: 0,
+  leaveTimer: 0,
+  pending: false,     // a "next" asked for during a reveal
+  held: false,        // window.__story.hold(): no self-advance
+};
+
+// The caption's view of the player (dots), as an external store.
+let snap = { step: 0, steps: 0 };
+const listeners = new Set();
+function publish() {
+  const steps = eng.seq ? eng.seq.length : 0;
+  if (snap.step === eng.step && snap.steps === steps) return;
+  snap = { step: eng.step, steps };
+  listeners.forEach((l) => l());
+}
+export function subscribeStory(l) { listeners.add(l); return () => listeners.delete(l); }
+export function storySnapshot() { return snap; }
+
+const now = () => performance.now();
+const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+function revealBusy() {
+  const p = useStore.getState().supernovaPhase;
+  return p !== 'idle' && p !== 'complete';
+}
+
+// Ends a live supernova without selecting its subject (cancelSupernova would).
+function cutReveal() {
+  if (!revealBusy()) return;
+  useStore.setState({
+    supernovaPhase: 'complete',
+    supernovaRevealedLinks: [],
+    supernovaNeighborBatches: [],
+    supernovaCaption: '',
+  });
+}
+
+function elapsed() {
+  return eng.accMs + (eng.runningSince != null ? now() - eng.runningSince : 0);
+}
+
+function clearTimer() {
+  if (eng.timer) clearTimeout(eng.timer);
+  eng.timer = 0;
+}
+
+function schedule() {
+  clearTimer();
+  if (!eng.seq || eng.held || eng.runningSince == null) return;
+  const left = stepMs(eng.seq[eng.step]) - elapsed();
+  eng.timer = setTimeout(() => { eng.timer = 0; storyNext(); }, Math.max(0, left));
+}
+
+function showStep(n) {
+  const seq = eng.seq;
+  if (!seq) return;
+  if (n >= seq.length) { leaveStory(); return; }
+  clearTimer();
+  eng.pending = false;
+  eng.step = n;
+  eng.accMs = 0;
+  eng.runningSince = hidden() ? null : now();
+
+  const st = useStore.getState();
+  const s = seq[n];
+  if (st.storyStep !== n) useStore.setState({ storyStep: n });
+  st.setStoryView(storyViewFor(s.kind || 'none', useStore.getState().storyView));
+  st.setStoryCaption(s.caption || '');
+  const dz = isSubjectStep(s) ? st.diseases[s.id] : null;
+  st.setStoryProvenance(storyProvenance(s.kind || 'none', dz));
+
+  if (isSubjectStep(s)) {
+    // A jump (window.__story.step) can land mid-reveal: the new subject's
+    // reveal only starts from idle or complete.
+    cutReveal();
+    useStore.getState().triggerSupernova(s.id, { keepStory: true });
+    eng.phase = revealBusy() ? 'reveal' : 'read';
+  } else {
+    eng.phase = 'read';
+  }
+  publish();
+  schedule();
+}
+
+// Space, the right arrow, a click on the caption, or the step's own timer.
+export function storyNext() {
+  if (!eng.seq || eng.phase === 'leaving') return;
+  if (revealBusy()) { eng.pending = true; clearTimer(); return; }
+  showStep(eng.step + 1);
+}
+
+// The one way out: at the end of a story and on Escape. Nothing stays
+// selected, the camera flies home, the chips come back once it has settled.
+export function leaveStory() {
+  if (eng.phase === 'leaving') return;
+  clearTimer();
+  eng.pending = false;
+  eng.seq = null;
+  eng.step = 0;
+  eng.runningSince = null;
+  eng.phase = 'leaving';
+  publish();
+
+  cutReveal();
+  const st = useStore.getState();
+  st.setStoryCaption('');
+  st.setStoryProvenance('');
+  st.setStoryView(null);
+  useStore.setState({ selectedNode: null, supernovaTargetIdx: -1 });
+  st.setFlyTarget({ position: [0, 0, 0], radius: null, duration: FLY_HOME_S });
+
+  if (eng.leaveTimer) clearTimeout(eng.leaveTimer);
+  eng.leaveTimer = setTimeout(() => {
+    eng.leaveTimer = 0;
+    eng.phase = 'idle';
+    eng.id = null;
+    if (useStore.getState().storyActive) {
+      useStore.setState({ storyActive: null, storyStep: 0, storyVisible: true });
+    } else {
+      useStore.setState({ storyStep: 0, storyVisible: true });
+    }
+  }, CHIPS_BACK_MS);
+}
+
+function beginStory(id) {
+  if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
+  clearTimer();
+  const { idMap, diseases } = useStore.getState();
+  const seq = buildSequences(idMap, diseases)[id];
+  eng.id = id;
+  eng.seq = seq || null;
+  eng.step = 0;
+  eng.pending = false;
+  eng.held = false;
+  eng.phase = 'idle';
+  publish();
+  if (!seq) return;
+  useStore.setState({ storyStep: 0, storyVisible: false });
+  showStep(0);
+}
+
+// storyActive went null from somewhere else (the Time Machine, roulette, a
+// double click): stop the clock, keep the rest to whoever ended it.
+function dropStory() {
+  clearTimer();
+  eng.seq = null;
+  eng.step = 0;
+  eng.pending = false;
+  eng.runningSince = null;
+  if (eng.phase !== 'leaving') { eng.phase = 'idle'; eng.id = null; }
+  publish();
+}
+
+function storyState() {
+  const step = eng.seq ? eng.seq[eng.step] : null;
+  let phase = eng.phase;
+  if (phase === 'reveal' || phase === 'read') phase = revealBusy() ? 'reveal' : 'read';
   return {
-    researched: [
-      { id: find('breast-cancer'), supernova: true, kind: 'papers', caption: `Breast Cancer\n${fmtFull(d('breast-cancer').papers)} published papers` },
-      { id: find('lung-cancer'), supernova: true, kind: 'papers', caption: `Lung Cancer\n${fmtFull(d('lung-cancer').papers)} published papers` },
-      { id: find('type-2-diabetes'), supernova: true, kind: 'papers', caption: `Type 2 Diabetes\n${fmtFull(d('type-2-diabetes').papers)} published papers` },
-      { kind: 'none', caption: 'Science is paying attention here.' },
-    ],
-    killers: [
-      { id: find('heart-disease'), supernova: true, kind: 'deaths', caption: `Heart Disease\n${fmtWord(d('heart-disease').mortality)} deaths every year` },
-      { id: find('stroke'), supernova: true, kind: 'deaths', caption: `Stroke\n${fmtWord(d('stroke').mortality)} deaths every year` },
-      { id: find('copd'), supernova: true, kind: 'deaths', caption: `COPD\n${fmtWord(d('copd').mortality)} deaths every year` },
-      { kind: 'none', caption: 'Each of these alone outranks entire categories of disease.' },
-    ],
-    forgotten: [
-      { id: find('rotavirus'), supernova: true, kind: 'deaths', caption: `Rotavirus\n${fmtFull(d('rotavirus').mortality)} children die yearly, ${trendLabel(d('rotavirus').trend)}` },
-      { id: find('tetanus'), supernova: true, kind: 'deaths', caption: `Tetanus\n${fmtFull(d('tetanus').mortality)} deaths yearly, ${trendLabel(d('tetanus').trend)}` },
-      { id: find('hepatitis-c'), supernova: true, kind: 'deaths', caption: `Hepatitis C\n${fmtFull(d('hepatitis-c').mortality)} deaths yearly, ${trendLabel(d('hepatitis-c').trend)}` },
-      { kind: 'none', caption: 'And the world is looking away.' },
-    ],
-    silent: [
-      { id: find('rheumatic-heart-disease'), supernova: true, kind: 'deaths', caption: `Rheumatic Heart Disease\n${fmtFull(d('rheumatic-heart-disease').mortality)} deaths, only ${fmtFull(d('rheumatic-heart-disease').papers)} papers` },
-      { id: find('norovirus'), supernova: true, kind: 'deaths', caption: `Norovirus\n${fmtFull(d('norovirus').mortality)} deaths, only ${fmtFull(d('norovirus').papers)} papers` },
-      { id: find('pertussis'), supernova: true, kind: 'deaths', caption: `Pertussis\n${fmtFull(d('pertussis').mortality)} deaths, only ${fmtFull(d('pertussis').papers)} papers` },
-      { id: find('rotavirus'), supernova: true, kind: 'deaths', caption: `Rotavirus\n${fmtFull(d('rotavirus').mortality)} child deaths, ${trendLabel(d('rotavirus').trend)}` },
-      { kind: 'none', caption: 'Almost no one is studying why.' },
-    ],
-    richpoor: [
-      { id: find('cystic-fibrosis'), supernova: true, kind: 'ratio', caption: `Cystic Fibrosis\n${ppdStr(ppd(d('cystic-fibrosis')))} papers per death, wealthy nations` },
-      { id: find('multiple-sclerosis'), supernova: true, kind: 'ratio', caption: `Multiple Sclerosis\n${ppdStr(ppd(d('multiple-sclerosis')))} papers per death, wealthy nations` },
-      { id: find('tuberculosis'), supernova: true, kind: 'ratio', caption: `Tuberculosis\n${ppdStr(ppd(d('tuberculosis')))} papers per death, ${fmtWord(d('tuberculosis').mortality)} die yearly` },
-      { id: find('malaria'), supernova: true, kind: 'ratio', caption: `Malaria\n${ppdStr(ppd(d('malaria')))} papers per death, ${fmtWord(d('malaria').mortality)} die yearly` },
-      { kind: 'none', caption: 'Where you are born decides\nhow much science fights for your life.' },
-    ],
-    mismatch: [
-      { id: find('cystic-fibrosis'), supernova: true, kind: 'ratio', caption: `Cystic Fibrosis\n${fmtFull(d('cystic-fibrosis').papers)} papers for ${fmtFull(d('cystic-fibrosis').mortality)} deaths` },
-      { id: find('rheumatic-heart-disease'), supernova: true, kind: 'ratio', caption: `Rheumatic Heart Disease\n${fmtFull(d('rheumatic-heart-disease').papers)} papers for ${fmtFull(d('rheumatic-heart-disease').mortality)} deaths` },
-      { kind: 'none', caption: `A ${fmtFull(Math.round(ppd(d('cystic-fibrosis')) / ppd(d('rheumatic-heart-disease'))))}x research gap.\nNow toggle Mortality at the top of the page.` },
-    ],
+    id: eng.id,
+    step: eng.step,
+    steps: eng.seq ? eng.seq.length : 0,
+    phase,
+    elapsedMs: eng.seq ? Math.round(elapsed()) : 0,
+    stepMs: step ? stepMs(step) : 0,
   };
 }
 
-function showStep(sr) {
-  const seq = sr.seq;
-  if (!seq || sr.step >= seq.length) {
-    // Done: cinematic exit — clear caption and pull back immediately
-    useStore.getState().setStoryCaption('');
-    useStore.getState().setStoryProvenance('');
-    useStore.getState().setStoryView(null);
-    sr.seq = null;
-    sr.step = 0;
-
-    // Slow pull-back to default view — also clean up supernova dust
-    useStore.setState({ selectedNode: null, supernovaTargetIdx: -1 });
-    useStore.getState().setFlyTarget({
-      position: [0, 0, 0],
-      radius: null,
-      duration: 3.0,
-    });
-
-    // Restore story chips after camera has settled
-    setTimeout(() => {
-      useStore.setState({ storyActive: null, storyStep: 0, storyVisible: true });
-    }, 2800);
-    return;
-  }
-
-  const s = seq[sr.step];
-  useStore.getState().setStoryView(storyViewFor(s.kind || 'none', useStore.getState().storyView));
-  useStore.getState().setStoryCaption(s.caption || '');
-
-  const dz = s.id !== undefined ? useStore.getState().diseases[s.id] : null;
-  useStore.getState().setStoryProvenance(storyProvenance(s.kind || 'none', dz));
-
-  if (s.id !== undefined) {
-    if (s.supernova) {
-      // Dramatic supernova reveal — triggerSupernova with keepStory flag
-      useStore.getState().triggerSupernova(s.id, { keepStory: true });
-    } else {
-      // Select node, then override flyTarget with a slower cinematic duration
-      useStore.getState().selectDisease(s.id);
-      const ft = useStore.getState().flyTarget;
-      if (ft) {
-        useStore.getState().setFlyTarget({ ...ft, duration: 2.0 });
-      }
-    }
-  }
+function isTextField(t) {
+  const tag = t && t.tagName;
+  return !!t && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable);
 }
 
 export default function StoryEngine() {
-  const stateRef = useRef({ seq: null, step: 0 });
-
   useEffect(() => {
-    // When a story chip is clicked, build sequence and show first step
+    const st0 = useStore.getState();
+    if (st0.storyActive) beginStory(st0.storyActive);
+
     const unsubActive = useStore.subscribe(
       (s) => s.storyActive,
       (chipId) => {
-        const sr = stateRef.current;
-
-        // Reset caption
         useStore.getState().setStoryCaption('');
         useStore.getState().setStoryProvenance('');
-
         if (!chipId) {
           useStore.getState().setStoryView(null);
-          sr.seq = null;
-          sr.step = 0;
+          dropStory();
           return;
         }
-
-        // Build sequence and show first step
-        const { idMap, diseases } = useStore.getState();
-        const sequences = buildSequences(idMap, diseases);
-        sr.seq = sequences[chipId];
-        sr.step = 0;
-
-        if (!sr.seq) return;
-
-        useStore.setState({ storyStep: 0, storyVisible: false });
-        showStep(sr);
+        beginStory(chipId);
       }
     );
 
-    // When user clicks caption ("click to continue"), advance to next step
+    // A step pushed from outside (tools/verify-ring.mjs sets storyStep).
     const unsubStep = useStore.subscribe(
       (s) => s.storyStep,
       (step) => {
-        const sr = stateRef.current;
-        if (!sr.seq) return;
-        // Only advance if the store step is ahead of our internal step
-        if (step > sr.step) {
-          sr.step = step;
-          showStep(sr);
-        }
+        if (!eng.seq || eng.phase === 'leaving') return;
+        if (step > eng.step) showStep(step);
       }
     );
+
+    // A reveal completing applies a "next" asked for during it.
+    const unsubPhase = useStore.subscribe(
+      (s) => s.supernovaPhase,
+      (p) => {
+        if (!eng.seq || eng.phase === 'leaving') return;
+        if (p !== 'complete' && p !== 'idle') return;
+        if (eng.phase === 'reveal') eng.phase = 'read';
+        if (eng.pending) { eng.pending = false; showStep(eng.step + 1); }
+      }
+    );
+
+    const onVis = () => {
+      if (!eng.seq) return;
+      if (hidden()) {
+        if (eng.runningSince != null) eng.accMs += now() - eng.runningSince;
+        eng.runningSince = null;
+        clearTimer();
+      } else if (eng.runningSince == null) {
+        eng.runningSince = now();
+        if (!eng.pending) schedule();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    const onKey = (e) => {
+      if (e.key !== ' ' && e.key !== 'ArrowRight') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!eng.seq || eng.phase === 'leaving') return;
+      const s = useStore.getState();
+      if (!s.storyActive || s.overtureActive) return;
+      if (isTextField(e.target)) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      storyNext();
+    };
+    window.addEventListener('keydown', onKey);
+
+    window.__story = {
+      start(id) {
+        if (eng.leaveTimer || useStore.getState().storyActive === id) {
+          // Restart cleanly: the chip path is storyActive changing.
+          if (eng.leaveTimer) { clearTimeout(eng.leaveTimer); eng.leaveTimer = 0; }
+          eng.phase = 'idle';
+          useStore.setState({ storyActive: null });
+        }
+        useStore.getState().setStoryActive(id);
+        return storyState();
+      },
+      step(n) { showStep(n); return storyState(); },
+      hold() { eng.held = true; clearTimer(); return storyState(); },
+      state: storyState,
+    };
 
     return () => {
       unsubActive();
       unsubStep();
+      unsubPhase();
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('keydown', onKey);
+      clearTimer();
+      if (window.__story) delete window.__story;
     };
   }, []);
 
