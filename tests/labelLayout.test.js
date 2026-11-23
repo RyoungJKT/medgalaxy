@@ -14,6 +14,8 @@ import {
   rectHitsDisc,
   tourCaptionRect,
   cullTourLabels,
+  labelHeight,
+  labelBlockHeight,
 } from '../src/utils/labelLayout';
 
 // A label rect at a given center-x/top, sized like a real disease name.
@@ -229,5 +231,17 @@ describe('the tour labels', () => {
     // The box's corner region near (10, 10) is outside the circle.
     expect(rectHitsDisc({ x: 11, top: 8, w: 4, h: 4 }, d)).toBe(false);
     expect(rectHitsDisc({ x: 30, top: 0, w: 4, h: 4 }, d)).toBe(false);
+  });
+});
+
+describe('a name with its plain description under it', () => {
+  it('is one line box tall without a gloss', () => {
+    expect(labelBlockHeight(15, 0)).toBe(labelHeight(15));
+    expect(labelBlockHeight(9)).toBe(labelHeight(9));
+  });
+
+  it('stacks the gloss line box under the name line box', () => {
+    expect(labelBlockHeight(16, 12)).toBe(labelHeight(16) + labelHeight(12));
+    expect(labelBlockHeight(15, 11)).toBe(labelHeight(15) + labelHeight(11));
   });
 });

@@ -138,6 +138,16 @@ export const sceneRefs = {
   //     far (scaled down on spheres drawn large). The film's hero never reads
   //     it, and the phone tier (colour only) ignores it.
   story: { on: false, flash: new Float32Array(0), spark: new Float32Array(0), lit: new Float32Array(0), litMax: 0, litGain: 1 },
+  // The names a cinematic story shows, set by the story and read by
+  // NodeLabels each frame while "One minute" (useMinute.active) plays:
+  // null at rest, and null during a story means no names at all. Else
+  // `{ subject, pinned, cap, capPhone }`: `subject` a disease index or -1,
+  // drawn large with its plain description on a second line; `pinned` the
+  // indices always named when they fit; `cap` (phone: `capPhone`) how many
+  // further names may show, the spheres drawn largest this frame first. A
+  // sphere whose flash or spark is above 0.2 is named beyond the cap. No name
+  // touches the caption or the clock (labelLayout.js storyLabelPlan).
+  storyLabels: null,
   // null, or Float32Array(count * 3): added to every sphere's position while
   // set (DiseaseNodes, before the matrix and the node frame, so the rings and
   // the particles follow). Written and cleared by its owner.

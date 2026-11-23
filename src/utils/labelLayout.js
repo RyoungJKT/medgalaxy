@@ -209,4 +209,156 @@ export function cullTourLabels(cands, cap, subjectIdx, disc, band) {
   return cullOverlaps(cands, budget > 0 ? budget : 0);
 }
 
+// ── A name with its plain description under it (plan 6) ─────────────────────
+/**
+ * Height in px of a label block: the name's line box, plus the gloss line's
+ * under it when `glossFs` is above 0.
+ */
+export function labelBlockHeight(fs, glossFs = 0) {
+  return glossFs > 0 ? labelHeight(fs) + labelHeight(glossFs) : labelHeight(fs);
+}
+
+// ── The cinematic stories' labels (plan 6) ──────────────────────────────────
+// A cinematic story ("One minute" and the ones after it) says which disease
+// is the subject (drawn large, its plain description under it), which others
+// must be named, and how many more may show. No name may touch the caption
+// block or the clock block: each is grown by STORY_KEEP_MARGIN on every side.
+export const STORY_KEEP_MARGIN = 8;
+// The caption's shade is the bottom 38 percent of the frame (OvertureCaption):
+// until the caption block has been measured, that whole band is kept clear.
+export const CAPTION_SHADE_FRAC = 0.38;
+
+// A rect given as { left, top, width, height } or { left, top, right, bottom }
+// (a DOMRect has both), grown by the margin, as a centre-anchored label rect.
+function grown(r, m) {
+  const w = r.width != null ? r.width : r.right - r.left;
+  const h = r.height != null ? r.height : r.bottom - r.top;
+  return { x: r.left + w / 2, top: r.top - m, w: w + 2 * m, h: h + 2 * m };
+}
+
+/**
+ * The rectangles a story's names stay clear of, each grown by 8 px.
+ * @param {{width:number, height:number,
+ *   captionRect?: {left:number, top:number, width?:number, height?:number, right?:number, bottom?:number}|null,
+ *   clockRect?: {left:number, top:number, width?:number, height?:number, right?:number, bottom?:number}|null}} p
+ *   captionRect `undefined` means not measured yet (the shade's band is kept
+ *   clear), `null` means no caption on screen; clockRect `null` or missing
+ *   means no clock.
+ * @returns {Array<{x:number, top:number, w:number, h:number}>}
+ */
+export function storyKeepOut({ width, height, captionRect, clockRect }) {
+  const m = STORY_KEEP_MARGIN;
+  const out = [];
+  if (captionRect === undefined) {
+    const top = height * (1 - CAPTION_SHADE_FRAC);
+    out.push(grown({ left: 0, top, width, height: height - top }, m));
+  } else if (captionRect) {
+    out.push(grown(captionRect, m));
+  }
+  if (clockRect) out.push(grown(clockRect, m));
+  return out;
+}
+
+function hitsAny(box, rects) {
+  for (let k = 0; k < rects.length; k++) if (rectsOverlap(box, rects[k])) return true;
+  return false;
+}
+
+// Reused between calls: which indices this call has already considered.
+let seen = new Uint8Array(0);
+
+// Place index i unless it was considered already, has no box, or touches a
+// keep-out rectangle or a name placed before it. Marks it considered.
+function placeClear(i, boxes, keepOut, res, discs) {
+  if (i < 0 || i >= boxes.length || seen[i]) return;
+  seen[i] = 1;
+  const b = boxes[i];
+  if (!b || hitsAny(b, keepOut)) return;
+  if (discs) {
+    for (let k = 0; k < discs.length; k++) {
+      const d = discs[k];
+      if (d.i !== i && rectHitsDisc(b, d)) return;
+    }
+  }
+  for (let k = 0; k < res.length; k++) if (rectsOverlap(b, boxes[res[k]])) return;
+  res.push(i);
+}
+
+/**
+ * Which names a cinematic story shows this frame, in priority order: the
+ * subject, the pinned, the live (a flash or a spark above 0.2 this frame),
+ * then the rest by the radius drawn this frame, at most `cap` of those. A box
+ * that touches a keep-out rectangle or a box placed before it is dropped, and
+ * so is any but the subject's that lies on another sphere's disc (`discs`, the
+ * spheres drawn large enough to hide a name: a name on another sphere reads as
+ * that sphere's). The
+ * subject alone is first moved to the nearest clear place (above or below the
+ * rectangle it touches, inside `limits`) and dropped only if none is left; its
+ * box is moved in place, so the caller draws it where it was placed.
+ *
+ * @param {{subject:number, pinned:number[], cap:number, live:number[],
+ *   radii:ArrayLike<number>, boxes:Array<{x:number, top:number, w:number, h:number}|null>,
+ *   keepOut:Array<{x:number, top:number, w:number, h:number}>,
+ *   limits?:{top:number, bottom:number}, out?:number[],
+ *   discs?:Array<{i:number, x:number, y:number, r:number}>}} p
+ *   boxes[i] null: index i has no name this frame (off screen, not shown).
+ *   out: an array to fill in place (no allocation), returned.
+ * @returns {number[]}
+ */
+export function storyLabelPlan({ subject, pinned, cap, live, radii, boxes, keepOut, limits, out, discs }) {
+  const res = out || [];
+  res.length = 0;
+  const n = boxes.length;
+  if (seen.length < n) seen = new Uint8Array(n);
+  seen.fill(0, 0, n);
+  const lo = limits ? limits.top : 0;
+  const hi = limits ? limits.bottom : Infinity;
+
+  // The subject: moved off a keep-out rectangle to the nearest clear place.
+  if (subject >= 0 && subject < n) {
+    const b = boxes[subject];
+    seen[subject] = 1;
+    if (b) {
+      if (hitsAny(b, keepOut)) {
+        const from = b.top;
+        let best = NaN;
+        for (let k = 0; k < keepOut.length; k++) {
+          const r = keepOut[k];
+          for (let s = 0; s < 2; s++) {
+            const top = s === 0 ? r.top - b.h : r.top + r.h;
+            if (top < lo || top + b.h > hi) continue;
+            b.top = top;
+            if (hitsAny(b, keepOut)) continue;
+            if (best !== best || Math.abs(top - from) < Math.abs(best - from)) best = top;
+          }
+        }
+        b.top = best === best ? best : from;
+        if (best === best) res.push(subject);
+      } else {
+        res.push(subject);
+      }
+    }
+  }
+  // Everyone else: dropped on a keep-out rectangle or an earlier name.
+  for (let k = 0; k < pinned.length; k++) placeClear(pinned[k], boxes, keepOut, res, discs);
+  for (let k = 0; k < live.length; k++) placeClear(live[k], boxes, keepOut, res, discs);
+  // The rest by radius, biggest first, until `cap` more are placed. A scan
+  // for the largest not yet seen, so nothing is sorted or allocated.
+  let budget = cap > 0 ? cap : 0;
+  while (budget > 0) {
+    let pick = -1;
+    let pr = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (seen[i] || !boxes[i]) continue;
+      const r = radii[i];
+      if (r > pr) { pr = r; pick = i; }
+    }
+    if (pick < 0) break;
+    const before = res.length;
+    placeClear(pick, boxes, keepOut, res, discs);
+    if (res.length > before) budget -= 1;
+  }
+  return res;
+}
+
 export default cullOverlaps;

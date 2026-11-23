@@ -9,7 +9,9 @@ import { DUR } from '../utils/motion';
 import {
   labelCap, restCap, labelWidth, labelHeight, cullOverlaps,
   TOUR_LABEL_CAP, tourCaptionRect, cullTourLabels, rectsOverlap,
+  labelBlockHeight, storyLabelPlan, storyKeepOut,
 } from '../utils/labelLayout';
+import { glossOf, plainName } from '../content/plainWords';
 import { railBandHeight } from './ui/TimeRail';
 
 const pv = new THREE.Vector3();
@@ -47,6 +49,39 @@ const NARROW = 768;
 // instances and TimeMachine dims the halos; without this the names stayed at
 // full strength and diluted the one node the closing shot is about.
 const TM_DIM = 0.25;
+// The selected disease's plain description, on a second line under its name
+// (plan 6): 11 px on desktop and phone, never on hover, never in the Time
+// Machine.
+const SEL_GLOSS = 11;
+// A cinematic story's names (sceneRefs.storyLabels, plan 6). The subject: its
+// name at 16 px weight 700 and its plain description under it at 12 px
+// (phone 14 and 11); a pinned name 12 px (phone 10); any further name 11 px
+// (phone 10) at opacity 0.9.
+const STORY_FS = {
+  subject: { desk: 16, mob: 14 }, gloss: { desk: 12, mob: 11 },
+  pinned: { desk: 12, mob: 10 }, rest: { desk: 11, mob: 10 },
+};
+const STORY_REST_OP = 0.9;
+const NO_PINS = [];
+// A sphere whose flash or spark is above this is named beyond the cap.
+const LIVE_MIN = 0.2;
+// A two-line label sits this far above its sphere's drawn edge.
+const BLOCK_GAP = 6;
+// A sphere drawn at least this large on screen (radius, px) hides any other
+// sphere's name that would fall on it: such a name reads as this sphere's.
+const DISC_MIN_R = 6;
+// A label block never runs closer than this to the frame's left or right.
+const EDGE_PAD = 8;
+// When the caption's words are settled after a change: OvertureCaption's
+// entrance is 300 ms, staggered 90 ms per line over at most two lines and a
+// data line, and its exit fade is DUR.ui. The caption block is measured then;
+// until then the previous rectangle (or the shade's band) is kept clear.
+const CAPTION_SETTLE_MS = 300 + 2 * 90 + 60;
+// The clock is measured this long after it appears or its paper line changes
+// (one React commit), and on a resize.
+const CLOCK_SETTLE_MS = 60;
+// The clock's block before it is first measured: the top of the frame.
+const CLOCK_DEFAULT_H = 120;
 
 /**
  * Renders disease-name labels as DOM elements positioned via 3D-to-2D
@@ -64,6 +99,8 @@ export default function NodeLabels() {
     // "One minute" owns the frame: the labels fade out and stay out (no
     // layout work) while it plays, and fade back in when it ends.
     let minuteHid = false;
+    // During a cinematic story with sceneRefs.storyLabels set, the layer
+    // stays up and names what the story says (storyFrame below).
 
     // Scratch, allocated once per mount rather than per frame. The pass is
     // split in two because the Time Machine's cap is a comparison across the
@@ -85,7 +122,24 @@ export default function NodeLabels() {
     const band = { caption: undefined, w: 0, h: 0, rect: null };
     // Candidate rects for the budget/collision pass, allocated once and
     // refilled in place: the pass runs every frame and must not allocate.
-    const nameLen = diseases.map((d) => (d.label ? d.label.length : 0));
+    const nameLen = diseases.map((d) => { const t = plainName(d); return t ? t.length : 0; });
+    const glossLen = diseases.map((d) => { const t = glossOf(d); return t ? t.length : 0; });
+    // The gloss line's font size this frame (0: hidden) and the size last
+    // written to its element, so its style is written only when it changes.
+    const gfsA = new Float32Array(n);
+    const glossWritten = new Float32Array(n);
+    // The story pass: each label's role (0 rest, 1 pinned, 2 subject), the
+    // pinned marks, the live list, the boxes handed to storyLabelPlan and its
+    // output, all reused frame to frame.
+    const roleA = new Uint8Array(n);
+    const pinMark = new Uint8Array(n);
+    const live = [];
+    const boxes = new Array(n).fill(null);
+    const planOut = [];
+    const discPool = [];
+    for (let i = 0; i < n; i++) discPool.push({ i, x: 0, y: 0, r: 0 });
+    const discs = [];
+    const plan = { subject: -1, pinned: live, cap: 0, live, radii: rA, boxes, keepOut: [], limits: { top: 0, bottom: 0 }, out: planOut, discs };
     const pool = [];
     for (let i = 0; i < n; i++) pool.push({ i, x: 0, top: 0, w: 0, h: 0, pri: 0, pinned: false });
     const cands = [];
@@ -115,6 +169,87 @@ export default function NodeLabels() {
     };
     window.addEventListener('resize', measure);
 
+    // The caption block and the clock block of a cinematic story, as rects in
+    // this layer's coordinates, measured when the caption's words change (once
+    // they have settled), when the clock appears or its paper line changes,
+    // and on a resize. Never per frame. `cap` undefined: not measured yet.
+    const keep = { cap: undefined, clock: undefined, rects: [], w: -1, h: -1, capTimer: 0, clockTimer: 0 };
+    const layerRect = (el) => {
+      const r = el.getBoundingClientRect();
+      const box = containerRef.current;
+      const o = box ? box.getBoundingClientRect() : { left: 0, top: 0 };
+      return { left: r.left - o.left, top: r.top - o.top, width: r.width, height: r.height };
+    };
+    const rebuildKeep = () => {
+      keep.w = rc.width;
+      keep.h = rc.height;
+      const clock = keep.clock === undefined
+        ? { left: 0, top: 0, width: rc.width, height: CLOCK_DEFAULT_H }
+        : keep.clock;
+      keep.rects = storyKeepOut({ width: rc.width, height: rc.height, captionRect: keep.cap, clockRect: clock });
+      plan.keepOut = keep.rects;
+    };
+    const measureCaption = () => {
+      keep.capTimer = 0;
+      if (typeof document === 'undefined') return;
+      const el = document.querySelector('[data-mg-overture-caption]');
+      keep.cap = el ? layerRect(el) : null;
+      rebuildKeep();
+    };
+    const measureClock = () => {
+      keep.clockTimer = 0;
+      if (typeof document === 'undefined') return;
+      const el = document.querySelector('[data-mg-story-clock]');
+      keep.clock = el ? layerRect(el) : null;
+      rebuildKeep();
+    };
+    const soon = (which) => {
+      if (which === 'cap') {
+        clearTimeout(keep.capTimer);
+        keep.capTimer = setTimeout(measureCaption, CAPTION_SETTLE_MS);
+      } else {
+        clearTimeout(keep.clockTimer);
+        keep.clockTimer = setTimeout(measureClock, CLOCK_SETTLE_MS);
+      }
+    };
+    const captionKey = (c) => (c ? (c.lines || []).join('\n') + '\n' + (c.data || '') : '');
+    const unsubMinute = useMinute.subscribe((st, prev) => {
+      if (st.active !== prev.active) {
+        // A new story: nothing measured yet, so the shade's band and the top
+        // band are kept clear until the blocks are measured.
+        keep.cap = undefined;
+        keep.clock = undefined;
+        rebuildKeep();
+        if (st.active) { soon('cap'); soon('clock'); }
+      }
+      if (!st.active) return;
+      if (captionKey(st.caption) !== captionKey(prev.caption)) soon('cap');
+      const pk = st.paper ? st.paper.k : null;
+      const ppk = prev.paper ? prev.paper.k : null;
+      if (pk !== ppk) soon('clock');
+    });
+    const onResizeKeep = () => {
+      if (!useMinute.getState().active) return;
+      soon('cap');
+      soon('clock');
+    };
+    window.addEventListener('resize', onResizeKeep);
+
+    // Show the gloss line of label i at `gfs` px (0 hides it), writing only
+    // when it changes.
+    const setGloss = (el, i, gfs) => {
+      if (glossWritten[i] === gfs) return;
+      glossWritten[i] = gfs;
+      const g = el.children[1];
+      if (!g) return;
+      if (gfs > 0) {
+        g.style.fontSize = gfs + 'px';
+        g.style.display = 'block';
+      } else {
+        g.style.display = 'none';
+      }
+    };
+
     function update() {
       if (!running) return;
 
@@ -139,10 +274,22 @@ export default function NodeLabels() {
       }
       if (container.style.visibility === 'hidden') container.style.visibility = '';
       if (useMinute.getState().active) {
-        if (!minuteHid) {
-          minuteHid = true;
-          container.style.transition = `opacity ${DUR.ui}ms ease`;
-          container.style.opacity = '0';
+        const sl = sceneRefs.storyLabels;
+        if (!sl) {
+          // No names asked for: the layer fades out and does no layout work.
+          if (!minuteHid) {
+            minuteHid = true;
+            container.style.transition = `opacity ${DUR.ui}ms ease`;
+            container.style.opacity = '0';
+          }
+        } else {
+          if (minuteHid) {
+            minuteHid = false;
+            container.style.transition = `opacity ${DUR.ui}ms ease`;
+            container.style.opacity = '';
+          }
+          if (canvas !== measured) watch(canvas);
+          storyFrame(sl, camera, container.children, storeState);
         }
         requestAnimationFrame(update);
         return;
@@ -261,14 +408,24 @@ export default function NodeLabels() {
         // Header/search exclusion zone: a label that would ride up into the
         // chrome is pushed back down to the line, and one whose node is itself
         // inside the band stands down altogether — the header wins its strip.
-        let top = sy - Math.max(screenR * 1.1, 3) - 10;
+        const fs = fontFor(i, screenR);
+        // The selected name carries its plain description on a second line
+        // (not on hover, not in the Time Machine). The two-line block sits
+        // wholly above the sphere's edge.
+        const gfs = i === selIdx && !tmActive ? SEL_GLOSS : 0;
+        gfsA[i] = gfs;
+        const h = labelBlockHeight(fs, gfs);
+        let top = gfs > 0
+          ? sy - Math.max(screenR * 1.1, 3) - BLOCK_GAP - h
+          : sy - Math.max(screenR * 1.1, 3) - 10;
         if (top < topLimit) {
           if (sy < topLimit) continue;
           top = topLimit;
         }
-
-        const fs = fontFor(i, screenR);
-        const h = labelHeight(fs);
+        if (gfs > 0) {
+          const half = Math.max(labelWidth(nameLen[i], fs), labelWidth(glossLen[i], gfs)) / 2 + EDGE_PAD;
+          sx = half * 2 >= rc.width ? rc.width / 2 : Math.max(half, Math.min(rc.width - half, sxRawA[i]));
+        }
         // The rail's band, the header rule mirrored: ride up to the line, or
         // stand down if the node itself is down in the rail.
         if (top + h > bottomLimit) {
@@ -314,8 +471,10 @@ export default function NodeLabels() {
         const c = pool[i];
         c.x = sxA[i];
         c.top = topA[i];
-        c.w = labelWidth(nameLen[i], fsA[i]);
-        c.h = labelHeight(fsA[i]);
+        c.w = gfsA[i] > 0
+          ? Math.max(labelWidth(nameLen[i], fsA[i]), labelWidth(glossLen[i], gfsA[i]))
+          : labelWidth(nameLen[i], fsA[i]);
+        c.h = labelBlockHeight(fsA[i], gfsA[i]);
         c.pri = rA[i];
         // The frame's own subjects survive both the budget and the cull.
         c.pinned = i === hovIdx || i === selIdx || i === focusIdx;
@@ -374,15 +533,143 @@ export default function NodeLabels() {
           nameEl.style.fontWeight = '400';
           nameEl.style.color = '';
         }
+        setGloss(el, i, gfsA[i]);
       }
 
       requestAnimationFrame(update);
+    }
+
+    // ── A cinematic story's names (plan 6) ──
+    // The same two passes as home: project and measure, then write. The
+    // radius is the one drawn this frame (node frame row 0: the deaths size
+    // during these stories), for priority and for the label's height above
+    // its sphere. Which names show is storyLabelPlan's: the subject, the
+    // pinned, the live, then the largest up to the cap, none on the caption,
+    // the clock or each other.
+    function storyFrame(sl, camera, kids, storeState) {
+      const curPos = storeState.curPos;
+      const introScales = sceneRefs.introScales;
+      const nf = sceneRefs.nodeFrame;
+      const fd = nf && nf.count >= n ? nf.data : null;
+      const story = sceneRefs.story;
+      const liveOn = !!(story && story.on);
+      const fl = liveOn ? story.flash : null;
+      const sp = liveOn ? story.spark : null;
+      const nodeOff = sceneRefs.nodeOffset;
+      const offOk = !!(nodeOff && nodeOff.length >= n * 3);
+      const tanHalfFov = Math.tan(Math.PI / 6);
+      const topLimit = storeState.uiRevealed ? HEADER_ZONE : PRE_HEADER_ZONE;
+      const k = mob ? 'mob' : 'desk';
+      const subject = sl.subject != null && sl.subject >= 0 && sl.subject < n ? sl.subject : -1;
+      const pinned = Array.isArray(sl.pinned) ? sl.pinned : NO_PINS;
+      if (rc.width !== keep.w || rc.height !== keep.h) rebuildKeep();
+
+      for (let p = 0; p < pinned.length; p++) if (pinned[p] >= 0 && pinned[p] < n) pinMark[pinned[p]] = 1;
+      live.length = 0;
+      discs.length = 0;
+
+      for (let i = 0; i < n; i++) {
+        boxes[i] = null;
+        showA[i] = 0;
+        if (!kids[i]) continue;
+        if (introScales && introScales[i] < 0.1) continue;
+        pv.set(curPos[i][0], curPos[i][1], curPos[i][2]);
+        if (offOk) {
+          pv.x += nodeOff[i * 3];
+          pv.y += nodeOff[i * 3 + 1];
+          pv.z += nodeOff[i * 3 + 2];
+        }
+        const nodeDist = pv.distanceTo(camera.position);
+        pv.project(camera);
+        if (pv.z > 1 || pv.z < -1) continue;
+        const sxRaw = (pv.x * 0.5 + 0.5) * rc.width;
+        const sy = (-pv.y * 0.5 + 0.5) * rc.height;
+        const nodeR = fd ? fd[i * 4 + 3] : nR(diseases[i].papers);
+        const screenR = nodeR * rc.height / (2 * nodeDist * tanHalfFov);
+        if (screenR >= DISC_MIN_R) {
+          const d = discPool[i];
+          d.x = sxRaw; d.y = sy; d.r = screenR;
+          discs.push(d);
+        }
+        const role = i === subject ? 2 : pinMark[i] ? 1 : 0;
+        if (screenR < 0.3 && role === 0) continue;
+        // A name whose sphere is out of the frame would point at nothing: only
+        // the subject's is kept (clamped in, below).
+        if (role !== 2 && (sxRaw < 0 || sxRaw > rc.width || sy < 0 || sy > rc.height)) continue;
+
+        const fs = role === 2 ? STORY_FS.subject[k] : role === 1 ? STORY_FS.pinned[k] : STORY_FS.rest[k];
+        const gfs = role === 2 ? STORY_FS.gloss[k] : 0;
+        const w = gfs > 0
+          ? Math.max(labelWidth(nameLen[i], fs), labelWidth(glossLen[i], gfs))
+          : labelWidth(nameLen[i], fs);
+        const h = labelBlockHeight(fs, gfs);
+        let top = sy - Math.max(screenR * 1.1, 3) - BLOCK_GAP - h;
+        if (top < topLimit) {
+          if (sy < topLimit) continue;
+          top = topLimit;
+        }
+        if (top + h > rc.height) {
+          if (sy > rc.height) continue;
+          top = rc.height - h;
+        }
+        const half = w / 2 + EDGE_PAD;
+        const sx = half * 2 >= rc.width ? rc.width / 2 : Math.max(half, Math.min(rc.width - half, sxRaw));
+
+        const c = pool[i];
+        c.x = sx; c.top = top; c.w = w; c.h = h;
+        boxes[i] = c;
+        rA[i] = screenR;
+        fsA[i] = fs;
+        gfsA[i] = gfs;
+        roleA[i] = role;
+        if (liveOn && ((fl[i] || 0) > LIVE_MIN || (sp[i] || 0) > LIVE_MIN)) live.push(i);
+      }
+      for (let p = 0; p < pinned.length; p++) if (pinned[p] >= 0 && pinned[p] < n) pinMark[pinned[p]] = 0;
+
+      plan.subject = subject;
+      plan.pinned = pinned;
+      plan.cap = mob ? (sl.capPhone ?? sl.cap ?? 0) : (sl.cap ?? 0);
+      plan.limits.top = topLimit;
+      plan.limits.bottom = rc.height;
+      storyLabelPlan(plan);
+      for (let q = 0; q < planOut.length; q++) showA[planOut[q]] = 1;
+
+      for (let i = 0; i < n; i++) {
+        const el = kids[i];
+        if (!el) continue;
+        if (!showA[i]) {
+          if (el.style.display !== 'none') el.style.display = 'none';
+          continue;
+        }
+        const c = pool[i];
+        el.style.display = '';
+        el.style.transform = 'translate(' + c.x + 'px,' + c.top + 'px) translateX(-50%)';
+        const role = roleA[i];
+        el.style.opacity = role === 0 ? String(STORY_REST_OP) : '1';
+        const nameEl = el.firstChild;
+        nameEl.style.fontSize = fsA[i] + 'px';
+        if (role === 2) {
+          nameEl.style.fontWeight = '700';
+          nameEl.style.color = '#f1f5f9';
+        } else if (role === 1) {
+          nameEl.style.fontWeight = '600';
+          nameEl.style.color = '';
+        } else {
+          nameEl.style.fontWeight = '400';
+          nameEl.style.color = '';
+        }
+        setGloss(el, i, gfsA[i]);
+      }
     }
 
     requestAnimationFrame(update);
     return () => {
       running = false;
       window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', onResizeKeep);
+      unsubMinute();
+      clearTimeout(keep.capTimer);
+      clearTimeout(keep.clockTimer);
       if (ro) ro.disconnect();
     };
   }, [diseases, mob]);
@@ -426,7 +713,10 @@ export default function NodeLabels() {
               '0 0 4px rgba(0,0,0,0.8), 0 1px 2px rgba(0,0,0,0.9)',
           }}
         >
-          <span className="lbl-name">{d.label}</span>
+          <span className="lbl-name">{plainName(d)}</span>
+          {/* The plain description, a second line shown by style only: under
+            the selected name, and under a cinematic story's subject. */}
+          <span className="lbl-gloss" style={{ display: 'none', opacity: 0.85, fontWeight: 400 }}>{glossOf(d)}</span>
         </div>
       ))}
     </div>
