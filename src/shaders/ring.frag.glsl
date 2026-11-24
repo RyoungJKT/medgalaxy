@@ -23,7 +23,6 @@ varying float vAlpha;
 varying float vHaze;
 varying float vSpark;   // the story's spark on this disease, 0..1 (node frame row 3)
 varying float vLineW;   // the line width this ring draws: uLineW, plus 1 CSS px at a full spark
-varying float vSweep;   // how far round this ring is drawn: 1, or a story reveal's sweep on its one ring
 
 // A sparking ring brightens toward this linear grey, and its line alpha
 // toward SPARK_ALPHA: under 0.85 in every channel.
@@ -56,14 +55,6 @@ void main() {
     lineA = uAlphaDashed;
   }
   lineA = mix(lineA, SPARK_ALPHA, vSpark);
-  // A story reveal drawing its ring round from the left, both ways at once,
-  // to meet on the right: `turn` is 0 at the left and 1 at the right.
-  if (vSweep < 0.999) {
-    float turn = abs(atan(vLocal.y, -vLocal.x)) * 0.31830989;
-    float drawn = 1.0 - smoothstep(vSweep * 1.08 - 0.08, vSweep * 1.08, turn);
-    cov *= drawn;
-    halo *= drawn;
-  }
   float fade = vAlpha * mix(1.0, 0.55, vHaze);
   float aLine = cov * lineA * fade;
   float aHalo = halo * uHaloA * fade * (1.0 - aLine);

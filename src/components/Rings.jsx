@@ -62,8 +62,6 @@ export default function Rings() {
         uHazeNear: { value: 0 },
         uHazeFar: { value: 1 },
         uHazeOn: { value: 0 },
-        // A story reveal's ring (sceneRefs.reveal).
-        uRevealNode: { value: -1 }, uRevealRing: { value: 1 }, uRevealSweep: { value: 1 },
         uColor: { value: new THREE.Color(COLOR) },
         uGround: { value: new THREE.Color(sceneRefs.fx.ground) },
         uAlphaSolid: { value: ALPHA_SOLID },
@@ -116,10 +114,6 @@ export default function Rings() {
 
     const u = mesh.material.uniforms;
     u.uNodes.value = frame.texture;
-    const rv = sceneRefs.reveal;
-    u.uRevealNode.value = rv.idx;
-    u.uRevealRing.value = rv.idx >= 0 ? rv.ring * rv.scale : 1;
-    u.uRevealSweep.value = rv.idx >= 0 ? rv.sweep : 1;
     const pr = state.gl.getPixelRatio();
     state.gl.getDrawingBufferSize(_size);
     u.uBufferH.value = _size.y > 0 ? _size.y : 1;

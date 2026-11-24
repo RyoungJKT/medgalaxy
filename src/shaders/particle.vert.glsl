@@ -17,8 +17,6 @@ uniform float uHazeOn;
 uniform float uGatherNode;  // the disease whose motes a story reveal gathers (sceneRefs.reveal), or -1
 uniform float uGather;      // -1 while they rest, else 0..1 through their flight in
 uniform float uGatherDim;   // 0..1: the resting motes faded out ahead of the flight
-uniform float uBeatNode;    // the disease a story reveal is beating (Heartbeat), or -1
-uniform float uBeat;        // its motes' shell, times this
 
 attribute float aNode;
 attribute float aKind;      // 0 mote, 1 ember
@@ -109,7 +107,6 @@ void main() {
     float landed = mix(1.0, 1.0 - (1.0 - gLin) * (1.0 - gLin) * (1.0 - gLin), gOn);
     float flying = gOn * (1.0 - smoothstep(0.8, 1.0, gLin));
     shell = mix(aRadius * (GATHER_FAR_MIN + GATHER_FAR_SPAN * aSeed.w), shell, landed);
-    shell *= mix(1.0, uBeat, step(abs(aNode - uBeatNode), 0.5));
     ang += (1.0 - landed) * GATHER_SWIRL;
     float c = cos(ang), s = sin(ang);
     d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);

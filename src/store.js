@@ -9,7 +9,6 @@ import { sceneRefs } from './sceneRefs';
 import { TM_EXIT } from './utils/motion';
 import { groundFor } from './utils/stage';
 import { FLAGS } from './utils/urlFlags';
-import { REVEAL_KEYS, DEFAULT_REVEAL } from './utils/revealStyles';
 import { selectionDistance } from './utils/framing';
 import { PLAY_FILM, writeFilmSeen } from './utils/filmSeen';
 
@@ -159,11 +158,6 @@ const useStore = create(
     supernovaRevealedLinks: [],   // flat array of revealed neighbor indices (updated per-batch)
     supernovaStartTime: 0,
     supernovaCaption: '',
-    // Which reveal a story plays (a key of REVEALS, src/utils/revealStyles.js).
-    // 'burst' unless the address asks for another (?reveal=K) or the picker
-    // that address shows changes it.
-    revealStyle: FLAGS.reveal || DEFAULT_REVEAL,
-    setRevealStyle: (key) => set({ revealStyle: REVEAL_KEYS.includes(key) ? key : DEFAULT_REVEAL }),
 
     // ── Refs (non-reactive, shared between components) ──
     meshRef: null,

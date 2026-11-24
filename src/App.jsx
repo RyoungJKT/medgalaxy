@@ -36,7 +36,6 @@ import GalaxyRoulette from './components/GalaxyRoulette';
 import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
 import SupernovaDust from './components/SupernovaDust';
-import RevealComet from './components/RevealComet';
 import { sceneRefs } from './sceneRefs';
 import { pickBlocked, doubleClickReset } from './utils/pickGate';
 
@@ -235,7 +234,6 @@ export default function App() {
           <RouletteDust />
           <SupernovaReveal />
           <SupernovaDust />
-          <RevealComet />
         </Suspense>
       </Canvas>
 

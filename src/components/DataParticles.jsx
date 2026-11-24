@@ -59,7 +59,6 @@ export default function DataParticles() {
         uOnly: { value: -1 },
         // A story reveal gathering one disease's motes (sceneRefs.reveal).
         uGatherNode: { value: -1 }, uGather: { value: -1 }, uGatherDim: { value: 0 },
-        uBeatNode: { value: -1 }, uBeat: { value: 1 },
         uHazeNear: { value: 0 },
         uHazeFar: { value: 1 },
         uHazeOn: { value: 0 },
@@ -118,8 +117,6 @@ export default function DataParticles() {
     u.uGatherNode.value = gathering ? rv.idx : -1;
     u.uGather.value = gathering ? rv.gather : -1;
     u.uGatherDim.value = gathering ? rv.gatherDim : 0;
-    u.uBeatNode.value = rv.idx;
-    u.uBeat.value = rv.idx >= 0 ? rv.scale : 1;
     u.uHazeNear.value = haze.near;
     u.uHazeFar.value = haze.far;
     u.uHazeOn.value = haze.on ? 1 : 0;

@@ -400,7 +400,7 @@ export default function DiseaseNodes() {
         time: { value: 0 }, usePlasma: { value: TIER === 'HIGH' ? 1.0 : 0.0 }, ...fogUniforms, ...gradeUniforms(), ...centreUniforms(),
         uCraterMap: { value: craterMap }, uCrater: { value: craterMap ? 1.0 : 0.0 }, uAnimate: { value: 1.0 },
         // A story reveal's light on one sphere (sceneRefs.reveal).
-        uRevealNode: { value: -1 }, uRevealKind: { value: 0 }, uRevealP: { value: 0 }, uRevealDark: { value: 0 },
+        uRevealNode: { value: -1 }, uRevealP: { value: 0 }, uRevealDark: { value: 0 },
       },
       vertexShader: plasmaVert,
       fragmentShader: plasmaFrag,
@@ -501,11 +501,10 @@ export default function DiseaseNodes() {
       // A story reveal lighting one sphere (plasma material only).
       if (mat.uniforms.uRevealNode) {
         const rv = sceneRefs.reveal;
-        const on = rv.idx >= 0 && rv.shade > 0;
+        const on = rv.idx >= 0;
         mat.uniforms.uRevealNode.value = on ? rv.idx : -1;
-        mat.uniforms.uRevealKind.value = on ? rv.shade : 0;
         mat.uniforms.uRevealP.value = rv.p;
-        mat.uniforms.uRevealDark.value = rv.dark;
+        mat.uniforms.uRevealDark.value = on ? rv.dark : 0;
       }
     }
 
@@ -649,7 +648,6 @@ export default function DiseaseNodes() {
     }
     const swellOn = storyOn && !!storyPairs;
     const revealIdx = sceneRefs.reveal.idx;
-    const revealScale = sceneRefs.reveal.scale;
     const revealPresence = sceneRefs.reveal.presence;
 
     for (let i = 0; i < count; i++) {
@@ -694,8 +692,6 @@ export default function DiseaseNodes() {
         ? r * is * (1 + bAmp * Math.sin(bFreq[i] * bT + bPhase[i]))
         : r * is;
       if (swellOn) rr *= 1 + FLASH_SWELL * storyPairs[i * 2];
-      // A story reveal's beat on its one sphere (1 at rest).
-      if (i === revealIdx) rr *= revealScale;
       // The comet: local +Y is the travel axis (that is what _q4 was built
       // from), so the stretch goes on Y alone. It is exactly 1.000 by p = 0.92
       // and for every landed node, which makes this a sphere again before any

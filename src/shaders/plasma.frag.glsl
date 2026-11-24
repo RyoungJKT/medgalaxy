@@ -11,9 +11,8 @@ uniform float litGain;        // the story's ignition gain (sceneRefs.story.litG
 uniform samplerCube uCraterMap; // baked crater pattern: rgb = bump gradient, a = crater floor value (src/utils/craterMap.js)
 uniform float uCrater;          // 1 when the map exists (HIGH tier), else 0: lit without craters
 uniform float uAnimate;         // 1 at load level 0, else 0: the animated surface holds still
-uniform float uRevealKind;      // a story reveal's light (revealStyles.js SHADE): 0 none, 1 from the centre, 2 sunrise, 3 even
-uniform float uRevealP;         // 0..1, how much of the revealed sphere is lit
-uniform float uRevealDark;      // 0..1, how far its darkness is applied
+uniform float uRevealP;         // a story reveal (revealStyles.js): 0..1, how much of its own light the revealed sphere has
+uniform float uRevealDark;      // 0..1, how far its darkness is applied; 0 when no reveal is shading a sphere
 
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
 varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim, vFlash, vLit, vSizeNdc;
@@ -87,12 +86,9 @@ const float CRATER_DEPTH = 0.35;                             // crater shadow de
 const float CRATER_SCALE = 5.5;                              // crater density
 const float CRATER_BOWL = 0.45;                              // crater floor width: smoothstep(0, CRATER_BOWL, distance), baked into the map
 const float CRATER_LOD_BIAS = 0.0;                           // crater map mip bias: 0.0 keeps the hardware's own mip choice
-// A story reveal (src/utils/revealStyles.js): the unlit part of the revealed
-// sphere at this fraction of its colour, the width of the soft edge between
-// lit and unlit, and the brighter band that leads the light from the centre.
+// A story reveal (src/utils/revealStyles.js): the revealed sphere, while it
+// waits dark, at this fraction of its colour.
 const float REVEAL_UNLIT = 0.10;
-const float REVEAL_EDGE = 0.28;
-const float REVEAL_FRONT = 0.45;
 
 // normalize() that never divides by zero.
 vec3 safeNormalize(vec3 v, vec3 fallback){ float l = length(v); return l > 1e-6 ? v / l : fallback; }
@@ -302,33 +298,12 @@ void main(){
   }
 
   // ── A story reveal: the sphere dark until its light arrives ──
-  // One sphere at a time (vReveal). Kind 1 lights it from the centre of its
-  // disc outward, kind 2 like a sunrise crossing its face, kind 3 evenly.
-  // uRevealDark fades the darkness in. Fully lit (uRevealP 1) every kind
-  // leaves the colour as it was, so the reveal lets go without a step; kind 0
-  // (no reveal, and the site's own reveal) skips the block.
-  if (vReveal > 0.5 && uRevealKind > 0.5) {
-    float rp = clamp(uRevealP, 0.0, 1.0);
-    float lit = rp;
-    float front = 0.0;
-    if (uRevealKind < 1.5) {
-      float rho = sqrt(max(0.0, 1.0 - NdotV * NdotV));     // 0 at the centre of the disc, 1 at its edge
-      float edge = rp * (1.0 + REVEAL_EDGE);
-      float unlit = smoothstep(edge - REVEAL_EDGE, edge, rho);
-      lit = 1.0 - unlit;
-      front = (1.0 - abs(2.0 * unlit - 1.0)) * (1.0 - rp);
-    } else if (uRevealKind < 2.5) {
-      // The light swings from behind the sphere, round its left side, to the
-      // camera: a thin crescent, a half, then the whole face.
-      vec3 Nv = safeNormalize(vNormal, V);
-      float th = rp * 3.14159265;
-      vec3 Ls = normalize(vec3(-sin(th), 0.18, -cos(th)));
-      lit = smoothstep(-0.04, 0.24, dot(Nv, Ls));
-      lit = mix(lit, 1.0, smoothstep(0.80, 1.0, rp));
-    }
-    float dk = clamp(uRevealDark, 0.0, 1.0);
-    col *= mix(1.0, mix(REVEAL_UNLIT, 1.0, lit), dk);
-    col += vColor * REVEAL_FRONT * front * dk;
+  // One sphere at a time (vReveal), brightening evenly as its dots land.
+  // uRevealDark fades the darkness in. With its light whole (uRevealP 1) the
+  // colour is as it was, so the reveal lets go without a step.
+  if (vReveal > 0.5 && uRevealDark > 0.0) {
+    float lit = clamp(uRevealP, 0.0, 1.0);
+    col *= mix(1.0, mix(REVEAL_UNLIT, 1.0, lit), clamp(uRevealDark, 0.0, 1.0));
   }
 
   // Last line of defence: no NaN or Inf, nothing negative, nothing above

@@ -185,7 +185,7 @@ export default function GlowSprites() {
     // A story reveal that keeps its sphere dark until its light arrives
     // (sceneRefs.reveal) holds the halo back with it.
     const rv = sceneRefs.reveal;
-    const revealLit = rv.idx === supernovaTargetIdx && rv.shade > 0 ? 1 - rv.dark * (1 - rv.p) : 1;
+    const revealLit = rv.idx === supernovaTargetIdx ? 1 - rv.dark * (1 - rv.p) : 1;
     const revealSlot = rv.idx >= 0 && slotOf.has(rv.idx) ? slotOf.get(rv.idx) : -1;
     const boostValue = boostSlot >= 0 ? (BOOST[supernovaPhase] || 0) * revealLit : 0;
 
