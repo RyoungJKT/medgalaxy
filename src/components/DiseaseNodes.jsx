@@ -14,7 +14,7 @@ import { STAGE } from '../utils/stage';
 import { bakeCraterMap } from '../utils/craterMap';
 import { raySpheres } from '../utils/raySpheres';
 import { FLAGS } from '../utils/urlFlags';
-import { GROUP, ringGroup, ringVisibility, pickRadius, hasSphere } from '../utils/lookState';
+import { GROUP, ringGroup, ringVisibility, pickRadius } from '../utils/lookState';
 import { ringGateTarget, gateStep, storyPlaying } from '../utils/storyRings';
 import { createNodeFrame, writeNode, writeNodeColor, packStory, clearStory } from '../utils/nodeFrame';
 import { hazeRange, fieldRadiusOf } from '../utils/haze';
@@ -318,8 +318,8 @@ export default function DiseaseNodes() {
   }, [nodeFrame]);
   const fieldFadeRef = useRef(1);
   // Each disease's ring gate (utils/storyRings.js): 1, except while a story
-  // plays (a short one, "One minute" or "To the edge"), when no sphere
-  // carries a ring.
+  // plays (a short one, "One minute" or "To the edge"), when no ring is
+  // drawn.
   const ringGateRef = useRef(null);
   // The story's arrays, sized to this list so `on: true` plus values is all a
   // driver (the engine, a harness) needs.
@@ -654,8 +654,8 @@ export default function DiseaseNodes() {
     const swellOn = storyOn && !!storyPairs;
     const revealIdx = sceneRefs.reveal.idx;
     const revealPresence = sceneRefs.reveal.presence;
-    // A short story draws no ring on a sphere: the rings fade out and come
-    // back when it ends. A ring with no sphere stays, faint.
+    // A story draws no ring at all, on a sphere or alone: the rings fade out
+    // and come back when it ends.
     if (!ringGateRef.current || ringGateRef.current.length !== count) ringGateRef.current = new Float32Array(count).fill(1);
     const ringGate = ringGateRef.current;
     const inStory = storyPlaying(store.storyActive, storyOn);
@@ -693,7 +693,7 @@ export default function DiseaseNodes() {
       // so, and is never dropped for a sphere near its papers size.
       const eNode = e * fieldFade;
       const ringVis = ringVisibility(rMorph, rPap[i]);
-      const gate = gateStep(ringGate[i], ringGateTarget(inStory, hasSphere(groups[i])), dt);
+      const gate = gateStep(ringGate[i], ringGateTarget(inStory), dt);
       ringGate[i] = gate;
       const ring = (groups[i] === GROUP.NOT_GLOBAL ? Math.max(e, ringVis) : ringVis) * fieldFade * gate;
       springStepInto(_spring, hoverScaleRef.current[i], hoverVelRef.current[i], i === hoverIdx ? HOVER_SCALE : 1, dt, HOVER_TC);

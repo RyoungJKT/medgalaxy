@@ -1,7 +1,7 @@
 // "One minute": sixty seconds of real time on the map. A red flash on a
 // sphere is one death from that disease and a white spark on it is one new
-// paper, both at the rate the data gives. No sphere wears a ring while it
-// plays (storyRings.js): research is the sparks, deaths the flashes. Pure
+// paper, both at the rate the data gives. No ring is drawn while it plays
+// (storyRings.js): research is the sparks, deaths the flashes. Pure
 // module, built like the opening film's timeline
 // (src/utils/filmTimeline.js): plain numbers, every continuous
 // channel a function of one clock, captions as data that cues fire once.
@@ -17,8 +17,8 @@ import { fmtFull } from './captions';
 import { hashAt } from './assembly';
 
 // The prologue (0 to PRE) teaches the picture while the clock holds at 0:00:
-// what a ball is, what its size means, what a faint circle with no ball
-// means, and what a red flash and a white spark mean. Its caption times follow the reading rule
+// what a ball is, what its size means, why some diseases lose their ball,
+// and what a red flash and a white spark mean. Its caption times follow the reading rule
 // (readMs in storyTiming.js): every line is up for its reading time before the
 // next one comes, and the small line for its own. The minute runs from PRE to
 // PRE + 60 on the clock; every later time is the old story's time moved by PRE.
@@ -33,9 +33,10 @@ export const PROLOGUE = {
   size: "Now a ball's size shows how many people it kills each year.",
   sizeData: 'Deaths: the latest worldwide estimate for each disease.',
   // The size caption's swap. In the deaths sizes a disease with no death
-  // figure, or with zero deaths counted, has no ball (lookState.hasSphere):
-  // it keeps a faint circle, so it stays on the map (storyRings.js).
-  noBall: 'A faint circle with no ball: a disease with no deaths to show.',
+  // figure, or with zero deaths counted, has no ball (lookState.hasSphere),
+  // and a story draws no ring in its place (storyRings.js): its ball is seen
+  // to shrink away as the sizes change, and this line says why.
+  noBall: 'A disease with no deaths to show has no ball.',
   flash: 'A red flash: one person has just died of that disease.',
   spark: 'A white spark: one new research paper on that disease.',
 };

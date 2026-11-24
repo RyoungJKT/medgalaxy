@@ -23,9 +23,9 @@ import {
 import { isControl } from './StoryEngine';
 
 // ─── "One minute": the engine ────────────────────────────────────────────────
-// A prologue that teaches the picture (what a ball, its size, a faint circle
-// with no ball, a red flash and a white spark mean; the camera eases toward
-// one example ball while the clock holds at 0:00), then sixty seconds of real time on the map,
+// A prologue that teaches the picture (what a ball, its size, a red flash
+// and a white spark mean, and why some diseases lose their ball; the camera
+// eases toward one example ball while the clock holds at 0:00), then sixty seconds of real time on the map,
 // in one continuous take: the field drains and takes its deaths sizes during
 // the prologue, the camera travels to the most studied
 // disease and holds, travels to the one with the fewest papers for each death

@@ -9,18 +9,16 @@
 // frames the sphere alone (framing.js, `ring: false`).
 //
 // A disease with no sphere in the deaths sizes (no death count, or a count of
-// zero) is drawn as its ring alone, so it keeps that ring, faint, rather than
-// leaving the map.
+// zero) is drawn outside a story as its ring alone. In a story that ring goes
+// too: no white circle of any kind is on screen, and the disease has no mark
+// of its own until the story ends. The two longer stories say so in one line
+// (minuteStory.js PROLOGUE.noBall), and tests/storyRings.test.js holds every
+// story to subjects that keep a sphere where it shows them.
 //
 // "One minute" and "To the edge" follow the same rule (DiseaseNodes.jsx
-// closes the gate while either plays): their captions say what the faint
-// circle with no ball is (minuteStory.js PROLOGUE.noBall), research is shown
-// by the white spark on the sphere itself (Sparks.jsx), and nothing else in
-// them speaks of a ring.
+// closes the gate while either plays): research is shown by the white spark
+// on the sphere itself (Sparks.jsx), and nothing in them speaks of a ring.
 
-// How strongly a ring with no sphere is drawn while a story plays.
-export const RING_REST_FAINT = 0.4;
-// Seconds a ring takes to fade out or back in.
 export const RING_GATE_S = 0.4;
 
 // The disease a story is on: the one being revealed, else the one selected.
@@ -38,9 +36,8 @@ export function storyPlaying(storyActive, storyOn) {
   return !!storyActive || !!storyOn;
 }
 
-export function ringGateTarget(inStory, hasBall) {
-  if (!inStory) return 1;
-  return hasBall ? 0 : RING_REST_FAINT;
+export function ringGateTarget(inStory) {
+  return inStory ? 0 : 1;
 }
 
 // One frame of the fade toward `target`.
