@@ -1,54 +1,81 @@
-import React, { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
+import React, { useEffect, useState } from 'react';
 import useStore from '../../store';
 import { CC, CL } from '../../utils/constants';
-import { fmt, nR, isMob } from '../../utils/helpers';
+import { isMob } from '../../utils/helpers';
 import { fmtFull } from '../../utils/captions';
 import { trendOf } from '../../utils/cardPicture';
 import { studiedWith } from '../../utils/panelWords';
 import { SANS, MONO } from '../../utils/type';
-import { sceneRefs } from '../../sceneRefs';
 
-const pv = new THREE.Vector3();
-
-// On a computer the box says what the card and the side panel say, in their
-// words and their type: words in IBM Plex Sans, one size up, and the count of
-// research papers in IBM Plex Mono. On a phone, where neither of those shows
-// and the box has the narrow strip beside the sphere to fit in, it keeps the
-// site's font, its sizes and its short form.
+// The box says what the card and the side panel say, in their words and their
+// type: words in IBM Plex Sans, the count of research papers in IBM Plex Mono.
+// On a computer it follows the pointer over a sphere. On a phone, where the
+// card and the side panel do not show, it is the tap's only readout: a card
+// across the foot of the screen, one size up.
 const TYPE = {
-  desk: { plain: true, fontFamily: SANS, fontSize: 13, lineHeight: 1.45, name: 15, chip: 12 },
-  phone: { plain: false, fontFamily: MONO, fontSize: 12, name: 14, chip: 11 },
+  hover: { fontFamily: SANS, fontSize: 13, lineHeight: 1.45, name: 15, chip: 12 },
+  phone: { fontFamily: SANS, fontSize: 14, lineHeight: 1.45, name: 16, chip: 12 },
 };
 const TREND = { 1: '#22c55e', '-1': '#ef4444', 0: '#94a3b8' };
 
-function TooltipBox({ disease, connCount, style, type }) {
+// The phone card (CSS px). It used to sit beside the sphere, in the strip
+// between the sphere and the edge of the screen, where it was squeezed to a
+// few words a line and re-placed every frame. Now it keeps one place:
+//   across the foot of the screen, above the key (the key is 43 px tall
+//   on a 390 px wide phone), centred, the screen's width less a gutter each
+//   side and never wider than PHONE_MAX_W;
+//   in a wide, short window (a phone on its side) at the foot's left, no
+//   wider than PHONE_SIDE_W, clear of the sphere in the middle;
+//   near the top instead while something else has the foot of the screen
+//   (the Time Machine's rail, or the Spotlight's or the Roulette's caption):
+//   under the header and under the Time Machine's own button, which ends
+//   100 px down.
+export const PHONE_MAX_W = 420;
+export const PHONE_SIDE_W = 340;
+export const PHONE_GUTTER = 12;
+export const PHONE_FOOT = 56;
+export const PHONE_HEAD = 108;
+
+export function phoneCardPlace({ landscape = false, footBusy = false } = {}) {
+  const place = { position: 'fixed', width: `min(${landscape ? PHONE_SIDE_W : PHONE_MAX_W}px, calc(100vw - ${2 * PHONE_GUTTER}px))` };
+  if (footBusy) place.top = `calc(${PHONE_HEAD}px + env(safe-area-inset-top, 0px))`;
+  else place.bottom = `calc(${PHONE_FOOT}px + env(safe-area-inset-bottom, 0px))`;
+  if (landscape) {
+    place.left = `calc(${PHONE_GUTTER}px + env(safe-area-inset-left, 0px))`;
+  } else {
+    place.left = '50%';
+    place.transform = 'translateX(-50%)';
+  }
+  return place;
+}
+
+function TooltipBox({ disease, connCount, style, type, phone }) {
   const c = CC[disease.category];
   const trend = trendOf(disease);
+  const chip = (
+    <span style={{ fontSize: type.chip, padding: '1px 6px', borderRadius: 4, background: c + '22', color: c, whiteSpace: 'nowrap' }}>
+      {CL[disease.category]}
+    </span>
+  );
 
   return (
-    <div style={style}>
-      <div style={{ fontWeight: 600, fontSize: type.name, marginBottom: 3 }}>{disease.label}</div>
-      <span style={{ fontSize: type.chip, padding: '1px 6px', borderRadius: 4, background: c + '22', color: c }}>
-        {CL[disease.category]}
-      </span>
-      {type.plain ? (
-        <>
-          <div style={{ color: '#94a3b8', marginTop: 4 }}>
-            <span style={{ fontFamily: MONO }}>{fmtFull(disease.papers)}</span> research papers
-          </div>
-          {trend && <div style={{ color: TREND[trend.dir] }}>{trend.arrow} {trend.text}</div>}
-          <div style={{ color: '#64748b' }}>{studiedWith(connCount)}</div>
-        </>
+    <div style={style} data-mg-tapbox={phone ? '' : undefined}>
+      {phone ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 2, marginBottom: 4 }}>
+          <span style={{ fontWeight: 600, fontSize: type.name }}>{disease.label}</span>
+          {chip}
+        </div>
       ) : (
         <>
-          <div style={{ color: '#94a3b8', marginTop: 4 }}>
-            {fmt(disease.papers)} papers{' '}
-            {trend && <span style={{ color: TREND[trend.dir] }}>{trend.arrow}{trend.short}</span>}
-          </div>
-          <div style={{ color: '#64748b' }}>{connCount} connections</div>
+          <div style={{ fontWeight: 600, fontSize: type.name, marginBottom: 3 }}>{disease.label}</div>
+          {chip}
         </>
       )}
+      <div style={{ color: '#94a3b8', marginTop: phone ? 0 : 4 }}>
+        <span style={{ fontFamily: MONO }}>{fmtFull(disease.papers)}</span> research papers
+      </div>
+      {trend && <div style={{ color: TREND[trend.dir] }}>{trend.arrow} {trend.text}</div>}
+      <div style={{ color: phone ? '#94a3b8' : '#64748b' }}>{studiedWith(connCount)}</div>
     </div>
   );
 }
@@ -60,10 +87,13 @@ export default function Tooltip() {
   // A story owns the frame: its caption and the name beside the sphere
   // already say who this is (plan 6), so the card stays away.
   const storyActive = useStore(s => s.storyActive);
+  const tmPhase = useStore(s => s.tmPhase);
+  const spotlightActive = useStore(s => s.spotlightActive);
+  const roulettePhase = useStore(s => s.roulettePhase);
 
+  const mob = isMob();
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
-  const [anchorPos, setAnchorPos] = useState({ x: 0, y: 0 });
-  const rafRef = useRef(null);
+  const [landscape, setLandscape] = useState(() => typeof window !== 'undefined' && window.innerWidth > window.innerHeight);
 
   // Track mouse for hover tooltip
   useEffect(() => {
@@ -72,45 +102,15 @@ export default function Tooltip() {
     return () => window.removeEventListener('mousemove', onMove);
   }, []);
 
-  // Track selected node screen position for persistent tooltip. Desktop skips
-  // the per-frame setAnchorPos: the persistent box only ever renders on mobile.
+  // The phone card moves to the foot's left when the phone is turned on its side.
   useEffect(() => {
-    if (!selectedNode || !isMob() || storyActive) {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      return;
-    }
+    if (!mob) return undefined;
+    const onSize = () => setLandscape(window.innerWidth > window.innerHeight);
+    window.addEventListener('resize', onSize);
+    return () => window.removeEventListener('resize', onSize);
+  }, [mob]);
 
-    function track() {
-      const camera = sceneRefs.camera;
-      const canvas = sceneRefs.canvasElement;
-      if (!camera || !canvas) { rafRef.current = requestAnimationFrame(track); return; }
-
-      const curPos = useStore.getState().curPos;
-      const idx = selectedNode.index;
-      if (!curPos[idx]) { rafRef.current = requestAnimationFrame(track); return; }
-
-      pv.set(curPos[idx][0], curPos[idx][1], curPos[idx][2]);
-      const nodeR = nR(selectedNode.disease.papers);
-      const nodeDist = pv.distanceTo(camera.position);
-      pv.project(camera);
-
-      if (pv.z < 1 && pv.z > -1) {
-        const rc = canvas.getBoundingClientRect();
-        const tanHalfFov = Math.tan(Math.PI / 6);
-        const screenR = nodeR * rc.height / (2 * nodeDist * tanHalfFov);
-        const sx = (pv.x * 0.5 + 0.5) * rc.width;
-        const sy = (-pv.y * 0.5 + 0.5) * rc.height;
-        setAnchorPos({ x: sx + screenR + 16, y: sy - 20 });
-      }
-
-      rafRef.current = requestAnimationFrame(track);
-    }
-
-    rafRef.current = requestAnimationFrame(track);
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
-  }, [selectedNode, storyActive]);
-
-  const type = isMob() ? TYPE.phone : TYPE.desk;
+  const type = mob ? TYPE.phone : TYPE.hover;
   const baseStyle = {
     pointerEvents: 'none', zIndex: 100,
     background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)',
@@ -125,19 +125,24 @@ export default function Tooltip() {
   // sidebar does not render, so this is the tap's only readout.
   if (storyActive) return null;
 
-  // Persistent tooltip anchored to selected node
-  if (selectedNode && isMob()) {
+  // The phone's card for the selected disease. It stays under the header's
+  // menu (the header is at 40) and over the names in the scene.
+  if (selectedNode && mob) {
     const selDisease = selectedNode.disease;
     const selConnCount = connCounts.get(selectedNode.index) || 0;
+    const footBusy = (tmPhase ?? 'idle') !== 'idle' || !!spotlightActive || (roulettePhase ?? 'idle') !== 'idle';
 
     return (
       <TooltipBox
         disease={selDisease}
         connCount={selConnCount}
         type={type}
+        phone
         style={{
           ...baseStyle,
-          position: 'fixed', left: anchorPos.x, top: anchorPos.y,
+          ...phoneCardPlace({ landscape, footBusy }),
+          zIndex: 39, maxWidth: 'none', boxSizing: 'border-box',
+          borderRadius: 10, padding: '10px 14px',
           opacity: 0, animation: 'fadeIn 0.4s ease forwards',
         }}
       />

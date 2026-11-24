@@ -2,14 +2,16 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import useStore from '../store';
 import { gravOwnedNodes } from './GravityLens';
+import { isMob } from '../utils/helpers';
 
 export default function IdleDrift() {
   const phasesRef = useRef(null);
   const blendRef = useRef(0);
+  const mobRef = useRef(null);
 
   useFrame((state, delta) => {
     const { activeMode, curPos, catPos, diseases, introPhase, roulettePhase,
-            overtureActive } = useStore.getState();
+            overtureActive, selectedNode, storyActive } = useStore.getState();
     if (activeMode) { blendRef.current = 0; return; }
     if (roulettePhase !== 'idle') { blendRef.current = 0; return; }
     // The overture owns the field; drift eases back in from zero after it.
@@ -29,11 +31,20 @@ export default function IdleDrift() {
     const ph = phasesRef.current;
     const lerpRate = 1 - Math.pow(0.3, dt); // ~0.02 at 60fps, scales with frame rate
 
+    // On a phone the tapped disease glides to its resting place, where the
+    // camera looks, and holds still there. Its card sits across the foot of
+    // the screen (ui/Tooltip.jsx), and a small sphere, seen from as close as
+    // the camera goes to it, idles over a good part of the screen: it would
+    // slide under the card. A story keeps its own way with its sphere.
+    if (mobRef.current === null) mobRef.current = isMob();
+    const held = mobRef.current && selectedNode && !storyActive ? selectedNode.index : -1;
+
     for (let i = 0; i < count; i++) {
       if (gravOwnedNodes.has(i)) continue;
-      const tx = catPos[i][0] + Math.sin(t * 0.347 + ph[i]) * 12 * bl;
-      const ty = catPos[i][1] + Math.cos(t * 0.289 + ph[i] * 1.3) * 12 * bl;
-      const tz = catPos[i][2] + Math.sin(t * 0.231 + ph[i] * 0.7) * 10 * bl;
+      const a = i === held ? 0 : bl;
+      const tx = catPos[i][0] + Math.sin(t * 0.347 + ph[i]) * 12 * a;
+      const ty = catPos[i][1] + Math.cos(t * 0.289 + ph[i] * 1.3) * 12 * a;
+      const tz = catPos[i][2] + Math.sin(t * 0.231 + ph[i] * 0.7) * 10 * a;
       curPos[i][0] += (tx - curPos[i][0]) * lerpRate;
       curPos[i][1] += (ty - curPos[i][1]) * lerpRate;
       curPos[i][2] += (tz - curPos[i][2]) * lerpRate;

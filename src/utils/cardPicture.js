@@ -50,8 +50,7 @@ export function trendOf(d) {
   const text = decadeTrend(d ? d.trend : null, '').trim();
   if (!text) return null;
   const dir = Math.sign(d.trend);
-  const short = /from zero/.test(text) ? ' from zero' : `${Math.abs(d.trend)}%`;
-  return { text, short, dir, arrow: dir > 0 ? '↑' : dir < 0 ? '↓' : '→' };
+  return { text, dir, arrow: dir > 0 ? '↑' : dir < 0 ? '↓' : '→' };
 }
 
 // Everything the card prints for one disease.
