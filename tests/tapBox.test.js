@@ -62,8 +62,10 @@ describe('the tapped sphere on a phone', () => {
   // seen from close, crosses a good part of a phone screen that way, and the
   // card no longer follows it: measured before the hold, it sat up to 53 px
   // inside the card.
-  it('holds still at its resting place, outside stories, and only on a phone', () => {
-    expect(drift).toMatch(/const held = mobRef\.current && selectedNode && !storyActive \? selectedNode\.index : -1;/);
+  // Outside a story, only on a phone. (A short story holds its own disease
+  // still on every screen: tests/storyRings.test.js.)
+  it('holds still at its resting place', () => {
+    expect(drift).toMatch(/: mobRef\.current && selectedNode \? selectedNode\.index : -1;/);
     expect(drift).toMatch(/const a = i === held \? 0 : bl;/);
     expect(drift.match(/\* 1[02] \* a;/g)).toHaveLength(3);
   });

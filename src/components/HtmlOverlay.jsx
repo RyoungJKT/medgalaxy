@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { useMinute } from '../minuteStore';
 import { DUR } from '../utils/motion';
 import NodeLabels from './NodeLabels';
+import RingLabel from './ui/RingLabel';
 import Header from './ui/Header';
 import FilterBar from './ui/FilterBar';
 import Legend from './ui/Legend';
@@ -87,6 +88,7 @@ export default function HtmlOverlay() {
       }}
     >
       <NodeLabels />
+      <RingLabel />
       <div
         ref={chromeRef}
         data-mg-chrome=""
