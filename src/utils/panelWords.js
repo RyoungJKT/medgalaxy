@@ -58,6 +58,12 @@ export function sourceNote(short) {
   return `Source: ${body}${limit}.${forYear(m[2])}`;
 }
 
+// How many other diseases a disease is studied together with: the heading of
+// the panel's list, and the last line of the box that follows the pointer.
+export function studiedWith(n) {
+  return n === 1 ? 'Studied together with 1 other disease' : `Studied together with ${n} other diseases`;
+}
+
 export const DEATHS_LABEL = 'deaths each year';
 export const NOT_GLOBAL_NOTE = 'No worldwide estimate is published. Methodology names where this figure comes from.';
 export const NO_FIGURE_NOTE = 'No worldwide estimate is published.';

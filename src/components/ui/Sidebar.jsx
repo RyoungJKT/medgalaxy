@@ -8,8 +8,9 @@ import { ratioStr, fmtFull } from '../../utils/captions';
 import { perDeath, decadeTrend } from '../../utils/storyTiming';
 import { glossOf } from '../../content/plainWords';
 import { isShortName } from '../../content/shortNames';
-import { deathsRow, sentence } from '../../utils/panelWords';
+import { deathsRow, sentence, studiedWith } from '../../utils/panelWords';
 import { DUR, EASE } from '../../utils/motion';
+import { SANS, MONO } from '../../utils/type';
 
 // Select (DIRECTION section 4): "sidebar slides in 280ms expo.out with a
 // 40ms per-section content stagger." 280/40 are the paragraph's own explicit
@@ -22,20 +23,26 @@ const sectionAnim = (i) => ({
   animationDelay: `${i * SECTION_STAGGER_MS}ms`,
 });
 
-// Type scale for the panel. Nothing in it is smaller than 12px.
-const BODY = { fontSize: 14, lineHeight: 1.6, color: '#cbd5e1' };
-const NOTE = { fontSize: 12, lineHeight: 1.5, color: '#94a3b8' };
-const FAINT = { fontSize: 12, lineHeight: 1.5, color: '#64748b' };
-const HEAD = { fontSize: 14, fontWeight: 600, color: '#e2e8f0', margin: '0 0 10px' };
+// Type scale for the panel. Its words are in IBM Plex Sans and its figures in
+// IBM Plex Mono, as on the card beside the sphere (utils/type.js). No words
+// in it are smaller than 13px.
+const BODY = { fontSize: 15, lineHeight: 1.6, color: '#cbd5e1' };
+const NOTE = { fontSize: 13, lineHeight: 1.5, color: '#94a3b8' };
+const FAINT = { fontSize: 13, lineHeight: 1.5, color: '#64748b' };
+const HEAD = { fontSize: 15, fontWeight: 600, color: '#e2e8f0', margin: '0 0 10px' };
+// A figure standing on its own keeps the site's font.
+const FIGURE = { fontFamily: MONO };
 const LINE = '1px solid rgba(255,255,255,0.06)';
 const dot = (color) => ({ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 });
 
 // One row of "In numbers": a figure, a label beside it, notes under it.
-function NumberRow({ figure, figureStyle, label, children, first }) {
+// `mono` is for a figure that is a number; one written in words ("No count")
+// stays in the panel's own font.
+function NumberRow({ figure, mono, figureStyle, label, children, first }) {
   return (
     <div style={{ padding: '14px 0', borderTop: first ? 'none' : LINE }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 2 }}>
-        <span style={{ fontSize: 22, fontWeight: 600, color: '#e2e8f0', lineHeight: 1.25, ...figureStyle }}>{figure}</span>
+        <span style={{ fontSize: 22, fontWeight: 600, color: '#e2e8f0', lineHeight: 1.25, ...(mono ? FIGURE : null), ...figureStyle }}>{figure}</span>
         {label && <span style={{ ...BODY }}>{label}</span>}
       </div>
       {children}
@@ -78,7 +85,7 @@ function InsightSection({ title, open, onToggle, children }) {
         style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
           width: '100%', padding: '14px 20px', background: 'none', border: 'none', cursor: 'pointer',
-          fontFamily: 'inherit', fontSize: 14, fontWeight: 600, color: '#e2e8f0', textAlign: 'left', lineHeight: 1.4,
+          fontFamily: 'inherit', fontSize: 15, fontWeight: 600, color: '#e2e8f0', textAlign: 'left', lineHeight: 1.4,
         }}
       >
         <span>{title}</span>
@@ -219,8 +226,8 @@ export default function Sidebar() {
 
 
   const panelStyle = mob
-    ? { position: 'absolute', bottom: 0, left: 0, right: 0, height: panelH + 'vh', maxHeight: panelH + 'vh', background: 'rgba(10,16,30,0.96)', backdropFilter: 'blur(16px)', borderTop: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px 16px 0 0', fontFamily: 'IBM Plex Mono,monospace', color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 11 }
-    : { position: 'absolute', top: 75, right: 0, width: 'clamp(333px, 28vw, 400px)', height: 'calc(100% - 75px)', background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)', borderLeft: '1px solid rgba(255,255,255,0.06)', fontFamily: 'IBM Plex Mono,monospace', color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 14 };
+    ? { position: 'absolute', bottom: 0, left: 0, right: 0, height: panelH + 'vh', maxHeight: panelH + 'vh', background: 'rgba(10,16,30,0.96)', backdropFilter: 'blur(16px)', borderTop: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px 16px 0 0', fontFamily: MONO, color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 11 }
+    : { position: 'absolute', top: 75, right: 0, width: 'clamp(333px, 28vw, 400px)', height: 'calc(100% - 75px)', background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)', borderLeft: '1px solid rgba(255,255,255,0.06)', fontFamily: SANS, color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 15 };
 
   return (
     <>
@@ -248,27 +255,27 @@ export default function Sidebar() {
             >&times;</button>
           </div>
           <p style={{ ...BODY, margin: '6px 0 10px' }}>{sentence(glossOf(disease))}</p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#cbd5e1' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1' }}>
             <span style={dot(c)} />
             <span>{CL[disease.category]}</span>
           </div>
         </div>
         {/* The data file's own description, kept word for word */}
-        <div style={{ padding: '14px 20px 4px', fontSize: 13, lineHeight: 1.55, color: '#94a3b8', ...sectionAnim(1) }}>
+        <div style={{ padding: '14px 20px 4px', fontSize: 14, lineHeight: 1.55, color: '#94a3b8', ...sectionAnim(1) }}>
           In medical terms: {disease.description}
         </div>
         {/* In numbers */}
         <section style={{ padding: '14px 20px 6px', ...sectionAnim(2) }}>
           <h3 style={{ ...HEAD, margin: 0 }}>In numbers</h3>
-          <NumberRow first figure={fmtFull(disease.papers)} label="research papers">
+          <NumberRow first mono figure={fmtFull(disease.papers)} label="research papers">
             <div style={{ ...NOTE, marginTop: 4 }}>All years, counted on PubMed, the public index of medical research.</div>
             {trendLine && <div style={{ ...NOTE, color: tc, marginTop: 4 }}>{ar} {trendLine}</div>}
           </NumberRow>
-          <NumberRow figure={deaths.figure} label={deaths.label}>
+          <NumberRow mono={/^\d/.test(deaths.figure)} figure={deaths.figure} label={deaths.label}>
             {deaths.note && <div style={{ ...NOTE, marginTop: 4 }}>{deaths.note}</div>}
           </NumberRow>
           {disease.mortality > 0 && (
-            <NumberRow figure={sentence(perDeath(disease, true)).replace(/\.$/, '')} figureStyle={{ fontSize: 16, lineHeight: 1.45 }}>
+            <NumberRow figure={sentence(perDeath(disease, true)).replace(/\.$/, '')} figureStyle={{ fontSize: 17, lineHeight: 1.4 }}>
               <div style={{ ...NOTE, marginTop: 4 }}>
                 Research papers from all years, against deaths in one year. As a ratio: {ppdStr} papers per death.
               </div>
@@ -295,15 +302,15 @@ export default function Sidebar() {
           <a
             href={`https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(pubmedTermFor(disease.id, disease.label))}&sort=date`}
             target="_blank" rel="noopener noreferrer"
-            style={{ display: 'block', textAlign: 'center', padding: '10px 0', borderRadius: 6, background: c + '22', color: c, textDecoration: 'none', fontSize: 14, fontWeight: 500 }}
+            style={{ display: 'block', textAlign: 'center', padding: '10px 0', borderRadius: 6, background: c + '22', color: c, textDecoration: 'none', fontSize: 15, fontWeight: 600 }}
           >See these research papers on PubMed &rarr;</a>
         </div>
         {/* Studied together */}
         <section style={{ padding: '14px 20px 16px', borderTop: LINE, ...sectionAnim(5) }}>
           <h3 style={{ ...HEAD, marginBottom: 6 }}>
-            {conns.length === 1 ? 'Studied together with 1 other disease' : `Studied together with ${conns.length} other diseases`}
+            {studiedWith(conns.length)}
           </h3>
-          <p style={{ fontSize: 13, lineHeight: 1.55, color: '#94a3b8', margin: '0 0 10px' }}>
+          <p style={{ fontSize: 14, lineHeight: 1.55, color: '#94a3b8', margin: '0 0 10px' }}>
             Diseases that appear in the same research papers, which can mean shared causes, risks or care. The number beside each is how many results PubMed gives, across all years, when the two disease names are searched together.
           </p>
           <div>
@@ -319,7 +326,7 @@ export default function Sidebar() {
                 >
                   <span style={dot(cc2)} />
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ display: 'block', fontSize: 14, lineHeight: 1.4, color: '#cbd5e1' }}>{cn.d.label}</span>
+                    <span style={{ display: 'block', fontSize: 15, lineHeight: 1.4, color: '#cbd5e1' }}>{cn.d.label}</span>
                     {/* A bare abbreviation (ALS, COPD) gets its plain description
                         under it, as the stories do. */}
                     {isShortName(cn.d) && <span style={{ display: 'block', ...NOTE }}>{glossOf(cn.d)}</span>}
@@ -329,7 +336,7 @@ export default function Sidebar() {
                         stated query, but the reader is told what it is. */}
                     {cn.termOverlap && <span style={{ display: 'block', ...FAINT }}>one name contains the other</span>}
                   </span>
-                  <span style={{ color: '#94a3b8', fontSize: 13, whiteSpace: 'nowrap' }}>{fmtFull(cn.sp)}</span>
+                  <span style={{ ...FIGURE, color: '#94a3b8', fontSize: 13, whiteSpace: 'nowrap' }}>{fmtFull(cn.sp)}</span>
                 </div>
               );
             })}
@@ -339,7 +346,7 @@ export default function Sidebar() {
               type="button"
               aria-expanded={showAllConns}
               onClick={() => setAllConnsFor(showAllConns ? null : disease.id)}
-              style={{ marginTop: 10, padding: '8px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)', borderRadius: 6, color: '#cbd5e1', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}
+              style={{ marginTop: 10, padding: '8px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)', borderRadius: 6, color: '#cbd5e1', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14 }}
             >{showAllConns ? 'Show fewer' : `Show all ${conns.length}`}</button>
           )}
         </section>
@@ -358,8 +365,8 @@ export default function Sidebar() {
                     {key === 'top3Reasons' ? (
                       Object.entries(val).map(([did, reason]) => (
                         <div key={did} style={{ marginBottom: 12 }}>
-                          <div style={{ fontSize: 14, fontWeight: 600, color: '#e2e8f0', lineHeight: 1.5 }}>{diseases.find(d => d.id === did)?.label || did}</div>
-                          <div style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.6 }}>{reason}</div>
+                          <div style={{ fontSize: 15, fontWeight: 600, color: '#e2e8f0', lineHeight: 1.5 }}>{diseases.find(d => d.id === did)?.label || did}</div>
+                          <div style={{ fontSize: 14, color: '#94a3b8', lineHeight: 1.6 }}>{reason}</div>
                         </div>
                       ))
                     ) : (

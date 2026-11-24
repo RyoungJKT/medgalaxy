@@ -140,10 +140,18 @@ describe('cardModel', () => {
 
 describe('trendOf', () => {
   it('gives the words without the noun, an arrow and a direction', () => {
-    expect(trendOf({ trend: 66 })).toEqual({ text: 'up 66% in ten years', dir: 1, arrow: '↑' });
-    expect(trendOf({ trend: -25 })).toEqual({ text: 'down 25% in ten years', dir: -1, arrow: '↓' });
-    expect(trendOf({ trend: 0 })).toEqual({ text: 'steady over ten years', dir: 0, arrow: '→' });
-    expect(trendOf({ trend: 999 })).toEqual({ text: 'surged from zero in ten years', dir: 1, arrow: '↑' });
+    expect(trendOf({ trend: 66 })).toEqual({ text: 'up 66% in ten years', short: '66%', dir: 1, arrow: '↑' });
+    expect(trendOf({ trend: -25 })).toEqual({ text: 'down 25% in ten years', short: '25%', dir: -1, arrow: '↓' });
+    expect(trendOf({ trend: 0 })).toEqual({ text: 'steady over ten years', short: '0%', dir: 0, arrow: '→' });
+  });
+  // 999 marks research that began inside the ten years (COVID-19); it is not
+  // a measured rise, so neither form prints it as a percentage.
+  it('never prints the stored 999 as a percentage', () => {
+    expect(trendOf({ trend: 999 })).toEqual({ text: 'surged from zero in ten years', short: ' from zero', dir: 1, arrow: '↑' });
+    for (const d of diseases) {
+      const t = trendOf(d);
+      if (t) expect(`${t.text} ${t.short}`, d.id).not.toMatch(/999/);
+    }
   });
   it('gives nothing where there is no trend', () => {
     expect(trendOf({ trend: null })).toBeNull();

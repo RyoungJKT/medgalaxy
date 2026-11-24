@@ -72,9 +72,10 @@
          set; the onload swap applies it once it lands. display=swap (and the
          monospace fallback in the font-family stack) means the shell paints
          instantly in fallback monospace and swaps in place, no invisible text.
-         IBM Plex Sans is for the words on the card beside a selected disease
-         (CompareCards.jsx); the browser fetches its file only where that card
-         can open. -->
+         IBM Plex Sans is for the words on the card beside a selected disease,
+         in the side panel and in the box that follows the pointer
+         (src/utils/type.js); the browser fetches its file only where one of
+         those can show. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />

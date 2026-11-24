@@ -7,6 +7,8 @@ import { glossOf, plainName } from '../../content/plainWords';
 import { isShortName } from '../../content/shortNames';
 import { DUR, CARD_PICTURE } from '../../utils/motion';
 import { cardModel, topLinks, symbolSize, selectedLabelHalfWidth } from '../../utils/cardPicture';
+// The card's words are in IBM Plex Sans and its figures in IBM Plex Mono.
+import { SANS, MONO } from '../../utils/type';
 import { sceneRefs } from '../../sceneRefs';
 
 // The card that opens beside a selected disease ("The picture"). It compares
@@ -38,10 +40,6 @@ const H_ESTIMATE = 460;
 // that reaches further left.
 const GAP = 16;
 
-// The card's words are in IBM Plex Sans and its figures in IBM Plex Mono, the
-// font of the rest of the site (the two were drawn as one family).
-const SANS = "'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif";
-const MONO = "'IBM Plex Mono', monospace";
 const INK = '#e2e8f0';
 const INK2 = '#cbd5e1';
 const MUTE = '#94a3b8';

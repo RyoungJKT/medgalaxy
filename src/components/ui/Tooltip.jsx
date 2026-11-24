@@ -3,28 +3,52 @@ import * as THREE from 'three';
 import useStore from '../../store';
 import { CC, CL } from '../../utils/constants';
 import { fmt, nR, isMob } from '../../utils/helpers';
+import { fmtFull } from '../../utils/captions';
+import { trendOf } from '../../utils/cardPicture';
+import { studiedWith } from '../../utils/panelWords';
+import { SANS, MONO } from '../../utils/type';
 import { sceneRefs } from '../../sceneRefs';
 
 const pv = new THREE.Vector3();
 
-function TooltipBox({ disease, connCount, style }) {
+// On a computer the box says what the card and the side panel say, in their
+// words and their type: words in IBM Plex Sans, one size up, and the count of
+// research papers in IBM Plex Mono. On a phone, where neither of those shows
+// and the box has the narrow strip beside the sphere to fit in, it keeps the
+// site's font, its sizes and its short form.
+const TYPE = {
+  desk: { plain: true, fontFamily: SANS, fontSize: 13, lineHeight: 1.45, name: 15, chip: 12 },
+  phone: { plain: false, fontFamily: MONO, fontSize: 12, name: 14, chip: 11 },
+};
+const TREND = { 1: '#22c55e', '-1': '#ef4444', 0: '#94a3b8' };
+
+function TooltipBox({ disease, connCount, style, type }) {
   const c = CC[disease.category];
-  const t = disease.trend;
-  const ar = t > 0 ? '\u2191' : t < 0 ? '\u2193' : '\u2192';
+  const trend = trendOf(disease);
 
   return (
     <div style={style}>
-      <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 3 }}>{disease.label}</div>
-      <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: c + '22', color: c }}>
+      <div style={{ fontWeight: 600, fontSize: type.name, marginBottom: 3 }}>{disease.label}</div>
+      <span style={{ fontSize: type.chip, padding: '1px 6px', borderRadius: 4, background: c + '22', color: c }}>
         {CL[disease.category]}
       </span>
-      <div style={{ color: '#94a3b8', marginTop: 4 }}>
-        {fmt(disease.papers)} papers{' '}
-        <span style={{ color: t > 0 ? '#22c55e' : t < 0 ? '#ef4444' : '#94a3b8' }}>
-          {ar}{Math.abs(t)}%
-        </span>
-      </div>
-      <div style={{ color: '#64748b' }}>{connCount} connections</div>
+      {type.plain ? (
+        <>
+          <div style={{ color: '#94a3b8', marginTop: 4 }}>
+            <span style={{ fontFamily: MONO }}>{fmtFull(disease.papers)}</span> research papers
+          </div>
+          {trend && <div style={{ color: TREND[trend.dir] }}>{trend.arrow} {trend.text}</div>}
+          <div style={{ color: '#64748b' }}>{studiedWith(connCount)}</div>
+        </>
+      ) : (
+        <>
+          <div style={{ color: '#94a3b8', marginTop: 4 }}>
+            {fmt(disease.papers)} papers{' '}
+            {trend && <span style={{ color: TREND[trend.dir] }}>{trend.arrow}{trend.short}</span>}
+          </div>
+          <div style={{ color: '#64748b' }}>{connCount} connections</div>
+        </>
+      )}
     </div>
   );
 }
@@ -86,12 +110,13 @@ export default function Tooltip() {
     return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
   }, [selectedNode, storyActive]);
 
+  const type = isMob() ? TYPE.phone : TYPE.desk;
   const baseStyle = {
     pointerEvents: 'none', zIndex: 100,
     background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)',
     maxWidth: 276, border: '1px solid rgba(255,255,255,0.08)',
     borderRadius: 8, padding: '8px 12px',
-    fontFamily: 'IBM Plex Mono,monospace', fontSize: 12, color: '#e2e8f0',
+    fontFamily: type.fontFamily, fontSize: type.fontSize, lineHeight: type.lineHeight, color: '#e2e8f0',
   };
 
   // Task 3 (2026-09-10 plan): on desktop the sidebar and the compare card
@@ -109,6 +134,7 @@ export default function Tooltip() {
       <TooltipBox
         disease={selDisease}
         connCount={selConnCount}
+        type={type}
         style={{
           ...baseStyle,
           position: 'fixed', left: anchorPos.x, top: anchorPos.y,
@@ -129,6 +155,7 @@ export default function Tooltip() {
     <TooltipBox
       disease={disease}
       connCount={connCount}
+      type={type}
       style={{
         ...baseStyle,
         position: 'fixed', left: mousePos.x + 15, top: mousePos.y + 15,

@@ -4,8 +4,10 @@ import { ringGroup, GROUP } from '../src/utils/lookState';
 import { mortalitySourceLabel } from '../src/utils/mortalityLabel';
 import { fmtWord } from '../src/utils/captions';
 import {
-  sentence, deathsRow, sourceNote, NOT_GLOBAL_NOTE, NO_FIGURE_NOTE,
+  sentence, deathsRow, sourceNote, studiedWith, NOT_GLOBAL_NOTE, NO_FIGURE_NOTE,
 } from '../src/utils/panelWords';
+import connections from '../data/connections.json';
+import { processData } from '../src/utils/helpers';
 
 describe('sentence', () => {
   it('capitalises the first letter and adds a full stop', () => {
@@ -115,5 +117,18 @@ describe('deathsRow', () => {
       const { note, label } = deathsRow(d);
       expect(note + label, d.id).not.toMatch(/[–—§]|deaths\/yr/);
     }
+  });
+});
+
+describe('studiedWith', () => {
+  it('counts the other diseases, one or many', () => {
+    expect(studiedWith(1)).toBe('Studied together with 1 other disease');
+    expect(studiedWith(38)).toBe('Studied together with 38 other diseases');
+  });
+  // The panel's heading and the box that follows the pointer both print it,
+  // and neither has a sentence for "none".
+  it('is never asked about a disease studied with no other', () => {
+    const { diseases: rows, connCounts } = processData(diseases, connections);
+    for (let i = 0; i < rows.length; i++) expect(connCounts.get(i), rows[i].id).toBeGreaterThan(0);
   });
 });

@@ -42,12 +42,16 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${fmtFull(n)} ${many}`);
 
 // The ten-year change in research papers for the line under their count:
-// storyTiming's words without the noun, an arrow, and the direction.
+// storyTiming's words without the noun, an arrow, and the direction. `short`
+// is the figure alone, for the box a tap opens on a phone. A stored 999 is
+// not a figure: it marks research that began inside the ten years, so it is
+// never printed as a percentage.
 export function trendOf(d) {
   const text = decadeTrend(d ? d.trend : null, '').trim();
   if (!text) return null;
   const dir = Math.sign(d.trend);
-  return { text, dir, arrow: dir > 0 ? '↑' : dir < 0 ? '↓' : '→' };
+  const short = /from zero/.test(text) ? ' from zero' : `${Math.abs(d.trend)}%`;
+  return { text, short, dir, arrow: dir > 0 ? '↑' : dir < 0 ? '↓' : '→' };
 }
 
 // Everything the card prints for one disease.
