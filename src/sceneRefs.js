@@ -138,6 +138,25 @@ export const sceneRefs = {
   //     far (scaled down on spheres drawn large). The film's hero never reads
   //     it, and the phone tier (colour only) ignores it.
   story: { on: false, flash: new Float32Array(0), spark: new Float32Array(0), lit: new Float32Array(0), litMax: 0, litGain: 1 },
+  // The story reveal's channels (src/utils/revealStyles.js), written by
+  // SupernovaReveal each frame while it reveals disease `idx` in a style other
+  // than the site's own, and at rest (idx -1) otherwise:
+  //   key        the style of the reveal in hand, or of the last one (kept
+  //              after it ends: the orbiting dust reads it through a story)
+  //   shade, dark, p   the sphere shader's uRevealKind, uRevealDark, uRevealP
+  //   scale      the sphere's size, times this (DiseaseNodes), and its ring's
+  //              and its dots' shell
+  //   presence   the strength of its ring, halo, dots and embers (1 at rest)
+  //   ring, sweep   its papers ring's size, times `ring`, and how far round
+  //              it is drawn (ring.vert.glsl, ring.frag.glsl)
+  //   gather, gatherDim   the disease's dots flying in (particle.vert.glsl)
+  //   comet      the travelling light (RevealComet.jsx): `on`, 0..1 along the
+  //              curve a, c, b (start, control, end), `alpha`, and the disease
+  //              it lands on
+  reveal: {
+    key: 'burst', idx: -1, shade: 0, dark: 0, p: 0, scale: 1, presence: 1, ring: 1, sweep: 1, gather: -1, gatherDim: 0,
+    comet: { on: false, p: 0, alpha: 0, idx: -1, tail: 0.2, a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0] },
+  },
   // The names a cinematic story shows, set by the story and read by
   // NodeLabels each frame while a cinematic story (useMinute.active) or the
   // opening film plays. Each owner (the minute engine, the film) sets its own

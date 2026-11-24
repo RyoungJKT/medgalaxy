@@ -14,6 +14,11 @@ uniform float uOnly;        // -1, or one disease's index to draw its particles 
 uniform float uHazeNear;
 uniform float uHazeFar;
 uniform float uHazeOn;
+uniform float uGatherNode;  // the disease whose motes a story reveal gathers (sceneRefs.reveal), or -1
+uniform float uGather;      // -1 while they rest, else 0..1 through their flight in
+uniform float uGatherDim;   // 0..1: the resting motes faded out ahead of the flight
+uniform float uBeatNode;    // the disease a story reveal is beating (Heartbeat), or -1
+uniform float uBeat;        // its motes' shell, times this
 
 attribute float aNode;
 attribute float aKind;      // 0 mote, 1 ember
@@ -55,6 +60,17 @@ const float SPARK_PX = 2.0;         // a sparking mote's CSS px
 // and dim to this fraction of their strength at a full drain, so the drained
 // field is graphite and the only colour is a flash, a spark or the ignition.
 const float MOTE_STORY_DIM = 0.35;
+// A story reveal's gathering (src/utils/revealStyles.js): each mote of the
+// revealed disease starts GATHER_FAR_MIN to GATHER_FAR_MIN + GATHER_FAR_SPAN
+// ring radii out and falls to its resting place on a spiral, the motes leaving
+// one after another over the first GATHER_STAGGER of the flight. In flight a
+// mote is brighter and larger than at rest, so the stream can be seen.
+const float GATHER_FAR_MIN = 4.5;
+const float GATHER_FAR_SPAN = 5.5;
+const float GATHER_STAGGER = 0.5;
+const float GATHER_SWIRL = 1.6;     // radians of extra turn at the start of the fall
+const float GATHER_ALPHA = 0.85;
+const float GATHER_PX = 2.0;
 
 vec3 sphereDir(float u, float y) {
   float a = u * TAU;
@@ -84,6 +100,17 @@ void main() {
     vec3 d = sphereDir(aSeed.x, aSeed.y * 2.0 - 1.0);
     float shell = aRadius * (BAND_IN + BAND_SPAN * aSeed.z * aSeed.z);
     float ang = uTime * TAU / mix(TURN_MIN, TURN_MAX, aSeed.w);
+    // A story reveal gathering this disease's motes: `landed` is this mote's
+    // own eased progress from far out (0) to its resting place (1), `flying`
+    // is 1 while it is on its way. Both leave every other mote untouched.
+    float gNode = step(abs(aNode - uGatherNode), 0.5);
+    float gOn = gNode * step(0.0, uGather);
+    float gLin = clamp((uGather - GATHER_STAGGER * fract(aSeed.x * 7.31 + aSeed.w)) / (1.0 - GATHER_STAGGER), 0.0, 1.0);
+    float landed = mix(1.0, 1.0 - (1.0 - gLin) * (1.0 - gLin) * (1.0 - gLin), gOn);
+    float flying = gOn * (1.0 - smoothstep(0.8, 1.0, gLin));
+    shell = mix(aRadius * (GATHER_FAR_MIN + GATHER_FAR_SPAN * aSeed.w), shell, landed);
+    shell *= mix(1.0, uBeat, step(abs(aNode - uBeatNode), 0.5));
+    ang += (1.0 - landed) * GATHER_SWIRL;
     float c = cos(ang), s = sin(ang);
     d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
     wp = centre + d * shell;
@@ -104,6 +131,12 @@ void main() {
     col = mix(col, vec3(CAP), spark);
     alpha = mix(alpha, show * SPARK_ALPHA * (1.0 - TAIL_FADE * aSeed.z) * dim * uMotes, spark);
     px = mix(px, SPARK_PX, spark);
+    // The gathering: faded out where it rested, unseen until it leaves, bright
+    // on its way in, and its resting look again as it lands.
+    alpha *= 1.0 - gNode * clamp(uGatherDim, 0.0, 1.0);
+    alpha = mix(alpha, show * GATHER_ALPHA * uMotes * smoothstep(0.0, 0.12, gLin), flying);
+    px = mix(px, GATHER_PX, flying);
+    col = mix(col, min(col * 1.6 + vec3(0.12), vec3(CAP)), flying);
   } else {
     // An ember: born on the drawn surface (upper part of the sphere), rising
     // along a mix of outward and world up by half the radius plus 2 units

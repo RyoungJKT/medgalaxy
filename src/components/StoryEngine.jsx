@@ -4,6 +4,7 @@ import { sceneRefs } from '../sceneRefs';
 import { storyProvenance } from '../utils/storyProvenance';
 import { storyViewFor } from '../utils/storyView';
 import { buildSequences, stepMs, isSubjectStep } from '../utils/storyTiming';
+import { revealMs } from '../utils/revealStyles';
 
 export { buildSequences };
 
@@ -73,7 +74,7 @@ function clearTimer() {
 function schedule() {
   clearTimer();
   if (!eng.seq || eng.held || eng.runningSince == null) return;
-  const left = stepMs(eng.seq[eng.step]) - elapsed();
+  const left = stepMs(eng.seq[eng.step], revealMs(useStore.getState().revealStyle)) - elapsed();
   eng.timer = setTimeout(() => { eng.timer = 0; storyNext(); }, Math.max(0, left));
 }
 
@@ -239,7 +240,7 @@ export function storyState() {
     steps: eng.seq ? eng.seq.length : 0,
     phase,
     elapsedMs: eng.seq ? Math.round(elapsed()) : 0,
-    stepMs: step ? stepMs(step) : 0,
+    stepMs: step ? stepMs(step, revealMs(useStore.getState().revealStyle)) : 0,
   };
 }
 

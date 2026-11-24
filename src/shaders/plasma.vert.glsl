@@ -7,9 +7,11 @@ attribute float aDim;      // 0..1: the deaths morph progress of a disease whose
 attribute vec2 aStory;     // the self-playing story, 0..1 each: x flash (one death), y lit (ignition); 0 outside it
 uniform vec3 uCentre;      // the galaxy's centre, where the key light sits
 uniform float uCentreLight; // 0: the fixed key direction (the default), 1: key light from the centre (?light=1)
+uniform float uRevealNode;  // the disease a story reveal is lighting (sceneRefs.reveal.idx), or -1
 varying vec3 vNormal, vWorldPos, vColor, vViewPos, vWorldNormal, vObjPos;
 varying float vPhase, vFogDepth, vCatId, vIgnite, vEmber, vFlight, vDim, vFlash, vLit;
 varying float vSizeNdc;   // this sphere's drawn radius on screen, as a fraction of the half height
+varying float vReveal;    // 1 on the sphere a story reveal is lighting, else 0
 varying vec4 vCraterRot;
 varying vec3 vKeyDir;      // this sphere's key light direction (world)
 varying float vKeyK;       // 0: the fixed key, 1: fully lit from the centre
@@ -30,6 +32,11 @@ void main(){
   vDim = aDim;
   vFlash = aStory.x;
   vLit = aStory.y;
+  // Instance i is disease i (DiseaseNodes.jsx).
+  vReveal = 0.0;
+  #ifdef USE_INSTANCING
+    vReveal = abs(float(gl_InstanceID) - uRevealNode) < 0.5 ? 1.0 : 0.0;
+  #endif
 
   // The light from the galaxy's centre, per sphere. Centre and radius come
   // from the instance matrix (translation, length of the first column). The

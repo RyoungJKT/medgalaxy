@@ -17,6 +17,9 @@ uniform float uDashPx;      // one dash plus one gap along the ring, CSS px
 uniform float uHazeNear;
 uniform float uHazeFar;
 uniform float uHazeOn;
+uniform float uRevealNode;  // the disease a story reveal is bringing in (sceneRefs.reveal), or -1
+uniform float uRevealRing;  // its ring's size, times this
+uniform float uRevealSweep; // 0..1, how far round its ring is drawn
 
 attribute float aNode;
 attribute float aRingR;
@@ -30,6 +33,7 @@ varying float vAlpha;
 varying float vHaze;
 varying float vSpark;
 varying float vLineW;
+varying float vSweep;       // 1 on every ring but the revealed one
 
 const float SPARK_SWELL = 0.6;
 
@@ -40,7 +44,9 @@ void main() {
   float spark = clamp(texelFetch(uNodes, ivec2(i, 3), 0).y, 0.0, 1.0);
   vSpark = spark;
   vLineW = uLineW + spark * uPixelRatio;
-  float ringR = aRingR * (1.0 + SPARK_SWELL * spark);
+  float revealed = step(abs(aNode - uRevealNode), 0.5);
+  float ringR = aRingR * (1.0 + SPARK_SWELL * spark) * mix(1.0, uRevealRing, revealed);
+  vSweep = mix(1.0, uRevealSweep, revealed);
   float a = s.y * s.z * s.w;
   vAlpha = a;
   if (a < 0.002) {

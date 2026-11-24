@@ -168,7 +168,12 @@ const flashFrag = `
   varying float vEdge;
   void main() {
     float rise = smoothstep(0.0, 0.10, vEdge);
-    float a = uAlpha * rise * pow(1.0 - vEdge, 2.6);
+    // max(): past the outer edge the interpolated vEdge can sit a hair over 1,
+    // and pow() of a negative base is undefined: on this Mac's GPU it gave a
+    // not-a-number alpha, which the comparison below let through and the
+    // bloom then spread over the whole frame, leaving it black for as long as
+    // the flash lived (about 160 ms of every burst).
+    float a = uAlpha * rise * pow(max(1.0 - vEdge, 0.0), 2.6);
     if (a < 0.005) discard;
     gl_FragColor = vec4(uColor, a);
   }

@@ -22,9 +22,10 @@ export function isSubjectStep(step) {
   return !!step && step.id !== undefined && step.id !== null;
 }
 
-// How long a step holds before the story moves on by itself.
-export function stepMs(step) {
-  return (isSubjectStep(step) ? REVEAL_MS : 0) + readMs(step && step.caption);
+// How long a step holds before the story moves on by itself. `reveal` is the
+// length of the reveal in use (revealStyles.js); the site's own is REVEAL_MS.
+export function stepMs(step, reveal = REVEAL_MS) {
+  return (isSubjectStep(step) ? reveal : 0) + readMs(step && step.caption);
 }
 
 export const KILLERS_CLOSING = 'Each one kills more than some whole categories of disease.';

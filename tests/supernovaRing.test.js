@@ -212,3 +212,22 @@ describe('supernovaRing: the Mortality-mode correctness the law depends on', () 
     expect(supernovaRing(worst.m, 0).innerR / worst.m).toBeCloseTo(SN.SURFACE, 6);
   });
 });
+
+// The burst blacked the whole scene out for about 160 ms: the flash's fragment
+// shader raised (1 - vEdge) to a power, the interpolated vEdge can sit a hair
+// over 1 at the outer edge, and pow() of a negative base is undefined in GLSL.
+// On Apple's GPU it produced a not-a-number alpha, which `a < 0.005` does not
+// discard, and the bloom spread it over the frame for as long as the flash
+// lived. Measured on the build before the fix: 10 frames in a row at zero
+// brightness in every story reveal; after it, none.
+const rippleSource = Object.values(import.meta.glob('../src/components/SelectionRipple.jsx', { query: '?raw', import: 'default', eager: true }))[0];
+
+describe('the burst ring\'s shaders never raise a negative number to a power', () => {
+  it('every pow() in the ring\'s fragment shaders has a base that cannot go below zero', () => {
+    const glsl = rippleSource.split('`').filter((_, i) => i % 2 === 1).filter((s) => s.includes('gl_FragColor'));
+    expect(glsl.length).toBeGreaterThanOrEqual(2);
+    const pows = glsl.flatMap((s) => s.replace(/\/\/.*$/gm, '').match(/pow\([^;]*;/g) || []);
+    expect(pows.length).toBeGreaterThan(0);
+    for (const p of pows) expect(p, p).toMatch(/^pow\(max\(/);
+  });
+});

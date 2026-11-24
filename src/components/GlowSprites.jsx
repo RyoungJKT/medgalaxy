@@ -182,7 +182,12 @@ export default function GlowSprites() {
     const supernovaActive = supernovaPhase !== 'idle' && supernovaPhase !== 'complete';
     const boostSlot = supernovaActive && supernovaTargetIdx >= 0 && slotOf.has(supernovaTargetIdx)
       ? slotOf.get(supernovaTargetIdx) : -1;
-    const boostValue = boostSlot >= 0 ? (BOOST[supernovaPhase] || 0) : 0;
+    // A story reveal that keeps its sphere dark until its light arrives
+    // (sceneRefs.reveal) holds the halo back with it.
+    const rv = sceneRefs.reveal;
+    const revealLit = rv.idx === supernovaTargetIdx && rv.shade > 0 ? 1 - rv.dark * (1 - rv.p) : 1;
+    const revealSlot = rv.idx >= 0 && slotOf.has(rv.idx) ? slotOf.get(rv.idx) : -1;
+    const boostValue = boostSlot >= 0 ? (BOOST[supernovaPhase] || 0) * revealLit : 0;
 
     _args.group = group; _args.suppress = suppress; _args.flying = flying;
     const geo = mesh.geometry;
@@ -210,6 +215,7 @@ export default function GlowSprites() {
       _args.boost = k === boostSlot ? boostValue : 0;
       const o = glowOpacity(_args);
       oArr[k] = ringOnly[k] && fd ? o * (1 - fd[(count + idx) * 4]) : o;
+      if (k === revealSlot) oArr[k] *= rv.presence;
     }
     geo.attributes.iCenter.needsUpdate = true;
     geo.attributes.iOpacity.needsUpdate = true;

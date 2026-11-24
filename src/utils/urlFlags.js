@@ -9,8 +9,12 @@
 //              it they keep the fixed key light, which is the default
 //   ?links=1   draw every link at a faint standing alpha at rest (exactly 1)
 //   ?dofres=X  depth-of-field buffer scale, a number from 0.25 to 1
+//   ?reveal=K  start with story reveal K (a key of REVEALS in revealStyles.js);
+//              any ?reveal, with or without a value, shows the reveal picker
 // A flag is on only when its value is exactly 1. Anything else for `level`
 // (empty, 9, 1.5, 01) reads as null: not pinned.
+import { REVEAL_KEYS } from './revealStyles';
+
 const LEVELS = { 0: 0, 1: 1, 2: 2 };
 
 function readDofres(raw) {
@@ -30,6 +34,8 @@ export function readFlags(search) {
     links: p.get('links') === '1' ? 1 : null,
     dofres: readDofres(p.get('dofres')),
     hold: p.get('hold') === '1',
+    reveal: REVEAL_KEYS.includes(p.get('reveal')) ? p.get('reveal') : null,
+    revealPick: p.has('reveal'),
   };
 }
 

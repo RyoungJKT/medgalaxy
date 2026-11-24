@@ -7,6 +7,8 @@ import { nR, neglectColor } from '../utils/helpers';
 import { CC } from '../utils/constants';
 import { ppd } from '../utils/captions';
 import { igniteWeights } from '../utils/igniteWeights';
+import { sceneRefs } from '../sceneRefs';
+import { revealOf } from '../utils/revealStyles';
 
 const PARTICLE_COUNT = TIER === 'HIGH' ? 200 : TIER === 'MEDIUM' ? 100 : 0;
 const ORBIT_SCALE = 4.0; // orbit radius as multiple of node radius (scales with node size)
@@ -69,8 +71,16 @@ export default function SupernovaDust() {
     const storyHold = storyActive && supernovaTargetIdx >= 0;
     const active = storyHold || (supernovaPhase !== 'idle' && supernovaPhase !== 'complete' && supernovaTargetIdx >= 0);
 
+    // The reveal in hand (or the last one, while a story holds on its
+    // subject) says what this dust does: the site's own pulls it in and throws
+    // it out; a 'quiet' one leaves it out until the name is up, then lets it
+    // settle into its resting orbit; 'none' leaves it out.
+    const orbit = revealOf(sceneRefs.reveal.key).orbitDust;
+    const quiet = orbit !== 'burst';
+    const waiting = supernovaPhase === 'prefocus' || (quiet && supernovaPhase === 'charge');
+
     // Fade opacity — hide during prefocus (camera flying to new node), fade in during charge
-    const targetOpacity = (active && supernovaPhase === 'prefocus') ? 0 : (active ? 0.7 : 0);
+    const targetOpacity = (!active || waiting || orbit === 'none') ? 0 : 0.7;
     opacityRef.current += (targetOpacity - opacityRef.current) * 0.1;
     pointsRef.current.visible = opacityRef.current > 0.01;
     if (!pointsRef.current.visible) return;
@@ -93,7 +103,10 @@ export default function SupernovaDust() {
     let radiusMult = 1.0;
     let speedMult = 1.0;
 
-    if (supernovaPhase === 'charge') {
+    if (quiet) {
+      radiusMult = 1.5;
+      speedMult = 0.5;
+    } else if (supernovaPhase === 'charge') {
       radiusMult = 1.0 - CHARGE_TIGHTEN; // tighten
       speedMult = 1.5; // speed up orbital
     } else if (supernovaPhase === 'burst') {

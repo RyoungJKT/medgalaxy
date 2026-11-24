@@ -399,6 +399,8 @@ export default function DiseaseNodes() {
       uniforms: {
         time: { value: 0 }, usePlasma: { value: TIER === 'HIGH' ? 1.0 : 0.0 }, ...fogUniforms, ...gradeUniforms(), ...centreUniforms(),
         uCraterMap: { value: craterMap }, uCrater: { value: craterMap ? 1.0 : 0.0 }, uAnimate: { value: 1.0 },
+        // A story reveal's light on one sphere (sceneRefs.reveal).
+        uRevealNode: { value: -1 }, uRevealKind: { value: 0 }, uRevealP: { value: 0 }, uRevealDark: { value: 0 },
       },
       vertexShader: plasmaVert,
       fragmentShader: plasmaFrag,
@@ -496,6 +498,15 @@ export default function DiseaseNodes() {
       if (mat.uniforms.fogColor.value.getHex() !== fx.ground) mat.uniforms.fogColor.value.setHex(fx.ground);
       // The animated surface runs only at load level 0 (plasma material only).
       if (mat.uniforms.uAnimate) mat.uniforms.uAnimate.value = sceneRefs.load.level === 0 ? 1 : 0;
+      // A story reveal lighting one sphere (plasma material only).
+      if (mat.uniforms.uRevealNode) {
+        const rv = sceneRefs.reveal;
+        const on = rv.idx >= 0 && rv.shade > 0;
+        mat.uniforms.uRevealNode.value = on ? rv.idx : -1;
+        mat.uniforms.uRevealKind.value = on ? rv.shade : 0;
+        mat.uniforms.uRevealP.value = rv.p;
+        mat.uniforms.uRevealDark.value = rv.dark;
+      }
     }
 
     // ── Beat 0 fly-in (ADDENDUM 1 section 3) ──────────────────────────────
@@ -637,6 +648,9 @@ export default function DiseaseNodes() {
       storyWasOn.current = false;
     }
     const swellOn = storyOn && !!storyPairs;
+    const revealIdx = sceneRefs.reveal.idx;
+    const revealScale = sceneRefs.reveal.scale;
+    const revealPresence = sceneRefs.reveal.presence;
 
     for (let i = 0; i < count; i++) {
       if (asmActive) {
@@ -680,6 +694,8 @@ export default function DiseaseNodes() {
         ? r * is * (1 + bAmp * Math.sin(bFreq[i] * bT + bPhase[i]))
         : r * is;
       if (swellOn) rr *= 1 + FLASH_SWELL * storyPairs[i * 2];
+      // A story reveal's beat on its one sphere (1 at rest).
+      if (i === revealIdx) rr *= revealScale;
       // The comet: local +Y is the travel axis (that is what _q4 was built
       // from), so the stretch goes on Y alone. It is exactly 1.000 by p = 0.92
       // and for every landed node, which makes this a sphere again before any
@@ -690,7 +706,10 @@ export default function DiseaseNodes() {
       mesh.setMatrixAt(i, _m4);
 
       const show = (asmActive ? 0 : (scales ? scales[i] : 1)) * fieldFade;
-      writeNode(nodeFrame, i, _v3.x, _v3.y, _v3.z, rr, eNode, ring, show, dimOk ? nodeDim[i] : 1);
+      // The revealed disease's ring, dots and embers wait with its sphere
+      // (they read this `dim`).
+      const dimOut = (dimOk ? nodeDim[i] : 1) * (i === revealIdx ? revealPresence : 1);
+      writeNode(nodeFrame, i, _v3.x, _v3.y, _v3.z, rr, eNode, ring, show, dimOut);
       if (dimArr) {
         // Compared as stored (float32): the eased value creeps toward 1 for
         // seconds after it already rounds to 1, and must not upload each frame.

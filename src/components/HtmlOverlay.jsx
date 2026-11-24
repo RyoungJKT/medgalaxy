@@ -28,6 +28,7 @@ import TimeRail from './ui/TimeRail';
 import TourSparkline from './ui/TourSparkline';
 import MoverLabel from './ui/MoverLabel';
 import FpsMeter from './ui/FpsMeter';
+import RevealPicker from './ui/RevealPicker';
 
 // "One minute" takes the frame the way the opening film does: the chrome
 // (header, home band, filter bar, legend) fades out as the field drains and
@@ -120,6 +121,7 @@ export default function HtmlOverlay() {
       <MoverLabel />
       <TourSparkline />
       <FpsMeter />
+      <RevealPicker />
       <style>{`
         @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
         @keyframes slideDown{to{transform:translateY(0)}}
