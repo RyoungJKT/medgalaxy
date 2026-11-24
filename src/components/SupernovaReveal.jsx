@@ -104,7 +104,8 @@ export default function SupernovaReveal() {
         // Camera: cinematic approach from elevated angle to avoid node occlusion
         const pos = catPos[idx];
         const { rDrawn: nodeRadius } = selectionFrame(idx, diseases[idx]);
-        const zoomDist = selectionDistance(idx, diseases[idx], isMob());
+        // The sphere alone: a short story draws no ring (storyRings.js).
+        const zoomDist = selectionDistance(idx, diseases[idx], isMob(), { ring: false });
 
         // Compute a camera position elevated ~30° above the XY plane,
         // approaching from the outward direction (node relative to galaxy center)

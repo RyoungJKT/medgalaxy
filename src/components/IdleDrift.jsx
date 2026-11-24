@@ -40,8 +40,7 @@ export default function IdleDrift() {
     // slide under the card.
     // A short story's disease holds still too, on every screen: the camera
     // looks at its resting place, and left to idle it slid behind the
-    // story's caption while the caption was being read, taking its ring and
-    // the ring's label with it.
+    // story's caption while the caption was being read.
     if (mobRef.current === null) mobRef.current = isMob();
     const held = storyActive ? storySubject(store)
       : mobRef.current && selectedNode ? selectedNode.index : -1;

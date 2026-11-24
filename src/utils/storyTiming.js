@@ -167,9 +167,15 @@ export function buildSequences(idMap, diseases) {
   const d = (id) => (idMap[id] != null && diseases[idMap[id]] ? diseases[idMap[id]] : null);
   // A subject step, or null when the disease is missing from the data (the
   // step is dropped rather than the story throwing).
-  const step = (id, kind, text) => {
+  // `picture`: the caption draws this disease's research papers against its
+  // deaths as symbols (storyPicture.js). Set in the stories that compare the
+  // two: Silent Killers, Rich vs Poor and Mismatch.
+  const step = (id, kind, text, picture = false) => {
     const row = d(id);
-    return row ? { id: idMap[id], supernova: true, kind, caption: `${row.label}\n${text(row)}` } : null;
+    if (!row) return null;
+    const s = { id: idMap[id], supernova: true, kind, caption: `${row.label}\n${text(row)}` };
+    if (picture) s.picture = true;
+    return s;
   };
   const steps = (list, closing) => [...list.filter(Boolean), { kind: 'none', caption: closing }];
 
@@ -198,20 +204,20 @@ export function buildSequences(idMap, diseases) {
       step('hepatitis-c', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} deaths a year`, r.trend, 'papers')),
     ], forgottenClosing(present(['rotavirus', 'tetanus', 'hepatitis-c']))),
     silent: steps([
-      step('rheumatic-heart-disease', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} research papers`),
-      step('norovirus', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} papers`),
-      step('pertussis', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} papers`),
-      step('rotavirus', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} child deaths a year`, r.trend, 'papers')),
+      step('rheumatic-heart-disease', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} research papers`, true),
+      step('norovirus', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} papers`, true),
+      step('pertussis', 'deaths', (r) => `${fmtFull(r.mortality)} deaths a year, only ${fmtFull(r.papers)} papers`, true),
+      step('rotavirus', 'deaths', (r) => withTrend(`${fmtFull(r.mortality)} child deaths a year`, r.trend, 'papers'), true),
     ], 'Many deaths, few research papers.'),
     richpoor: steps([
-      step('cystic-fibrosis', 'ratio', (r) => perDeath(r, true)),
-      step('multiple-sclerosis', 'ratio', (r) => perDeath(r, false)),
-      step('tuberculosis', 'ratio', ratioDies),
-      step('malaria', 'ratio', ratioDies),
+      step('cystic-fibrosis', 'ratio', (r) => perDeath(r, true), true),
+      step('multiple-sclerosis', 'ratio', (r) => perDeath(r, false), true),
+      step('tuberculosis', 'ratio', ratioDies, true),
+      step('malaria', 'ratio', ratioDies, true),
     ], richPoorClosing(present(['cystic-fibrosis', 'multiple-sclerosis', 'tuberculosis', 'malaria']))),
     mismatch: steps([
-      step('cystic-fibrosis', 'ratio', (r) => `${fmtFull(r.papers)} research papers for ${fmtFull(r.mortality)} deaths`),
-      step('rheumatic-heart-disease', 'ratio', (r) => `${fmtFull(r.papers)} papers for ${fmtFull(r.mortality)} deaths`),
+      step('cystic-fibrosis', 'ratio', (r) => `${fmtFull(r.papers)} research papers for ${fmtFull(r.mortality)} deaths`, true),
+      step('rheumatic-heart-disease', 'ratio', (r) => `${fmtFull(r.papers)} papers for ${fmtFull(r.mortality)} deaths`, true),
     ], mismatchClosing(d('cystic-fibrosis'), d('rheumatic-heart-disease'))),
   };
 }

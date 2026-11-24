@@ -76,13 +76,24 @@ const BOOST = { charge: 0.8, burst: 1.0, linkwave: 0.5, prefocus: 0.5 };
 // stage colour; its additive halo fades toward nothing).
 const HALO_HAZE = 1.0;
 
+// A halo's width: HALO_K times its sphere's radius by research papers
+// (`base`), and in a short story no wider than HALO_K times the radius the
+// sphere is drawn with (`drawnR`; under 0: not in a story).
+export const HALO_K = 3.5;
+const HALO_EASE = 5;
+export function haloScale(base, drawnR) {
+  if (!(drawnR >= 0)) return base;
+  const tight = drawnR * HALO_K;
+  return tight < base ? tight : base;
+}
+
 export default function GlowSprites() {
   const diseases = useStore(s => s.diseases);
   const count = diseases.length;
   const glowOpacityRef = useRef(0);
   const groupRef = useRef();
 
-  const { glowIndices, slotOf, mesh, ringOnly } = useMemo(() => {
+  const { glowIndices, slotOf, mesh, ringOnly, baseScale } = useMemo(() => {
     const topN = CFG.glowAll ? count : Math.min(40, count);
     const indices = [...diseases]
       .map((d, i) => ({ i, papers: d.papers }))
@@ -102,7 +113,7 @@ export default function GlowSprites() {
     const color = new Float32Array(n * 3);
     const col = new THREE.Color();
     indices.forEach((idx, k) => {
-      scale[k] = nR(diseases[idx].papers) * 3.5;
+      scale[k] = nR(diseases[idx].papers) * HALO_K;
       // THREE.Color converts the hex from sRGB to linear, exactly as the
       // sprite material's `color` prop did.
       col.set(CC[diseases[idx].category]);
@@ -113,7 +124,9 @@ export default function GlowSprites() {
     const opacity = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
     opacity.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('iCenter', center);
-    geo.setAttribute('iScale', new THREE.InstancedBufferAttribute(scale, 1));
+    const scaleAttr = new THREE.InstancedBufferAttribute(scale, 1);
+    scaleAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('iScale', scaleAttr);
     geo.setAttribute('iColor', new THREE.InstancedBufferAttribute(color, 3));
     geo.setAttribute('iOpacity', opacity);
 
@@ -136,7 +149,7 @@ export default function GlowSprites() {
     // Positions move every frame; a bounding sphere would go stale.
     m.frustumCulled = false;
     m.renderOrder = -2;
-    return { glowIndices: indices, slotOf: slots, mesh: m, ringOnly: only };
+    return { glowIndices: indices, slotOf: slots, mesh: m, ringOnly: only, baseScale: Float32Array.from(scale) };
   }, [diseases, count]);
 
   useEffect(() => () => {
@@ -145,8 +158,8 @@ export default function GlowSprites() {
     mesh.material.dispose();
   }, [mesh]);
 
-  useFrame(() => {
-    const { curPos, introPhase, supernovaPhase, supernovaTargetIdx } = useStore.getState();
+  useFrame((state, delta) => {
+    const { curPos, introPhase, supernovaPhase, supernovaTargetIdx, storyActive } = useStore.getState();
 
     // Intro gating: invisible until phase 4, then fade in
     const targetOpacity = introPhase >= 4 ? 0.35 : 0;
@@ -193,6 +206,16 @@ export default function GlowSprites() {
     const geo = mesh.geometry;
     const cArr = geo.attributes.iCenter.array;
     const oArr = geo.attributes.iOpacity.array;
+    // A halo is as wide as its sphere is by research papers. In a short
+    // story the camera sits a few radii from a sphere drawn by its deaths,
+    // and a halo many times wider than that sphere flooded the whole frame
+    // with its colour (Cystic Fibrosis: a halo 36 units wide round a sphere
+    // under 2). There a halo is no wider than HALO_K times the sphere as it
+    // is drawn; it eases between the two sizes.
+    const sArr = geo.attributes.iScale.array;
+    const inStory = !!storyActive;
+    const sEase = 1 - Math.exp(-Math.min(delta, 0.05) * HALO_EASE);
+    let scaleDirty = false;
     // Row 1 `deaths` of the node frame: this sphere's papers-to-deaths progress.
     const frame = sceneRefs.nodeFrame;
     const fd = frame && frame.count === count ? frame.data : null;
@@ -216,7 +239,14 @@ export default function GlowSprites() {
       const o = glowOpacity(_args);
       oArr[k] = ringOnly[k] && fd ? o * (1 - fd[(count + idx) * 4]) : o;
       if (k === revealSlot) oArr[k] *= rv.presence;
+      const want = haloScale(baseScale[k], inStory && fd && !flying ? fd[idx * 4 + 3] : -1);
+      if (sArr[k] !== want) {
+        const nx = sArr[k] + (want - sArr[k]) * sEase;
+        sArr[k] = Math.abs(want - nx) < 1e-3 ? want : nx;
+        scaleDirty = true;
+      }
     }
+    if (scaleDirty) geo.attributes.iScale.needsUpdate = true;
     geo.attributes.iCenter.needsUpdate = true;
     geo.attributes.iOpacity.needsUpdate = true;
   });

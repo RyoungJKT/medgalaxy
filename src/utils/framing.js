@@ -41,8 +41,10 @@ export function frameDistance({ rDrawn, ringR = 0, papersR = 0, mobile = false, 
 // ring is drawn: the ring layer draws every ring at nR(papers), shown where
 // the node frame's ring channel is up, which follows ringVisibility of the
 // drawn radius against that ring. The resting radius is read rather than the
-// frame's, which can still be mid-morph.
-export function selectionFrame(idx, disease) {
+// frame's, which can still be mid-morph. `ring: false` leaves the ring out:
+// a short story draws no ring (storyRings.js), and framing one it does not
+// draw would only make the sphere small.
+export function selectionFrame(idx, disease, { ring = true } = {}) {
   const fn = sceneRefs.nodeRadius;
   let rDrawn = 0;
   if (fn) rDrawn = fn(idx, true) || 0;
@@ -53,12 +55,12 @@ export function selectionFrame(idx, disease) {
   if (!ringOn && frame && idx >= 0 && idx < frame.count) {
     ringOn = frame.data[(frame.count + idx) * 4 + 1] > 0.002;
   }
-  return { rDrawn, ringR: ringOn ? ringFull : 0, papersR: ringFull };
+  return { rDrawn, ringR: ring && ringOn ? ringFull : 0, papersR: ringFull };
 }
 
 // The camera's distance from a selected disease: selectDisease and the story
 // reveal's prefocus both come here.
-export function selectionDistance(idx, disease, mobile) {
-  const { rDrawn, ringR, papersR } = selectionFrame(idx, disease);
+export function selectionDistance(idx, disease, mobile, opts) {
+  const { rDrawn, ringR, papersR } = selectionFrame(idx, disease, opts);
   return frameDistance({ rDrawn, ringR, papersR, mobile });
 }

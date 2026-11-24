@@ -114,6 +114,10 @@ export const sceneRefs = {
   // by HighlightSystem whenever it repaints; DiseaseNodes copies it into the
   // node frame's `dim`. null until HighlightSystem first runs (read as 1).
   nodeDim: null,
+  // The top edge of a short story's caption from the top of the overlay, CSS
+  // px, written by StoryCaption.jsx when it lays out; -1 while none is up.
+  // StoryLift.jsx moves the scene up by it.
+  storyCaptionTop: -1,
   // The haze range DiseaseNodes applied to the spheres this frame, written
   // every frame: `near`/`far` in view depth, `on` false on the LOW tier, whose
   // spheres carry no fog term. Rings and particles take the same haze.

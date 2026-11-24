@@ -32,13 +32,17 @@ const eng = {
   held: false,        // window.__story.hold(): no self-advance
 };
 
-// The caption's view of the player (dots), as an external store.
-let snap = { step: 0, steps: 0 };
+// The caption's view of the player, as an external store: the dots, and
+// `pic`, the disease whose research papers the caption draws against its
+// deaths on this step (-1: no picture on this step).
+let snap = { step: 0, steps: 0, pic: -1 };
 const listeners = new Set();
 function publish() {
   const steps = eng.seq ? eng.seq.length : 0;
-  if (snap.step === eng.step && snap.steps === steps) return;
-  snap = { step: eng.step, steps };
+  const s = eng.seq ? eng.seq[eng.step] : null;
+  const pic = s && s.picture && isSubjectStep(s) ? s.id : -1;
+  if (snap.step === eng.step && snap.steps === steps && snap.pic === pic) return;
+  snap = { step: eng.step, steps, pic };
   listeners.forEach((l) => l());
 }
 export function subscribeStory(l) { listeners.add(l); return () => listeners.delete(l); }

@@ -554,8 +554,12 @@ export default function NodeLabels() {
         // The finale's focus wears TimeRail's reticle (a 28 px ring): its
         // name sits above the ring, not on it.
         const clearR = i === focusIdx ? RETICLE_R : 3;
+        // A short story draws no ring (storyRings.js), so there the block
+        // sits above the sphere as it is drawn, not above its size by
+        // research papers, which for a disease with few deaths is far wider.
+        const blockR = storeState.storyActive ? edgeS : Math.max(screenR, edgeS);
         let top = gfs > 0
-          ? sy - Math.max(Math.max(screenR, edgeS) * 1.1, clearR) - BLOCK_GAP - h
+          ? sy - Math.max(blockR * 1.1, clearR) - BLOCK_GAP - h
           : sy - Math.max(screenR * 1.1, clearR) - 10;
         if (top < topLimit) {
           if (sy < topLimit) continue;

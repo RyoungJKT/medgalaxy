@@ -35,6 +35,8 @@ import GravityLens from './components/GravityLens';
 import GalaxyRoulette from './components/GalaxyRoulette';
 import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
+import StoryNearCam from './components/StoryNearCam';
+import StoryLift from './components/StoryLift';
 import SupernovaDust from './components/SupernovaDust';
 import { sceneRefs } from './sceneRefs';
 import { pickBlocked, doubleClickReset } from './utils/pickGate';
@@ -233,6 +235,8 @@ export default function App() {
           <GalaxyRoulette />
           <RouletteDust />
           <SupernovaReveal />
+          <StoryNearCam />
+          <StoryLift />
           <SupernovaDust />
         </Suspense>
       </Canvas>
