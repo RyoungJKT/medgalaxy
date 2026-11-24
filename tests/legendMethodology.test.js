@@ -83,6 +83,8 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
       const html = renderWith({ tmPhase });
       expect(html, tmPhase).toContain('Data: PubMed, refreshed weekly');
       expect(html, tmPhase).toContain('Created by Russell James Young');
+      // The author credit comes first, to the left of the data line.
+      expect(html.indexOf('Created by Russell James Young'), tmPhase).toBeLessThan(html.indexOf('Data: PubMed, refreshed weekly'));
     }
   });
 

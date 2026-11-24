@@ -127,11 +127,13 @@ export default function Legend() {
           shortened shape Header.jsx already uses for its own responsive
           breakpoints: the essential claim (source, cadence) survives here;
           the full citation (exact date, WHO source name, author credit) is
-          one tap away in the Methodology panel. */}
+          one tap away in the Methodology panel. The author credit comes
+          first, to the left of the data line (on a phone, on the line above
+          it). */}
       <span style={{ marginLeft: 'auto' }}>
-        {mob ? 'Data: PubMed, weekly · sourced' : `Data: PubMed, refreshed weekly (latest: ${meta.pubmedLastRefresh}) · deaths: per-disease sources`}
-        {mob ? <br /> : ' · '}
         <a href="https://www.russellyoung.id/" target="_blank" rel="noopener noreferrer" style={{ pointerEvents: 'auto', color: 'inherit', textUnderlineOffset: 2 }}>Created by Russell James Young</a>
+        {mob ? <br /> : ' · '}
+        {mob ? 'Data: PubMed, weekly · sourced' : `Data: PubMed, refreshed weekly (latest: ${meta.pubmedLastRefresh}) · deaths: per-disease sources`}
       </span>
     </div>
   );
