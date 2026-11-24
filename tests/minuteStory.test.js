@@ -48,7 +48,7 @@ describe('constants', () => {
     // swap was added), rounded up to a tenth; the symbol caption and the
     // minute follow it. The prologue has no ring caption.
     const sec = (text) => readMs(text) / 1000;
-    const sizeHold = Math.max(5.2, Math.ceil((Math.max(sec(PROLOGUE.size), sec(PROLOGUE.sizeData)) + sec(PROLOGUE.noBall)) * 10 - 1e-6) / 10);
+    const sizeHold = Math.max(5.2, Math.ceil((Math.max(sec(PROLOGUE.size), sec(PROLOGUE.sizeData)) + sec(PROLOGUE.noSphere)) * 10 - 1e-6) / 10);
     const SIZE_OUT = 4.9 + sizeHold;
     const near = (x) => Math.round(x * 1e6) / 1e6;
     expect(near(MINUTE.SIZE_OUT)).toBe(near(SIZE_OUT));
@@ -417,16 +417,16 @@ describe('captions', () => {
   });
 
   it('the prologue reads as the brief says', () => {
-    expect(byId.names.lines).toEqual(['Every ball on this map is one disease.']);
+    expect(byId.names.lines).toEqual(['Every sphere on this map is one disease.']);
     expect(byId.names.data).toBe(`${fmtFull(diseases.length)} diseases. The largest ones carry their names.`);
-    expect(byId.size.lines).toEqual(["Now a ball's size shows how many people it kills each year."]);
+    expect(byId.size.lines).toEqual(["Now a sphere's size shows how many people it kills each year."]);
     expect(byId.size.data).toBe('Deaths: the latest worldwide estimate for each disease.');
-    // Why some diseases have no ball in the deaths sizes: the size caption's
+    // Why some diseases have no sphere in the deaths sizes: the size caption's
     // swap. It comes once the line and the small line have been read, after
-    // the sizes have changed (those balls have shrunk away), and is read in
+    // the sizes have changed (those spheres have shrunk away), and is read in
     // turn before the size caption ends; all of it inside the prologue.
-    expect(byId.size.swap.data).toBe('A disease with no deaths to show has no ball.');
-    expect(PROLOGUE.noBall).toBe(byId.size.swap.data);
+    expect(byId.size.swap.data).toBe('A disease with no deaths to show has no sphere.');
+    expect(PROLOGUE.noSphere).toBe(byId.size.swap.data);
     expect(byId.size.swap.t - byId.size.t).toBeGreaterThanOrEqual(Math.max(sec(byId.size.lines[0]), sec(byId.size.data)) - 1e-9);
     expect(byId.size.swap.t).toBeGreaterThanOrEqual(MINUTE.MORPH1);
     expect(byId.size.end - byId.size.swap.t).toBeGreaterThanOrEqual(sec(byId.size.swap.data) - 1e-9);
@@ -446,6 +446,16 @@ describe('captions', () => {
       for (const text of [...c.lines, c.data, c.swap && c.swap.data]) expect(String(text || ''), c.id).not.toMatch(/\bring|\bcircle/i);
     }
     for (const text of Object.values(PROLOGUE)) expect(text).not.toMatch(/\bring|\bcircle/i);
+  });
+
+  it('calls it a sphere, never a ball, as the legend does', () => {
+    for (const c of caps) {
+      for (const text of [...c.lines, c.data, c.swap && c.swap.data]) expect(String(text || ''), c.id).not.toMatch(/\bballs?\b/i);
+    }
+    for (const text of Object.values(PROLOGUE)) expect(text).not.toMatch(/\bballs?\b/i);
+    expect(PROLOGUE.names).toMatch(/\bsphere\b/);
+    expect(PROLOGUE.size).toMatch(/\bsphere's size\b/);
+    expect(PROLOGUE.noSphere).toMatch(/\bno sphere\b/);
   });
 
   it('the example flash comes with its line and the spark with its own, both inside the prologue', () => {
@@ -606,7 +616,7 @@ describe('cues', () => {
 describe('the prologue example', () => {
   const subj = minuteSubjects(diseases);
 
-  it('candidates have a worldwide count and new research papers last year and are not a close subject; the larger ball first', () => {
+  it('candidates have a worldwide count and new research papers last year and are not a close subject; the larger sphere first', () => {
     const order = exampleOrder(diseases, subj);
     expect(order.length).toBeGreaterThan(0);
     const want = [...diseases.keys()].filter((i) => isGlobal(diseases[i]) && lastPapers(diseases[i]) > 0 && i !== subj.a && i !== subj.b);

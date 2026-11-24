@@ -340,21 +340,21 @@ describe('the top of the frame a name may use (round 2)', () => {
 
 describe('the edge a two-line name sits above (round 2)', () => {
   const G = GROUP.GLOBAL;
-  it('the papers ring when it is drawn and larger than the ball', () => {
+  it('the papers ring when it is drawn and larger than the sphere', () => {
     expect(labelEdgeR(10, 25, 1, 1, 1, G)).toBe(25);
   });
-  it('the ball when it is the larger', () => {
+  it('the sphere when it is the larger', () => {
     expect(labelEdgeR(30, 25, 1, 1, 1, G)).toBe(30);
   });
-  it('the ball when no ring is drawn: hidden, absent, dimmed below the line the shader draws', () => {
+  it('the sphere when no ring is drawn: hidden, absent, dimmed below the line the shader draws', () => {
     expect(labelEdgeR(10, 25, 0, 1, 1, G)).toBe(10);
     expect(labelEdgeR(10, 25, 1, 0, 1, G)).toBe(10);
     const faint = (RING_LINE_MIN / RING_ALPHA_SOLID) * 0.9;
     expect(ringDrawn(faint, G)).toBe(false);
     expect(labelEdgeR(10, 25, 1, 1, faint, G)).toBe(10);
   });
-  it('the ball while a story plays: the ring gate is closed, so no ring is drawn', () => {
-    // DiseaseNodes writes ring 0 for every disease with a ball in a story.
+  it('the sphere while a story plays: the ring gate is closed, so no ring is drawn', () => {
+    // DiseaseNodes writes ring 0 for every disease in a story.
     expect(labelEdgeR(10, 25, 0, 1, 1, G)).toBe(10);
   });
 });

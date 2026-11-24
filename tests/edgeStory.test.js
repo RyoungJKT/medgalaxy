@@ -144,14 +144,14 @@ describe('the words', () => {
     }
     expect(byId.far.lines).toEqual(['From out here, the centre of the map is far away.']);
     // The look back in two captions: where the death figures come from and
-    // why some diseases have no ball, then what distance means.
+    // why some diseases have no sphere, then what distance means.
     expect(byId.deaths.lines).toEqual(['Now size every disease by the people it kills.']);
     expect(byId.deaths.data).toBe('Deaths: the latest worldwide estimate for each disease.');
     expect(byId.deaths.data).toBe(EDGE_WORDS.deathsData);
     expect(byId.deaths.dataFrom).toBeUndefined();
-    expect(byId.deaths.swap.data).toBe('A disease with no deaths to show has no ball.');
-    expect(byId.deaths.swap.data).toBe(EDGE_WORDS.noBall);
-    expect(EDGE_WORDS.noBall).toBe(PROLOGUE.noBall);
+    expect(byId.deaths.swap.data).toBe('A disease with no deaths to show has no sphere.');
+    expect(byId.deaths.swap.data).toBe(EDGE_WORDS.noSphere);
+    expect(EDGE_WORDS.noSphere).toBe(PROLOGUE.noSphere);
     expect(byId.distance.lines).toEqual([
       'Distance from the centre shows how little a disease is studied.',
       'It is not how many people it kills.',
@@ -160,7 +160,7 @@ describe('the words', () => {
     expect(byId.distance.swap).toBeUndefined();
     // No ring or circle is drawn in this story: no line speaks of one.
     for (const c of captions) {
-      for (const text of [...c.lines, c.data, c.swap && c.swap.data]) expect(String(text || '')).not.toMatch(/\bring|\bcircle/i);
+      for (const text of [...c.lines, c.data, c.swap && c.swap.data]) expect(String(text || '')).not.toMatch(/\bring|\bcircle|\bballs?\b/i);
     }
   });
 
@@ -263,15 +263,15 @@ describe('the cues', () => {
     expect(c[1].caption.data).toBe(captions[0].data);
   });
 
-  it('the look back swaps its small line for the no-ball line once it is read', () => {
+  it('the look back swaps its small line for the no-sphere line once it is read', () => {
     const d = captions.find((c) => c.id === 'deaths');
-    expect(EDGE_WORDS.noBall).toBeTruthy();
-    const swap = cues.find((x) => x.caption && x.caption.data === EDGE_WORDS.noBall);
+    expect(EDGE_WORDS.noSphere).toBeTruthy();
+    const swap = cues.find((x) => x.caption && x.caption.data === EDGE_WORDS.noSphere);
     expect(swap.t).toBe(d.swap.t);
     expect(swap.caption.lines).toEqual(d.lines);
     expect(d.swap.t - d.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.deathsData) - 1e-9);
-    // The no-ball line is up for its own reading time.
-    expect(d.end - d.swap.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.noBall) - 1e-9);
+    // The no-sphere line is up for its own reading time.
+    expect(d.end - d.swap.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.noSphere) - 1e-9);
   });
 });
 

@@ -65,7 +65,7 @@ describe('the camera plan', () => {
     describe(sh.name, () => {
       const plan = planFor(sh);
 
-      it('the prologue eases toward an example ball and holds it at the frame centre, in sight', () => {
+      it('the prologue eases toward an example sphere and holds it at the frame centre, in sight', () => {
         const pick = exampleFor(sh);
         expect(pick).toEqual({ i: expect.any(Number), push: true });
         expect(exampleOrder(diseases, subjects)).toContain(pick.i);

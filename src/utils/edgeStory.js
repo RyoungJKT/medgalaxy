@@ -49,9 +49,9 @@ export const EDGE_WORDS = {
   distance: 'Distance from the centre shows how little a disease is studied.',
   notDeaths: 'It is not how many people it kills.',
   deathsData: 'Deaths: the latest worldwide estimate for each disease.',
-  // Why some diseases have no ball in the deaths sizes: the prologue's of
+  // Why some diseases have no sphere in the deaths sizes: the prologue's of
   // "One minute", one copy.
-  noBall: PROLOGUE.noBall,
+  noSphere: PROLOGUE.noSphere,
 };
 
 // An English ordinal: 1st, 2nd, 3rd, 4th, ... 11th, 12th, 13th, 21st, 101st,
@@ -184,10 +184,10 @@ export function edgeTimeline(diseases, stops) {
   captions.push(far);
   // The look back in two captions. The first comes as the sizes start to
   // change, with where the death figures come from (its small line), then
-  // why some diseases have lost their ball (its swap): no ring is drawn in
+  // why some diseases have lost their sphere (its swap): no ring is drawn in
   // this story (storyRings.js), so a disease with no deaths to show has no
   // mark in the deaths sizes. The second says what distance means.
-  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths], EDGE_WORDS.deathsData, EDGE_WORDS.noBall);
+  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths], EDGE_WORDS.deathsData, EDGE_WORDS.noSphere);
   captions.push(deaths);
   const distance = paced('distance', deaths.end + E.GAP, 0, [EDGE_WORDS.distance, EDGE_WORDS.notDeaths], null);
   captions.push(distance);

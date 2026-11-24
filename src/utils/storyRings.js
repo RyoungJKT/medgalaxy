@@ -12,7 +12,7 @@
 // zero) is drawn outside a story as its ring alone. In a story that ring goes
 // too: no white circle of any kind is on screen, and the disease has no mark
 // of its own until the story ends. The two longer stories say so in one line
-// (minuteStory.js PROLOGUE.noBall), and tests/storyRings.test.js holds every
+// (minuteStory.js PROLOGUE.noSphere), and tests/storyRings.test.js holds every
 // story to subjects that keep a sphere where it shows them.
 //
 // "One minute" and "To the edge" follow the same rule (DiseaseNodes.jsx

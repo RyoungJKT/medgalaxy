@@ -17,7 +17,7 @@ import { fmtFull } from './captions';
 import { hashAt } from './assembly';
 
 // The prologue (0 to PRE) teaches the picture while the clock holds at 0:00:
-// what a ball is, what its size means, why some diseases lose their ball,
+// what a sphere is, what its size means, why some diseases lose theirs,
 // and what a red flash and a white spark mean. Its caption times follow the reading rule
 // (readMs in storyTiming.js): every line is up for its reading time before the
 // next one comes, and the small line for its own. The minute runs from PRE to
@@ -28,15 +28,17 @@ const readS = (text) => readMs(text) / 1000;
 
 // The prologue's words, fixed.
 export const PROLOGUE = {
-  names: 'Every ball on this map is one disease.',
+  names: 'Every sphere on this map is one disease.',
   namesData: 'The largest ones carry their names.',
-  size: "Now a ball's size shows how many people it kills each year.",
+  size: "Now a sphere's size shows how many people it kills each year.",
   sizeData: 'Deaths: the latest worldwide estimate for each disease.',
   // The size caption's swap. In the deaths sizes a disease with no death
-  // figure, or with zero deaths counted, has no ball (lookState.hasSphere),
-  // and a story draws no ring in its place (storyRings.js): its ball is seen
-  // to shrink away as the sizes change, and this line says why.
-  noBall: 'A disease with no deaths to show has no ball.',
+  // figure, or with zero deaths counted, has no sphere (lookState.hasSphere),
+  // and a story draws no ring in its place (storyRings.js): its sphere is
+  // seen to shrink away as the sizes change, and this line says why.
+  // The words on screen say "sphere", never "ball": the legend calls it a
+  // sphere, and one thing keeps one name.
+  noSphere: 'A disease with no deaths to show has no sphere.',
   flash: 'A red flash: one person has just died of that disease.',
   spark: 'A white spark: one new research paper on that disease.',
 };
@@ -47,7 +49,7 @@ export const PROLOGUE = {
 // its example and the minute follow.
 const up10 = (x) => Math.ceil(x * 10 - 1e-6) / 10;
 const SIZE_LINE = 4.9;
-const SIZE_HOLD = Math.max(5.2, up10(Math.max(readS(PROLOGUE.size), readS(PROLOGUE.sizeData)) + readS(PROLOGUE.noBall)));
+const SIZE_HOLD = Math.max(5.2, up10(Math.max(readS(PROLOGUE.size), readS(PROLOGUE.sizeData)) + readS(PROLOGUE.noSphere)));
 const SIZE_OUT = SIZE_LINE + SIZE_HOLD;
 const SYMBOL_LINE = SIZE_OUT + 0.3;
 const SYMBOL_OUT = SYMBOL_LINE + 8.2;
@@ -407,7 +409,7 @@ export function minuteCaptions(diseases, subjects, counts) {
   const nLit = subjects.lit.length;
   const specs = [
     ['names', M.NAMES_LINE, M.NAMES_OUT, [PROLOGUE.names], `${count(diseases.length, 'disease')}. ${PROLOGUE.namesData}`],
-    ['size', M.SIZE_LINE, M.SIZE_OUT, [PROLOGUE.size], PROLOGUE.sizeData, PROLOGUE.noBall],
+    ['size', M.SIZE_LINE, M.SIZE_OUT, [PROLOGUE.size], PROLOGUE.sizeData, PROLOGUE.noSphere],
     ['symbol', M.SYMBOL_LINE, M.SYMBOL_OUT, [PROLOGUE.flash, PROLOGUE.spark], null],
     ['open', M.OPEN_LINE, M.A_TRAVEL0, ['One real minute starts now.'], null],
     ['a', M.A_LINE, M.A_OUT],
@@ -472,8 +474,8 @@ export function dueMinuteCues(cues, fired, t) {
 
 // The diseases the prologue may show as its example, best first: a worldwide
 // death count (it flashes as one death), research papers in the last year
-// (it sparks as one new paper), not a close subject. The larger ball in the
-// deaths sizes first: the example is the ball the flash and the spark are
+// (it sparks as one new paper), not a close subject. The larger sphere in the
+// deaths sizes first: the example is the sphere the flash and the spark are
 // shown on.
 export function exampleOrder(diseases, subjects) {
   const out = [];
