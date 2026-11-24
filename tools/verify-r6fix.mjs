@@ -10,9 +10,11 @@
 //   caption   r6fix-caption-leg  the 1996 card is gone by the 1996-2019 leg
 //   assembly  r6fix-assembly-16  beat 0 luminance at the four boarded marks
 //   ghosts    r6fix-ghosts-wide  shell legibility at the 1990-1996 overview
-//   mobile    r6fix-mobile-pulse the ending's affordance is visible on a phone
+//   mobile    r6fix-mobile-pulse RETIRED: the top bar has no Time Machine
+//                                button, so the ending has no cue pointing at one
 //   micro     mover micro-label suppression on the captioned node
-//   chiptap   r7-chip-tap        (round-6 gate, major) a REAL tap on the mobile
+//   chiptap   r7-chip-tap        RETIRED with the same button (no ending chip).
+//                                What it used to check: a REAL tap on the mobile
 //                                ending chip during the exit's un-landed window
 //                                opens the Time Machine instead of being eaten
 //                                by the any-input fast-forward. Always runs
@@ -398,7 +400,9 @@ if (want('assembly')) {
 }
 
 // ── r6fix-mobile-pulse ──────────────────────────────────────────────────────
-if (want('mobile')) {
+const RETIRED = 'retired: the top bar has no Time Machine button, so the ending shows no cue or chip';
+if (want('mobile')) console.log(`\nr6fix-mobile-pulse: ${RETIRED}`);
+if (false) {
   console.log('\nr6fix-mobile-pulse: the ending affordance on a phone');
   const page = await makePage(browser);
   await open(page);
@@ -445,7 +449,8 @@ if (want('mobile')) {
 // reproduce it. Always runs on a mobile viewport regardless of --mobile: the
 // defect and the fix are both mobile-only (the desktop header button is never
 // conditionally mounted, so it never had a dead zone).
-if (want('chiptap')) {
+if (want('chiptap')) console.log(`\nr7-chip-tap: ${RETIRED}`);
+if (false) {
   console.log("\nr7-chip-tap: a real tap on the mobile ending chip during the exit's un-landed window");
   for (const off of [2.0, 2.3, 3.2]) {
     const page = await browser.newPage();

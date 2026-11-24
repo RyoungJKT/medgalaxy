@@ -1,4 +1,4 @@
-// Focus back to the control that started a story, the tour or the minute.
+// Focus back to the control that started a story or the minute.
 // The band (HomeBand.jsx) unmounts while one plays, so the button that was
 // pressed is gone and focus falls to the body; when the band comes back, the
 // same control (found by its data-mg-start key) takes focus again, but only

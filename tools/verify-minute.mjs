@@ -884,8 +884,8 @@ async function refused(page) {
   check('refused: start() during a story reveal', a.r === false && !a.active && a.same && !a.btn, JSON.stringify(a));
   await key(page, 'Escape');
   await settleHome(page);
-  const ok = await clickButton(page, 'Play 1990 to 2024');
-  if (!ok) { check('refused: the "Play 1990 to 2024" button is on home', false); return; }
+  // The page has no button for the tour: started through the store.
+  await page.evaluate(() => window._store.getState().startTimeMachine(true));
   await page.waitForFunction('window._store.getState().tmPhase === "tour"', { timeout: 10000, polling: 20 });
   await wait(1500);
   const b = await tryStart();

@@ -3,8 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import diseases from '../data/diseases.json';
 import { readFileSync } from 'node:fs';
-import { buildTimeMachineData } from '../src/utils/timeMachineData';
-import { buildTourTimeline, buildTourCaptions, tourExtraHolds } from '../src/components/TimeMachine';
 
 const idMap = Object.fromEntries(diseases.map((d, i) => [d.id, i]));
 
@@ -22,8 +20,8 @@ vi.mock('../src/minuteStore', () => {
   return { default: useMinute, useMinute };
 });
 
-const { default: HomeBand, homeBandCopy, homeBandVisible, playTour, playMinute, playEdge } =
-  await import('../src/components/ui/HomeBand.jsx');
+const band = await import('../src/components/ui/HomeBand.jsx');
+const { default: HomeBand, homeBandCopy, homeBandVisible, playMinute, playEdge } = band;
 const { default: HintChips } = await import('../src/components/ui/HintChips.jsx');
 const { default: StoryClock } = await import('../src/components/ui/StoryClock.jsx');
 
@@ -48,95 +46,37 @@ beforeEach(() => {
   minuteState = { active: false, start: vi.fn(() => true) };
 });
 
-// The expected copy, computed from the same modules by the same rule: the
-// tour's length as it plays, with the extra holds its captions ask for (the
-// way TimeMachine.jsx builds the running tour).
-function expected(reduced = false) {
-  const data = buildTimeMachineData(diseases);
-  const first = data.yearStart;
-  const last = data.yearStart + data.nYears - 1;
-  const caps = buildTourCaptions(diseases, idMap, data);
-  const tl = buildTourTimeline(data, data.nYears - 1, reduced, tourExtraHolds(caps));
-  const secs = Math.round(tl.end / 5) * 5;
-  return {
-    tour: `Play ${first} to ${last}`,
-    tourLine: `${data.nYears} years of research in ${secs} seconds`,
-  };
-}
-
 const buttons = (html) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+const source = (file) => readFileSync(new URL(`../src/components/ui/${file}`, import.meta.url), 'utf8');
 
 describe('HomeBand copy', () => {
-  it('computes the tour button from the year table and the tour timeline', () => {
-    const c = homeBandCopy(diseases);
-    const e = expected();
-    expect(c.tour.label).toBe(e.tour);
-    expect(c.tour.line).toBe(e.tourLine);
+  it('names the two stories and nothing else', () => {
+    const c = homeBandCopy();
+    expect(Object.keys(c)).toEqual(['minute', 'edge']);
     expect(c.minute.label).toBe('Play one minute');
     expect(c.minute.line).toBe('Deaths and new research, as they happen');
     expect(c.edge.label).toBe('Fly to the edge');
     expect(c.edge.line).toBe('From the most studied disease to the least');
   });
 
-  it('counts the tour as it plays: the extra holds are in the seconds', () => {
-    const data = buildTimeMachineData(diseases);
-    const extra = tourExtraHolds(buildTourCaptions(diseases, idMap, data));
-    const played = buildTourTimeline(data, data.nYears - 1, false, extra).end;
-    const bare = buildTourTimeline(data, data.nYears - 1).end;
-    expect(played).toBeGreaterThanOrEqual(bare);
-    expect(homeBandCopy(diseases, idMap).tour.line).toContain(`in ${Math.round(played / 5) * 5} seconds`);
-    expect(homeBandCopy(diseases).tour.line).toBe(homeBandCopy(diseases, idMap).tour.line);
-  });
-
-  it('counts the tour as reduced motion plays it when the visitor asks for less motion', () => {
-    const e = expected(true);
-    expect(homeBandCopy(diseases, idMap, true).tour.line).toBe(e.tourLine);
-    expect(homeBandCopy(diseases, idMap, false).tour.line).toBe(expected(false).tourLine);
-  });
-
-  it('renders the reduced-motion seconds when the media query says reduce, read on render and on its change event', () => {
-    const listeners = [];
-    const mq = (q) => ({
-      matches: q === '(prefers-reduced-motion: reduce)',
-      media: q,
-      addEventListener: (type, fn) => listeners.push([q, type, fn]),
-      removeEventListener: () => {},
-    });
-    globalThis.window = { matchMedia: mq, innerWidth: 1440 };
-    globalThis.matchMedia = mq;
-    try {
-      const html = renderToStaticMarkup(React.createElement(HomeBand));
-      expect(buttons(html)[0]).toBe(`${expected(true).tour} ${expected(true).tourLine}`);
-    } finally {
-      delete globalThis.window;
-      delete globalThis.matchMedia;
-    }
-    // The change event is how a later preference reaches the button: never per frame.
-    const src = readFileSync(new URL('../src/components/ui/HomeBand.jsx', import.meta.url), 'utf8');
-    expect(src).toContain("'(prefers-reduced-motion: reduce)'");
-    expect(src).toMatch(/addEventListener\(\s*'change'/);
-  });
-
   it('carries no em dash or section sign', () => {
-    const c = homeBandCopy(diseases);
-    for (const s of [c.tour.label, c.tour.line, c.minute.label, c.minute.line, c.edge.label, c.edge.line]) {
+    const c = homeBandCopy();
+    for (const s of [c.minute.label, c.minute.line, c.edge.label, c.edge.line]) {
       expect(s).not.toMatch(/[—§]/);
     }
   });
 });
 
 describe('HomeBand render', () => {
-  it('renders the three primary buttons in order, then the heading and the seven story chips', () => {
+  it('renders the two primary buttons in order, then the heading and the seven story chips', () => {
     const html = renderToStaticMarkup(React.createElement(HomeBand));
     const b = buttons(html);
-    const e = expected();
-    expect(b[0]).toBe(`${e.tour} ${e.tourLine}`);
-    expect(b[1]).toBe('Play one minute Deaths and new research, as they happen');
-    expect(b[2]).toBe('Fly to the edge From the most studied disease to the least');
+    expect(b[0]).toBe('Play one minute Deaths and new research, as they happen');
+    expect(b[1]).toBe('Fly to the edge From the most studied disease to the least');
     const starts = [...html.matchAll(/data-mg-start="([a-z]+)"/g)].map((m) => m[1]);
-    expect(starts).toEqual(['tour', 'minute', 'edge']);
+    expect(starts).toEqual(['minute', 'edge']);
     expect(html).toContain('Stories in the data');
-    const chips = b.slice(3);
+    const chips = b.slice(2);
     expect(chips).toEqual([
       'Most Researched', 'Biggest Killers', 'Forgotten Diseases', 'Silent Killers',
       'Rich vs Poor', 'See the Mismatch', 'Galaxy Roulette',
@@ -144,14 +84,21 @@ describe('HomeBand render', () => {
     expect(html.indexOf('Fly to the edge')).toBeLessThan(html.indexOf('Stories in the data'));
   });
 
-  it('the first button starts the self-playing tour, the second the minute story, the third the edge', () => {
-    playTour();
-    expect(mockState.startTimeMachine).toHaveBeenCalledWith(true);
+  it('the first button starts the minute story, the second the edge, and neither the Time Machine', () => {
     playMinute();
     expect(minuteState.start).toHaveBeenCalledTimes(1);
     expect(minuteState.start).toHaveBeenLastCalledWith('minute');
     playEdge();
     expect(minuteState.start).toHaveBeenLastCalledWith('edge');
+    expect(mockState.startTimeMachine).not.toHaveBeenCalled();
+  });
+
+  it('has no "Play 1990 to 2024" button: no tour button, copy or starter', () => {
+    const html = renderToStaticMarkup(React.createElement(HomeBand));
+    expect(html).not.toMatch(/Play \d{4} to \d{4}/);
+    expect(html).not.toContain('data-mg-start="tour"');
+    expect(band.playTour).toBeUndefined();
+    expect(source('HomeBand.jsx')).not.toContain('startTimeMachine');
   });
 
   const hidden = {
@@ -207,3 +154,17 @@ describe('the story clock', () => {
   });
 });
 
+
+describe('the top bar', () => {
+  it('has no Time Machine button, on a computer or in the phone menu, and no cue that points at one', () => {
+    const src = source('Header.jsx');
+    expect(src).not.toMatch(/>\s*(\{[^}]*)?['"`]?(\u2715 )?Time Machine/);
+    for (const word of ['startTimeMachine', 'stopTimeMachine', 'tmPhase', 'tmExitAt', 'data-mg-tm-chip', 'the decades live here']) {
+      expect(src.includes(word), `Header.jsx still contains ${word}`).toBe(false);
+    }
+    // The other tools stay.
+    for (const label of ['Attention Map', 'Research Gap', 'Connections', 'Trends', 'Spotlight', 'Methodology']) {
+      expect(src).toContain(label);
+    }
+  });
+});

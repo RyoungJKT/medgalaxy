@@ -1,33 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import useStore from '../../store';
 import { useMinute } from '../../minuteStore';
 import { isMob } from '../../utils/helpers';
 import { DUR, EASE } from '../../utils/motion';
-import { buildTimeMachineData } from '../../utils/timeMachineData';
-import { buildTourTimeline, buildTourCaptions, tourExtraHolds } from '../TimeMachine';
 import StoryChips from './StoryChips';
 import { markStarter, clearStarter, restoreStarter } from '../../utils/returnFocus';
 
-// Home's bottom band: the page's three primary actions (the Time Machine's
-// self-playing tour, the "One minute" story and "To the edge"), then the story row under its
-// heading. On screen only on home: not during the title or the opening film,
-// a story, the Time Machine, the minute story, or while a disease is selected.
+// Home's bottom band: the page's two primary actions (the "One minute" story
+// and "To the edge"), then the story row under its heading. On screen only on
+// home: not during the title or the opening film, a story, the Time Machine,
+// the minute story, or while a disease is selected. The band has no button
+// for the Time Machine's tour.
 
-// The copy on the three buttons. The years and their count come from the
-// Time Machine's year table, the seconds from the end of the tour as it plays
-// (its timeline with the extra holds its captions ask for, built the way the
-// running tour builds it), rounded to the nearest 5, so a data refresh or a
-// retimed tour carries through. `reduced`: the visitor asks for less motion,
-// and the tour plays its stepped holds (TimeMachine.jsx reads the same query).
-export function homeBandCopy(diseases, idMap, reduced = false) {
-  const data = buildTimeMachineData(diseases);
-  const first = data.yearStart;
-  const last = data.yearStart + data.nYears - 1;
-  const ids = idMap || Object.fromEntries(diseases.map((d, i) => [d.id, i]));
-  const tl = buildTourTimeline(data, data.nYears - 1, !!reduced, tourExtraHolds(buildTourCaptions(diseases, ids, data)));
-  const secs = Math.round(tl.end / 5) * 5;
+// The copy on the two buttons.
+export function homeBandCopy() {
   return {
-    tour: { label: `Play ${first} to ${last}`, line: `${data.nYears} years of research in ${secs} seconds` },
     minute: { label: 'Play one minute', line: 'Deaths and new research, as they happen' },
     edge: { label: 'Fly to the edge', line: 'From the most studied disease to the least' },
   };
@@ -48,15 +35,8 @@ export function homeBandVisible(s, minuteActive) {
 // the data line) with at least 6 px between the band and the footer bar.
 export const BAND_BOTTOM = { desktop: 50, mobile: 50 };
 
-// prefers-reduced-motion, the query TimeMachine.jsx decides the tour by.
-const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
-const reducedQuery = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(REDUCED_QUERY) : null);
 const BAND_VAR = '--home-band-top';
 
-export const playTour = () => {
-  const s = useStore.getState();
-  if (s.startTimeMachine) s.startTimeMachine(true);
-};
 export const playMinute = () => useMinute.getState().start('minute');
 export const playEdge = () => useMinute.getState().start('edge');
 
@@ -67,12 +47,10 @@ const primaryStyle = {
   transition: `background ${DUR.fast}ms ${EASE.ui}, border-color ${DUR.fast}ms ${EASE.ui}`,
 };
 
-// On a phone the tour's button takes the whole row and the two story buttons
-// share the next one, half each (`half`): their second line wraps, centred.
-function Primary({ copy, onClick, mob, start, half = false }) {
-  const size = !mob ? {} : half
-    ? { flex: '1 1 0', minWidth: 0, padding: '5px 8px', justifyContent: 'center' }
-    : { width: '100%', flex: '0 0 100%', padding: '5px 12px' };
+// On a phone the two buttons share one row, half each: their second line
+// wraps, centred.
+function Primary({ copy, onClick, mob, start }) {
+  const size = !mob ? {} : { flex: '1 1 0', minWidth: 0, padding: '5px 8px', justifyContent: 'center' };
   return (
     <button
       className="home-band-primary"
@@ -87,21 +65,9 @@ function Primary({ copy, onClick, mob, start, half = false }) {
 }
 
 export default function HomeBand() {
-  const diseases = useStore((s) => s.diseases);
-  const idMap = useStore((s) => s.idMap);
   const shown = useStore((s) => homeBandVisible(s, false));
   const minuteActive = useMinute((s) => s.active);
-  // Read once at render and again on the query's change event, never per frame.
-  const [reduced, setReduced] = useState(() => { const mq = reducedQuery(); return !!(mq && mq.matches); });
-  useEffect(() => {
-    const mq = reducedQuery();
-    if (!mq || !mq.addEventListener) return undefined;
-    const onChange = () => setReduced(!!mq.matches);
-    mq.addEventListener('change', onChange);
-    onChange();
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-  const copy = useMemo(() => homeBandCopy(diseases, idMap, reduced), [diseases, idMap, reduced]);
+  const copy = homeBandCopy();
   const mob = isMob();
   const bottom = mob ? BAND_BOTTOM.mobile : BAND_BOTTOM.desktop;
 
@@ -110,7 +76,7 @@ export default function HomeBand() {
     if (ro.current) { ro.current.disconnect(); ro.current = null; }
     // The band left: no stale top edge for the hint chips to sit on.
     if (!el) { document.documentElement.style.removeProperty(BAND_VAR); return; }
-    // Back after a story, the tour or the minute: focus to the control that
+    // Back after a story or the minute: focus to the control that
     // started it, when focus fell to the body meanwhile (returnFocus.js).
     restoreStarter(el);
     if (typeof ResizeObserver === 'undefined') return;
@@ -139,12 +105,11 @@ export default function HomeBand() {
       }}
     >
       <div style={{
-        display: 'flex', flexDirection: 'row', flexWrap: mob ? 'wrap' : 'nowrap', gap: mob ? 6 : 12,
+        display: 'flex', flexDirection: 'row', flexWrap: 'nowrap', gap: mob ? 6 : 12,
         width: mob ? '100%' : undefined,
       }}>
-        <Primary copy={copy.tour} onClick={playTour} mob={mob} start="tour" />
-        <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" half />
-        <Primary copy={copy.edge} onClick={playEdge} mob={mob} start="edge" half />
+        <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" />
+        <Primary copy={copy.edge} onClick={playEdge} mob={mob} start="edge" />
       </div>
       <div style={{
         fontSize: mob ? 9 : 10, color: '#94a3b8', letterSpacing: '0.08em',

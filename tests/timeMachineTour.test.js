@@ -720,9 +720,9 @@ describe('no automatic tour', () => {
   });
 
   it('only a visitor handler, the dev hook and the store name startTimeMachine(true) or startTimeMachine(!', () => {
-    // TimeRail.jsx is the rail's replay button, HomeBand.jsx the home band's
-    // primary button (both a visitor's click).
-    const allowed = new Set(['Header.jsx', 'HomeBand.jsx', 'TimeMachine.jsx', 'TimeRail.jsx', 'store.js']);
+    // TimeRail.jsx is the rail's replay button (a visitor's click, inside the
+    // Time Machine). The top bar and the home band have no button for it.
+    const allowed = new Set(['TimeMachine.jsx', 'TimeRail.jsx', 'store.js']);
     const found = walk(SRC)
       .filter((f) => /startTimeMachine\((true|!)/.test(readFileSync(f, 'utf8')))
       .map((f) => basename(f))

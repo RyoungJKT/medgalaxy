@@ -10,8 +10,9 @@
 //            goes back to false
 //   edge     "Fly to the edge" on the home band (the button
 //            [data-mg-start="edge"]); ends the same way
-//   tour     "Play 1990 to 2024" on the home band; ends when tmPhase is back
-//            to 'idle' and the tour's exit has finished
+//   tour     the Time Machine's tour, started through the store (the page
+//            has no button for it); ends when tmPhase is back to 'idle' and
+//            the tour's exit has finished
 //   ID       one of the six stories (researched, killers, forgotten, silent,
 //            richpoor, mismatch) through window.__story.start(ID); ends when
 //            storyActive is null and the story row is back
@@ -139,8 +140,10 @@ try {
       return true;
     });
     if (!ok) throw new Error('no "Fly to the edge" button ([data-mg-start="edge"]) on home');
-  } else if (story === 'minute' || story === 'tour') {
-    const label = story === 'minute' ? 'Play one minute' : 'Play 1990 to 2024';
+  } else if (story === 'tour') {
+    await page.evaluate(() => window._store.getState().startTimeMachine(true));
+  } else if (story === 'minute') {
+    const label = 'Play one minute';
     const ok = await page.evaluate((label) => {
       const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes(label));
       if (!b) return false;
