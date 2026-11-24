@@ -2,7 +2,8 @@
 // Builds prototypes/popup-card-options.html: three candidate designs for the
 // card shown beside a selected disease, drawn with the site's real figures and
 // the site's own plain-word helpers, so no wording or number in the gallery
-// can drift from what the app would print.
+// can drift from what the app would print. Also builds
+// prototypes/popup-card-font-options.html: option 1 in six type styles.
 //
 //   npx vite-node prototypes/build-popup-card-options.mjs
 //
@@ -111,8 +112,11 @@ const quick = ['alzheimers-disease', 'sepsis', 'leprosy', 'cystic-fibrosis', 'sl
   .filter((id) => rows.some((r) => r.id === id));
 
 const data = JSON.stringify({ rows, line, quick }).replace(/</g, '\\u003c');
-const template = readFileSync(path.join(here, 'popup-card-options.template.html'), 'utf8');
-if (!template.includes('/*__DATA__*/null')) throw new Error('template has no data slot');
-const out = path.join(here, 'popup-card-options.html');
-writeFileSync(out, template.replace('/*__DATA__*/null', () => data));
-console.log(`wrote ${path.relative(process.cwd(), out)}: ${rows.length} diseases, ${line.length} on the line, ${(data.length / 1024).toFixed(0)} KB of data`);
+// Two pages share the data: the three options, and option 1 in six type styles.
+for (const name of ['popup-card-options', 'popup-card-font-options']) {
+  const template = readFileSync(path.join(here, `${name}.template.html`), 'utf8');
+  if (!template.includes('/*__DATA__*/null')) throw new Error(`${name}: template has no data slot`);
+  const out = path.join(here, `${name}.html`);
+  writeFileSync(out, template.replace('/*__DATA__*/null', () => data));
+  console.log(`wrote ${path.relative(process.cwd(), out)}: ${rows.length} diseases, ${line.length} on the line, ${(data.length / 1024).toFixed(0)} KB of data`);
+}
