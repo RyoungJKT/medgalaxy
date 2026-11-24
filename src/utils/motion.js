@@ -287,12 +287,13 @@ export const TM_EXIT_REDUCED = 300;
 // one ugly cut left in the piece".
 export const TM_ENTER_DUR = 650;
 
-// Compare-card bar draw-in offsets. The bars themselves move on DUR.slow +
-// EASE.ui; these are only their start times. `base` holds the first bar until
-// the card's own fade begins (the overlay family's established 0.3s fadeIn
-// delay), `step` is the app's 50 ms list-stagger increment (the same family
-// as the overlay list staggers in MedGalaxy.jsx).
-export const CARD_BARS = { base: 300, step: 50 };
+// The selected disease's card: its picture counts in, one symbol after another.
+// `base` holds the first symbol until the card's own fade begins (the overlay
+// family's established 0.3s fadeIn delay), and the card takes no click before
+// then. The count lasts `min` plus `perSymbol` for each symbol on the longer
+// side, and never more than `max`, so 7 symbols take about a third of a
+// second and 148 take under one.
+export const CARD_PICTURE = { base: 300, min: 250, perSymbol: 14, max: 900 };
 
 /**
  * How long from *now* until the exit channel scheduled at `atMs` should fire,

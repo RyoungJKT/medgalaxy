@@ -71,11 +71,14 @@
          pre-React shell. media="print" keeps it out of the render-blocking
          set; the onload swap applies it once it lands. display=swap (and the
          monospace fallback in the font-family stack) means the shell paints
-         instantly in fallback monospace and swaps in place, no invisible text. -->
+         instantly in fallback monospace and swaps in place, no invisible text.
+         IBM Plex Sans is for the words on the card beside a selected disease
+         (CompareCards.jsx); the browser fetches its file only where that card
+         can open. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet" /></noscript>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body, #root {
