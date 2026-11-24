@@ -1,22 +1,24 @@
 // "One minute": sixty seconds of real time on the map. A red flash on a
-// sphere is one death from that disease and a white spark is one new paper,
-// both at the rate the data gives. Pure module, built like the opening film's
-// timeline (src/utils/filmTimeline.js): plain numbers, every continuous
+// sphere is one death from that disease and a white spark on it is one new
+// paper, both at the rate the data gives. No sphere wears a ring while it
+// plays (storyRings.js): research is the sparks, deaths the flashes. Pure
+// module, built like the opening film's timeline
+// (src/utils/filmTimeline.js): plain numbers, every continuous
 // channel a function of one clock, captions as data that cues fire once.
 // Every time is in seconds of story time, which starts at the press: a
 // prologue of PRE seconds, then the minute itself, PRE to PRE + 60.
 import { SECONDS_PER_YEAR } from './filmTimeline';
 import { igniteWeights } from './igniteWeights';
-import { ringGroup, GROUP, ringVisibility } from './lookState';
+import { ringGroup, GROUP } from './lookState';
 import { readMs } from './storyTiming';
 import { plainName, plainSource } from '../content/plainWords';
-import { nR, nRM } from './helpers';
+import { nRM } from './helpers';
 import { fmtFull } from './captions';
 import { hashAt } from './assembly';
 
 // The prologue (0 to PRE) teaches the picture while the clock holds at 0:00:
-// what a ball is, what its size means, what its ring means, and what a red
-// flash and a white spark mean. Its caption times follow the reading rule
+// what a ball is, what its size means, what a faint circle with no ball
+// means, and what a red flash and a white spark mean. Its caption times follow the reading rule
 // (readMs in storyTiming.js): every line is up for its reading time before the
 // next one comes, and the small line for its own. The minute runs from PRE to
 // PRE + 60 on the clock; every later time is the old story's time moved by PRE.
@@ -30,42 +32,43 @@ export const PROLOGUE = {
   namesData: 'The largest ones carry their names.',
   size: "Now a ball's size shows how many people it kills each year.",
   sizeData: 'Deaths: the latest worldwide estimate for each disease.',
-  ring: 'The thin ring around a ball shows how much it is studied.',
-  ringData: 'More research papers, a bigger ring. Counted in PubMed, the main index of medical research.',
-  // The ring caption's swap: what a ring with no ball and a dashed ring mean
-  // (Rings.jsx draws a ring dashed when the disease has no worldwide death
-  // figure; lookState.hasSphere gives no ball in the deaths sizes to a
-  // disease with no figure or zero deaths).
-  ringSwap: 'An empty ring: no deaths to show for that disease. A dashed ring: no worldwide death count.',
+  // The size caption's swap. In the deaths sizes a disease with no death
+  // figure, or with zero deaths counted, has no ball (lookState.hasSphere):
+  // it keeps a faint circle, so it stays on the map (storyRings.js).
+  noBall: 'A faint circle with no ball: a disease with no deaths to show.',
   flash: 'A red flash: one person has just died of that disease.',
-  spark: 'A white spark on a ring: one new research paper.',
+  spark: 'A white spark: one new research paper on that disease.',
 };
 
-// The ring caption holds its small line, then its swap, each for its own
-// reading time (never less than the 6.3 s it held before), rounded up to a
-// tenth of a second. The symbol caption, its example and the minute follow.
-const RING_LINE = 10.4;
-const RING_HOLD = Math.max(6.3, Math.ceil((readS(PROLOGUE.ringData) + readS(PROLOGUE.ringSwap)) * 10 - 1e-6) / 10);
-const RING_OUT = RING_LINE + RING_HOLD;
-const SYMBOL_LINE = RING_OUT + 0.3;
+// The size caption holds its line and its small line, then its swap, each
+// for its own reading time (never less than the 5.2 s it held before the
+// swap was added), rounded up to a tenth of a second. The symbol caption,
+// its example and the minute follow.
+const up10 = (x) => Math.ceil(x * 10 - 1e-6) / 10;
+const SIZE_LINE = 4.9;
+const SIZE_HOLD = Math.max(5.2, up10(Math.max(readS(PROLOGUE.size), readS(PROLOGUE.sizeData)) + readS(PROLOGUE.noBall)));
+const SIZE_OUT = SIZE_LINE + SIZE_HOLD;
+const SYMBOL_LINE = SIZE_OUT + 0.3;
 const SYMBOL_OUT = SYMBOL_LINE + 8.2;
 const P = SYMBOL_OUT + 0.3;
+// The camera takes this long to ease toward the prologue's example, and is
+// there as the symbol caption comes.
+const APPROACH = 4.0;
 export const MINUTE = {
   PRE: P,
   CLOCK: 60,
   END: P + 68,
-  // The prologue's four captions.
+  // The prologue's three captions.
   NAMES_LINE: 0.5,
   NAMES_OUT: 4.6,
-  SIZE_LINE: 4.9,
-  SIZE_OUT: 10.1,
-  RING_LINE,
-  RING_OUT,
+  SIZE_LINE,
+  SIZE_OUT,
   SYMBOL_LINE,
   SYMBOL_OUT,
-  // The camera eases toward the ring example during the ring caption.
-  APPROACH0: 10.4,
-  APPROACH1: 14.4,
+  // The camera eases toward the example while the size caption's swap is
+  // read, after the sizes have changed (MORPH1).
+  APPROACH0: SYMBOL_LINE - APPROACH,
+  APPROACH1: SYMBOL_LINE,
   // The example flash and spark come this long after their caption line.
   EX_AFTER: 0.7,
   DRAIN_END: 2.0,
@@ -342,8 +345,6 @@ export function minuteFx(t, out) {
 const count = (n, unit) => `${fmtFull(n)} ${unit}${n === 1 ? '' : 's'}`;
 const noStop = (text) => String(text).replace(/\.+$/, '');
 
-export const RING_SMALL = 'Its ring is small because it is studied so little.';
-
 // A caption whose lines come one after another at reading pace: line k
 // appears when line k - 1 has been up for its reading time; the caption stays
 // until `end` or until its last line (and its small line) have been up for
@@ -378,19 +379,9 @@ export function exampleTimes(captions) {
   return { flash: c.lineTimes[0] + MINUTE.EX_AFTER, spark: c.lineTimes[1] + MINUTE.EX_AFTER };
 }
 
-// Whether d's papers ring is drawn smaller than its sphere in the deaths sizes
-// (the ring shows once the sphere is 2 percent off the ring's radius).
-export function ringDrawnSmall(d) {
-  const ring = nR(d.papers);
-  const ball = nRM(d.mortality || 0);
-  return ring < ball && ringVisibility(ball, ring) > 0;
-}
-
-// A close subject's caption. `small`: its ring is drawn smaller than its
-// ball, and the sentence that says why is the small line from the second line
-// on (read while the camera still holds on the subject), the source line its
-// swap.
-function subjectCaption(id, d, t, end, year, only, small) {
+// A close subject's caption: how often it kills, how often a new research
+// paper on it appears, and the sources as its small line.
+function subjectCaption(id, d, t, end, year, only) {
   const name = plainName(d);
   const dw = isGlobal(d) ? intervalWords(deathInterval(d)) : null;
   const pw = intervalWords(paperInterval(d));
@@ -400,12 +391,10 @@ function subjectCaption(id, d, t, end, year, only, small) {
     ? `A new research paper on it appears ${only ? 'only ' : ''}every ${pw}.`
     : `No new research papers on it in ${year}.`;
   const source = `${noStop(plainSource(d))}. Research papers: PubMed, ${year}.`;
-  return small
-    ? paced(id, t, end, [first, second], RING_SMALL, source, { dataFrom: 1 })
-    : paced(id, t, end, [first, second], source, null);
+  return paced(id, t, end, [first, second], source, null);
 }
 
-// The captions in order: the prologue's four, then the minute's six (fewer
+// The captions in order: the prologue's three, then the minute's six (fewer
 // only on degenerate data): { id, t, end, lines, lineTimes, data, swap? }.
 // Each line appears at its lineTimes entry and stays until `end`; a caption
 // never starts before the one before it has ended. counts: minuteCounts(...).
@@ -417,8 +406,7 @@ export function minuteCaptions(diseases, subjects, counts) {
   const nLit = subjects.lit.length;
   const specs = [
     ['names', M.NAMES_LINE, M.NAMES_OUT, [PROLOGUE.names], `${count(diseases.length, 'disease')}. ${PROLOGUE.namesData}`],
-    ['size', M.SIZE_LINE, M.SIZE_OUT, [PROLOGUE.size], PROLOGUE.sizeData],
-    ['ring', M.RING_LINE, M.RING_OUT, [PROLOGUE.ring], PROLOGUE.ringData, PROLOGUE.ringSwap],
+    ['size', M.SIZE_LINE, M.SIZE_OUT, [PROLOGUE.size], PROLOGUE.sizeData, PROLOGUE.noBall],
     ['symbol', M.SYMBOL_LINE, M.SYMBOL_OUT, [PROLOGUE.flash, PROLOGUE.spark], null],
     ['open', M.OPEN_LINE, M.A_TRAVEL0, ['One real minute starts now.'], null],
     ['a', M.A_LINE, M.A_OUT],
@@ -443,7 +431,7 @@ export function minuteCaptions(diseases, subjects, counts) {
       // A subject the data cannot supply (-1, degenerate data) has no caption.
       if (!(idx >= 0 && diseases[idx])) continue;
       const d = diseases[idx];
-      c = subjectCaption(id, d, t, Math.max(end, t), year, id === 'b', id === 'b' && ringDrawnSmall(d));
+      c = subjectCaption(id, d, t, Math.max(end, t), year, id === 'b');
     } else {
       c = paced(id, t, Math.max(end, t), lines, data, swap);
     }
@@ -481,29 +469,19 @@ export function dueMinuteCues(cues, fired, t) {
 
 // ─── The prologue's example ──────────────────────────────────────────────────
 
-// How far off its sphere a ring must be drawn to serve as the example: 40
-// percent larger or smaller.
-export const RING_CONTRAST = 0.4;
-// The ring that reads best as "the ring around a ball": drawn this many
-// times the ball's radius (clearly larger, still next to the ball).
-export const RING_NEAR = { min: 1.4, max: 2.5 };
-
-// The diseases the prologue may show as its ring example, best first: a
-// worldwide death count (it flashes as one death), not a close subject, the
-// ring drawn at least RING_CONTRAST off the sphere in the deaths sizes. First
-// a ring RING_NEAR times its ball; then any other ring around its ball
-// (larger) before one inside it; within each, the larger ball first.
-export function ringExampleOrder(diseases, subjects) {
+// The diseases the prologue may show as its example, best first: a worldwide
+// death count (it flashes as one death), research papers in the last year
+// (it sparks as one new paper), not a close subject. The larger ball in the
+// deaths sizes first: the example is the ball the flash and the spark are
+// shown on.
+export function exampleOrder(diseases, subjects) {
   const out = [];
   for (let i = 0; i < diseases.length; i++) {
     const d = diseases[i];
-    if (!isGlobal(d) || i === subjects.a || i === subjects.b) continue;
-    const ratio = nR(d.papers) / nRM(d.mortality);
-    if (Math.abs(ratio - 1) < RING_CONTRAST) continue;
-    const near = ratio >= RING_NEAR.min && ratio <= RING_NEAR.max;
-    out.push({ i, rank: near ? 0 : ratio > 1 ? 1 : 2, r: nRM(d.mortality) });
+    if (!isGlobal(d) || !(lastPapers(d) > 0) || i === subjects.a || i === subjects.b) continue;
+    out.push({ i, r: nRM(d.mortality) });
   }
-  out.sort((x, y) => (x.rank - y.rank) || (y.r - x.r) || (x.i - y.i));
+  out.sort((x, y) => (y.r - x.r) || (x.i - y.i));
   return out.map((x) => x.i);
 }
 
@@ -519,7 +497,7 @@ export function exampleEvents(i, captions) {
 
 // The names the story shows (sceneRefs.storyLabels), built once per play:
 // `acts[k]` from `times[k]` on (null: no names). The prologue's names; the
-// ring example as the subject from APPROACH0 (the camera starts toward it)
+// example as the subject from APPROACH0 (the camera starts toward it)
 // to the open line; the prologue's names again to the travel to A; close
 // pass A; close pass B, kept until its caption has ended when that caption
 // runs into the rise (`captions`: minuteCaptions(...)); the wide shot; the
@@ -577,8 +555,10 @@ export function nextActTime(t) {
 }
 
 // Whole seconds 0..60 of the minute, shown as m:ss: 0:00 through the prologue.
+// A frame that lands on a whole second reads that second (the sum PRE + k is
+// not exact in floating point).
 export function clockAt(t) {
-  return Math.max(0, Math.min(MINUTE.CLOCK, Math.floor(t - MINUTE.PRE)));
+  return Math.max(0, Math.min(MINUTE.CLOCK, Math.floor(t - MINUTE.PRE + 1e-9)));
 }
 
 function countUpTo(events, t) {

@@ -4,12 +4,13 @@ import drift from '../src/components/IdleDrift.jsx?raw';
 import overlay from '../src/components/HtmlOverlay.jsx?raw';
 import reveal from '../src/components/SupernovaReveal.jsx?raw';
 import framing from '../src/utils/framing.js?raw';
-import { storySubject, ringGateTarget, gateStep, RING_REST_FAINT, RING_GATE_S } from '../src/utils/storyRings.js';
+import { storySubject, storyPlaying, ringGateTarget, gateStep, RING_REST_FAINT, RING_GATE_S } from '../src/utils/storyRings.js';
 import { RING_ALPHA_DASHED, RING_LINE_MIN } from '../src/utils/lookState.js';
 
-// The six short stories draw no white ring on any sphere: where a story
-// compares research papers with deaths, its caption draws them as symbols
-// (tests/storyPicture.test.js).
+// No story draws a white ring on any sphere. Where a short story compares
+// research papers with deaths, its caption draws them as symbols
+// (tests/storyPicture.test.js); in "One minute" and "To the edge" research is
+// the white spark on the sphere (tests/sparkMark.test.js).
 describe('which disease a story is on', () => {
   it('is none outside a story', () => {
     expect(storySubject({ storyActive: null, supernovaTargetIdx: 4, selectedNode: { index: 4 } })).toBe(-1);
@@ -47,8 +48,23 @@ describe('the rings in a story', () => {
   });
 });
 
+describe('which stories close the gate', () => {
+  it('a short story, and either of the two longer ones', () => {
+    expect(storyPlaying(null, false)).toBe(false);
+    expect(storyPlaying(undefined, undefined)).toBe(false);
+    expect(storyPlaying('killers', false)).toBe(true);
+    expect(storyPlaying(null, true)).toBe(true);
+    expect(storyPlaying('silent', true)).toBe(true);
+  });
+});
+
 describe('the wiring', () => {
   it('the sphere pass multiplies each ring by its gate', () => {
+    // The gate closes for a short story (the store) and for "One minute" and
+    // "To the edge" (the engine's `on`, read the same frame).
+    expect(nodes).toMatch(/const storyOn = !!story\.on;/);
+    expect(nodes).toMatch(/const inStory = storyPlaying\(store\.storyActive, storyOn\);/);
+    expect(nodes.indexOf('const storyOn = !!story.on;')).toBeLessThan(nodes.indexOf('const inStory = storyPlaying('));
     expect(nodes).toMatch(/ringGateTarget\(inStory, hasSphere\(groups\[i\]\)\)/);
     expect(nodes).toMatch(/\* fieldFade \* gate;/);
   });

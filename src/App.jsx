@@ -6,6 +6,7 @@ import { isMob } from './utils/helpers';
 import useStore from './store';
 import DiseaseNodes from './components/DiseaseNodes';
 import Rings from './components/Rings';
+import Sparks from './components/Sparks';
 import DataParticles from './components/DataParticles';
 import StageGround from './components/StageGround';
 import TimeMachine from './components/TimeMachine';
@@ -214,6 +215,7 @@ export default function App() {
           <DiseaseNodes />
           <Rings />
           <DataParticles />
+          <Sparks />
           <EdgeNetwork />
           <GlowSprites />
           <CameraRig camDist={camDist} />

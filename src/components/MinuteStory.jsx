@@ -9,7 +9,7 @@ import { TIER } from '../utils/tiers';
 import {
   MINUTE, minuteSubjects, flashSchedule, sparkSchedule, timesByDisease, minuteCounts,
   flashAt, sparkAt, litAt, minuteFx, minuteCaptions, minuteCues,
-  MINUTE_ACTS, clockAt, tallyAt, ringExampleOrder, exampleEvents, minuteLabelPlan, labelIndexAt,
+  MINUTE_ACTS, clockAt, tallyAt, exampleOrder, exampleEvents, minuteLabelPlan, labelIndexAt,
 } from '../utils/minuteStory';
 import { edgeStops, edgeTimeline, edgeCues, edgeFx, edgeLabelPlan } from '../utils/edgeStory';
 import { plainName } from '../content/plainWords';
@@ -23,9 +23,9 @@ import {
 import { isControl } from './StoryEngine';
 
 // ─── "One minute": the engine ────────────────────────────────────────────────
-// A prologue that teaches the picture (what a ball, its size, its ring, a red
-// flash and a white spark mean; the camera eases toward one ring example
-// while the clock holds at 0:00), then sixty seconds of real time on the map,
+// A prologue that teaches the picture (what a ball, its size, a faint circle
+// with no ball, a red flash and a white spark mean; the camera eases toward
+// one example ball while the clock holds at 0:00), then sixty seconds of real time on the map,
 // in one continuous take: the field drains and takes its deaths sizes during
 // the prologue, the camera travels to the most studied
 // disease and holds, travels to the one with the fewest papers for each death
@@ -105,7 +105,7 @@ export const MINUTE_CAM = {
   // this long from the spark, written once through the store with the
   // tally's rise.
   PAPER_LINE: 2.6,
-  // The prologue's ring example: the camera eases toward it until its deaths
+  // The prologue's example: the camera eases toward it until its deaths
   // radius fills this share of the frame height (portrait: scaled as the
   // close holds are), moving at most EX_PUSH_MAX of the way; it is accepted
   // only if it ends at most EX_FAR times that distance away, unhidden, with
@@ -617,7 +617,7 @@ export function openingPlan({ from, fromTarget = [0, 0, 0], turn0 = 0, field, ex
   return plan;
 }
 
-// ─── The prologue's ring example ─────────────────────────────────────────────
+// ─── The prologue's example ──────────────────────────────────────────────────
 
 // The approach to sphere `s` (index `idx`): during APPROACH0..APPROACH1 the
 // look-at point eases onto it and the camera moves the share `k` of the way
@@ -642,18 +642,14 @@ function openTurn(plan, t, out) {
 // Whether the approach in `plan` keeps CLEAR_MIN from every sphere from
 // APPROACH0 to A_TRAVEL0, and, from APPROACH1 on, leaves the example in
 // sight (no other sphere, at its drawn size, across the line to it) and no
-// farther than EX_FAR times the distance it wants. `ringR` > 0: also no other
-// sphere seen inside the example's ring (any part of it, at its drawn size,
-// within the ring's radius on screen, and the sphere at least a pixel's
-// worth of the frame), so
-// the ring reads as that ball's. Scalar arithmetic only: no allocation in
-// the loops.
+// farther than EX_FAR times the distance it wants. Scalar arithmetic only:
+// no allocation in the loops.
 // `clear` false: the clearance from the spheres is not asked (the last pass of
 // exampleSeat, which does not move the camera closer: the opening's turn is
 // the same whatever the example, so a camera that starts too near a sphere
 // fails that test for every example alike).
 const _okPose = mkPose();
-function approachOk(plan, field, ringR = 0, clear = true) {
+function approachOk(plan, field, clear = true) {
   const ex = plan.ex;
   const P = _okPose;
   const sp = field.spheres;
@@ -681,32 +677,27 @@ function approachOk(plan, field, ringR = 0, clear = true) {
       if (along <= 0) continue;
       const off = Math.hypot(rx - fx * along, ry - fy * along, rz - fz * along);
       if (along < dS && off < o.rShown * (1 + MINUTE_CAM.SWELL) + MINUTE_CAM.DRIFT + sR * 0.5) return false;
-      // Inside the ring on screen: the nearest edge of the sphere (its
-      // centre's angle off the line of sight less its own drawn radius)
-      // against the ring's angular radius, for a sphere big enough to be seen.
-      if (ringR > 0 && (off - o.rShown) / along < ringR / dS && o.rShown / along > 0.002) return false;
     }
   }
   return true;
 }
 
-// The prologue's ring example for a play from `from`, { i, push }: the first
-// disease of ringExampleOrder whose approach keeps clear and in sight with
-// no other sphere inside its ring; then the first that keeps clear and in
-// sight; then the first the camera can turn to without moving closer (no
-// push); last, from a camera zoomed in among the spheres, the first ring
-// example simply in sight (no other sphere across the line to it), the camera
-// turning where it is; null if none.
+// The prologue's example for a play from `from`, { i, push }: the first
+// disease of exampleOrder whose approach keeps clear and in sight; then the
+// first the camera can turn to without moving closer (no push); last, from a
+// camera zoomed in among the spheres, the first example simply in sight (no
+// other sphere across the line to it), the camera turning where it is; null
+// if none.
 export function exampleSeat({ diseases, subjects, field, from, fromTarget = [0, 0, 0], turn0 = 0, portrait = false }) {
-  const order = ringExampleOrder(diseases, subjects);
+  const order = exampleOrder(diseases, subjects);
   const base = openingPlan({ from, fromTarget, turn0 });
-  for (const pass of ['clear-ring', 'push', 'turn', 'sight']) {
-    const push = pass === 'clear-ring' || pass === 'push';
+  for (const pass of ['push', 'turn', 'sight']) {
+    const push = pass === 'push';
     for (const i of order) {
       if (!field.spheres[i]) continue;
       base.ex = exampleApproach(base, field.spheres[i], i, portrait, push);
       if (!push) base.ex.want = Infinity;
-      if (approachOk(base, field, pass === 'clear-ring' ? nR(diseases[i].papers) : 0, pass !== 'sight')) return { i, push };
+      if (approachOk(base, field, pass !== 'sight')) return { i, push };
     }
   }
   return null;
@@ -1084,7 +1075,7 @@ export function minutePose(plan, t, out) {
   }
 }
 
-// Reduced motion: six held frames (home, the ring example, A, B, the wide
+// Reduced motion: six held frames (home, the example, A, B, the wide
 // seat, home) placed under 300 ms dips centred on these times.
 export const REDUCED_PLACES = [MINUTE.APPROACH0, MINUTE.A_SEAT, MINUTE.B_SEAT, MINUTE.WIDE_SEAT, MINUTE.PULL1];
 export function reducedPose(plan, t, out) {
@@ -1290,7 +1281,7 @@ export function createMinuteEngine(env = {}) {
       const captions = minuteCaptions(diseases, subjects, counts);
       r.cues = minuteCues(captions);
       r.T = MINUTE_T;
-      // The prologue's ring example, kept for the whole play (a rebuilt plan
+      // The prologue's example, kept for the whole play (a rebuilt plan
       // approaches the same disease). Its one flash and one spark go on its
       // channels only: the tally and the last caption read the schedules.
       const tEx = now();

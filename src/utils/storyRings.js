@@ -1,5 +1,6 @@
-// The white rings in the six short stories (the row at the foot of the page),
-// pure. A ring is the size the disease's sphere has by research papers; it
+// The white rings while a story plays, pure: the six short stories (the row
+// at the foot of the page) and the two longer ones ("One minute" and "To the
+// edge"). A ring is the size the disease's sphere has by research papers; it
 // shows wherever spheres are sized by deaths. A story never said what a ring
 // was, and a ring wider than its sphere sent the camera back until the whole
 // ring fitted, which left the sphere small. So a short story draws no ring on
@@ -11,8 +12,11 @@
 // zero) is drawn as its ring alone, so it keeps that ring, faint, rather than
 // leaving the map.
 //
-// "One minute" and "To the edge" are not these stories: their own words say
-// what the rings are as the rings come on, and they are left as they were.
+// "One minute" and "To the edge" follow the same rule (DiseaseNodes.jsx
+// closes the gate while either plays): their captions say what the faint
+// circle with no ball is (minuteStory.js PROLOGUE.noBall), research is shown
+// by the white spark on the sphere itself (Sparks.jsx), and nothing else in
+// them speaks of a ring.
 
 // How strongly a ring with no sphere is drawn while a story plays.
 export const RING_REST_FAINT = 0.4;
@@ -28,6 +32,12 @@ export function storySubject(state) {
 }
 
 // What a disease's ring is multiplied by: 1 outside a story.
+// Whether any story has the scene: a short story (`storyActive`) or one of
+// the two longer ones (`storyOn`, sceneRefs.story.on).
+export function storyPlaying(storyActive, storyOn) {
+  return !!storyActive || !!storyOn;
+}
+
 export function ringGateTarget(inStory, hasBall) {
   if (!inStory) return 1;
   return hasBall ? 0 : RING_REST_FAINT;

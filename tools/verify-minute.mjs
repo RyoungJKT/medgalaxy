@@ -46,8 +46,7 @@
 //                        0.25 s, gone before the next spark; none for the
 //                        example spark
 //   names    held by __minute.seek at five moments (the first caption, close
-//            pass A, close pass B, the wide hold, the end of the finale; and
-//            the line about B's small ring when there is one): at
+//            pass A, close pass B, the wide hold, the end of the finale): at
 //            least one name on screen; in each close pass the subject's name
 //            (plainName) and its description (glossOf) are on screen; in the
 //            finale, 0.6 s after each lit disease starts to light, its name
@@ -92,7 +91,7 @@
 //            playback: no motion inside any held frame; each place change
 //            (REDUCED_PLACES) is one jump on the dip's darkest frame (within
 //            one frame of its peak, the sheet at 0.8 or more);
-//            the distinct poses seen are exactly the plan's (home, the ring
+//            the distinct poses seen are exactly the plan's (home, the
 //            example, A, B, wide, home); Escape, then rest
 //   phone    only with --mobile (exit 2 without it): TIER is 'LOW', no
 //            composer (no bloom), and the captions are the desktop's (the
@@ -511,8 +510,6 @@ async function names(page) {
     ['the first caption', mid(capOf('names')), -1],
     ['close pass A', +((M.A_SEAT + M.A_OUT) / 2).toFixed(2), vm.subjects.a],
     ['close pass B', +((M.B_SEAT + M.B_OUT) / 2).toFixed(2), vm.subjects.b],
-    // The line about B's small ring can run on into the rise: B stays named.
-    ...(capOf('b') && capOf('b').swap ? [['close pass B, its small ring', +((capOf('b').swap.t + capOf('b').end) / 2).toFixed(2), vm.subjects.b]] : []),
     ['the wide hold', +((M.WIDE_SEAT + M.WIDE_OUT) / 2).toFixed(2), -1],
     ['the end of the finale', +(M.PULL0 - 0.5).toFixed(2), -1],
   ];
@@ -967,7 +964,7 @@ async function reducedCheck() {
   check('reduced: each place change is one jump on the dip\'s darkest frame (0.8 or more)', !jumpBad.length, jumpBad.join('; ') || jumps.join('; '));
   const seenD = distinct(seen);
   const unknown = seenD.filter((p) => !expDistinct.some((q) => near(p, q)));
-  check(`reduced: the poses seen are the plan's ${expDistinct.length} (home, the ring example, A, B, wide, home)`, seenD.length === expDistinct.length && !unknown.length,
+  check(`reduced: the poses seen are the plan's ${expDistinct.length} (home, the example, A, B, wide, home)`, seenD.length === expDistinct.length && !unknown.length,
     `${seenD.length} distinct poses seen, ${unknown.length} not in the plan; the plan has ${expDistinct.length} distinct of 6 (home before the press ${near(from, fromPose) ? 'held' : 'moved'})`);
   if (await page.evaluate(() => window.__vmMinute.getState().active)) await key(page, 'Escape');
   await settleHome(page);

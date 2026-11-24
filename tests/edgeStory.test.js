@@ -143,21 +143,25 @@ describe('the words', () => {
       expect(byId.edge.data).toBe(`${noStop(plainSource(d('edge')))}.`);
     }
     expect(byId.far.lines).toEqual(['From out here, the centre of the map is far away.']);
-    // The look back in two captions: the ring is explained as the rings
-    // appear, then what distance means.
+    // The look back in two captions: where the death figures come from and
+    // what a faint circle with no ball means, then what distance means.
     expect(byId.deaths.lines).toEqual(['Now size every disease by the people it kills.']);
-    expect(byId.deaths.data).toBe('The ring around each ball shows its research papers.');
-    expect(byId.deaths.data).toBe(EDGE_WORDS.ring);
+    expect(byId.deaths.data).toBe('Deaths: the latest worldwide estimate for each disease.');
+    expect(byId.deaths.data).toBe(EDGE_WORDS.deathsData);
     expect(byId.deaths.dataFrom).toBeUndefined();
-    expect(byId.deaths.swap.data).toBe('An empty ring: no deaths to show for that disease. A dashed ring: no worldwide death count.');
-    expect(byId.deaths.swap.data).toBe(EDGE_WORDS.emptyRing);
-    expect(EDGE_WORDS.emptyRing).toBe(PROLOGUE.ringSwap);
+    expect(byId.deaths.swap.data).toBe('A faint circle with no ball: a disease with no deaths to show.');
+    expect(byId.deaths.swap.data).toBe(EDGE_WORDS.noBall);
+    expect(EDGE_WORDS.noBall).toBe(PROLOGUE.noBall);
     expect(byId.distance.lines).toEqual([
       'Distance from the centre shows how little a disease is studied.',
       'It is not how many people it kills.',
     ]);
-    expect(byId.distance.data).toBe('Deaths: the latest worldwide estimate for each disease.');
+    expect(byId.distance.data).toBeUndefined();
     expect(byId.distance.swap).toBeUndefined();
+    // No sphere wears a ring in this story: no line speaks of one.
+    for (const c of captions) {
+      for (const text of [...c.lines, c.data, c.swap && c.swap.data]) expect(String(text || '')).not.toMatch(/\bring/i);
+    }
   });
 
   it('the rim stop says the truth about its deaths figure: none counted, no figure, or the source', () => {
@@ -177,12 +181,12 @@ describe('the words', () => {
     }
   });
 
-  it('the ring is explained from the moment the sizes start to change', () => {
+  it('the deaths sizes are explained from the moment the sizes start to change', () => {
     expect(byId.deaths.t).toBeLessThanOrEqual(T.morph0);
-    // The ring line is the small line from the first line of the look back.
+    // Where the figures come from is the small line from the first line of the look back.
     const cues = edgeCues(captions, T.end);
     const first = cues.find((x) => x.t === byId.deaths.t && x.caption);
-    expect(first.caption).toEqual({ lines: [EDGE_WORDS.deaths], data: EDGE_WORDS.ring });
+    expect(first.caption).toEqual({ lines: [EDGE_WORDS.deaths], data: EDGE_WORDS.deathsData });
     expect(byId.distance.t).toBeGreaterThanOrEqual(byId.deaths.end);
     expect(byId.distance.end).toBeLessThanOrEqual(T.pull0);
     expect(T.pull0).toBeCloseTo(Math.max(byId.distance.end + EDGE.GAP, T.morph1), 9);
@@ -259,12 +263,16 @@ describe('the cues', () => {
     expect(c[1].caption.data).toBe(captions[0].data);
   });
 
-  it('the look back swaps the ring line for the empty and dashed rings once it is read', () => {
+  it('the look back swaps its small line for the faint circle line once it is read', () => {
     const d = captions.find((c) => c.id === 'deaths');
-    const swap = cues.find((x) => x.caption && x.caption.data === EDGE_WORDS.emptyRing);
+    expect(EDGE_WORDS.noBall).toBeTruthy();
+    const swap = cues.find((x) => x.caption && x.caption.data === EDGE_WORDS.noBall);
     expect(swap.t).toBe(d.swap.t);
     expect(swap.caption.lines).toEqual(d.lines);
-    expect(d.swap.t - d.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.ring) - 1e-9);
+    expect(d.swap.t - d.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.deathsData) - 1e-9);
+    // The faint circle line is up for its own reading time, and the sizes
+    // have finished changing before it leaves.
+    expect(d.end - d.swap.t).toBeGreaterThanOrEqual(readS(EDGE_WORDS.noBall) - 1e-9);
   });
 });
 

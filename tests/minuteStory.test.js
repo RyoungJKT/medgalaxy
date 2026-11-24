@@ -9,13 +9,12 @@ import {
   minuteSubjects, flashSchedule, sparkSchedule, timesByDisease, minuteCounts,
   flashAt, sparkAt, litAt, minuteFx, minuteCaptions, minuteCues, dueMinuteCues,
   actAt, nextActTime, tallyAt, clockAt,
-  PROLOGUE, RING_SMALL, exampleTimes, RING_CONTRAST, RING_NEAR, ringDrawnSmall, ringExampleOrder, exampleEvents,
+  PROLOGUE, exampleTimes, exampleOrder, exampleEvents,
   minuteLabelPlan, LABEL_CAPS, labelIndexAt,
 } from '../src/utils/minuteStory';
 import { readMs } from '../src/utils/storyTiming';
 import { plainName, plainSource } from '../src/content/plainWords';
-import { nR, nRM } from '../src/utils/helpers';
-import { ringVisibility } from '../src/utils/lookState';
+import { nRM } from '../src/utils/helpers';
 import { SECONDS_PER_YEAR } from '../src/utils/filmTimeline';
 import { igniteWeights } from '../src/utils/igniteWeights';
 import { ringGroup, GROUP } from '../src/utils/lookState';
@@ -44,21 +43,26 @@ describe('constants', () => {
     const P = MINUTE.PRE;
     expect(P).toBeGreaterThan(15);
     expect(P).toBeLessThan(40);
-    // The ring caption holds its small line and its swap, each for its own
-    // reading time (at least the 6.3 s it held before the swap was added),
-    // rounded up to a tenth; the symbol caption and the minute follow it.
+    // The size caption holds its line and its small line, then its swap,
+    // each for its own reading time (at least the 5.2 s it held before the
+    // swap was added), rounded up to a tenth; the symbol caption and the
+    // minute follow it. The prologue has no ring caption.
     const sec = (text) => readMs(text) / 1000;
-    const ringHold = Math.max(6.3, Math.ceil((sec(PROLOGUE.ringData) + sec(PROLOGUE.ringSwap)) * 10 - 1e-6) / 10);
-    const RING_OUT = 10.4 + ringHold;
+    const sizeHold = Math.max(5.2, Math.ceil((Math.max(sec(PROLOGUE.size), sec(PROLOGUE.sizeData)) + sec(PROLOGUE.noBall)) * 10 - 1e-6) / 10);
+    const SIZE_OUT = 4.9 + sizeHold;
     const near = (x) => Math.round(x * 1e6) / 1e6;
-    expect(near(MINUTE.RING_OUT)).toBe(near(RING_OUT));
-    expect(near(MINUTE.SYMBOL_LINE)).toBe(near(RING_OUT + 0.3));
-    expect(near(MINUTE.SYMBOL_OUT)).toBe(near(RING_OUT + 8.5));
-    expect(near(P)).toBe(near(RING_OUT + 8.8));
+    expect(near(MINUTE.SIZE_OUT)).toBe(near(SIZE_OUT));
+    expect(near(MINUTE.SYMBOL_LINE)).toBe(near(SIZE_OUT + 0.3));
+    expect(near(MINUTE.SYMBOL_OUT)).toBe(near(SIZE_OUT + 8.5));
+    expect(near(P)).toBe(near(SIZE_OUT + 8.8));
+    expect(near(MINUTE.APPROACH1)).toBe(near(MINUTE.SYMBOL_LINE));
+    expect(near(MINUTE.APPROACH1 - MINUTE.APPROACH0)).toBe(4);
+    expect(MINUTE.RING_LINE).toBeUndefined();
+    expect(MINUTE.RING_OUT).toBeUndefined();
     expect(MINUTE).toEqual({
       PRE: P, CLOCK: 60, END: P + 68,
-      NAMES_LINE: 0.5, NAMES_OUT: 4.6, SIZE_LINE: 4.9, SIZE_OUT: 10.1, RING_LINE: 10.4, RING_OUT: MINUTE.RING_OUT,
-      SYMBOL_LINE: MINUTE.SYMBOL_LINE, SYMBOL_OUT: MINUTE.SYMBOL_OUT, APPROACH0: 10.4, APPROACH1: 14.4, EX_AFTER: 0.7,
+      NAMES_LINE: 0.5, NAMES_OUT: 4.6, SIZE_LINE: 4.9, SIZE_OUT: MINUTE.SIZE_OUT,
+      SYMBOL_LINE: MINUTE.SYMBOL_LINE, SYMBOL_OUT: MINUTE.SYMBOL_OUT, APPROACH0: MINUTE.APPROACH0, APPROACH1: MINUTE.APPROACH1, EX_AFTER: 0.7,
       DRAIN_END: 2.0, MORPH0: 5.4, MORPH1: 8.9,
       OPEN_LINE: P + 0.2, A_TRAVEL0: P + 5.0, A_SEAT: P + 9.0, A_LINE: P + 9.0, A_OUT: P + 17.0,
       B_SEAT: P + 21.0, B_LINE: P + 21.0, B_OUT: P + 30.0, WIDE_SEAT: P + 36.0, WIDE_LINE: P + 36.4,
@@ -74,8 +78,10 @@ describe('constants', () => {
     expect(MINUTE.SYMBOL_OUT).toBeLessThan(MINUTE.PRE);
     expect(MINUTE.MORPH0).toBeGreaterThan(MINUTE.SIZE_LINE);
     expect(MINUTE.MORPH1).toBeLessThan(MINUTE.SIZE_OUT);
-    expect(MINUTE.APPROACH0).toBeGreaterThanOrEqual(MINUTE.RING_LINE);
-    expect(MINUTE.APPROACH1).toBeLessThanOrEqual(MINUTE.RING_OUT);
+    // The camera starts toward the example once the sizes have changed, and
+    // is there as the flash and the spark are explained.
+    expect(MINUTE.APPROACH0).toBeGreaterThanOrEqual(MINUTE.MORPH1);
+    expect(MINUTE.APPROACH1).toBeLessThanOrEqual(MINUTE.SYMBOL_LINE);
   });
 });
 
@@ -379,11 +385,11 @@ describe('captions', () => {
   }
   const sourceLine = (d) => `${plainSource(d).replace(/\.+$/, '')}. Research papers: PubMed, ${year}.`;
 
-  it('are ten, in order: the prologue, then the minute', () => {
-    expect(caps.map((c) => c.id)).toEqual(['names', 'size', 'ring', 'symbol', 'open', 'a', 'b', 'wide', 'lit', 'total']);
+  it('are nine, in order: the prologue, then the minute', () => {
+    expect(caps.map((c) => c.id)).toEqual(['names', 'size', 'symbol', 'open', 'a', 'b', 'wide', 'lit', 'total']);
     for (let k = 1; k < caps.length; k++) expect(caps[k].t).toBeGreaterThanOrEqual(caps[k - 1].end);
-    // The prologue's four end before the clock starts; the minute's open is at 0:00.
-    for (const id of ['names', 'size', 'ring', 'symbol']) expect(byId[id].end).toBeLessThanOrEqual(P);
+    // The prologue's three end before the clock starts; the minute's open is at 0:00.
+    for (const id of ['names', 'size', 'symbol']) expect(byId[id].end).toBeLessThanOrEqual(P);
     expect(byId.open.t).toBeGreaterThanOrEqual(P);
     expect(byId.open.t).toBeLessThan(P + 1);
     // Each close caption while its pass plays, the finale's during the
@@ -415,21 +421,31 @@ describe('captions', () => {
     expect(byId.names.data).toBe(`${fmtFull(diseases.length)} diseases. The largest ones carry their names.`);
     expect(byId.size.lines).toEqual(["Now a ball's size shows how many people it kills each year."]);
     expect(byId.size.data).toBe('Deaths: the latest worldwide estimate for each disease.');
-    expect(byId.ring.lines).toEqual(['The thin ring around a ball shows how much it is studied.']);
-    expect(byId.ring.data).toBe('More research papers, a bigger ring. Counted in PubMed, the main index of medical research.');
-    expect(byId.ring.swap.data).toBe('An empty ring: no deaths to show for that disease. A dashed ring: no worldwide death count.');
-    expect(PROLOGUE.ringSwap).toBe(byId.ring.swap.data);
-    // The swap comes once the small line has been read, and is read in turn
-    // before the ring caption ends; all of it inside the prologue.
-    expect(byId.ring.swap.t - byId.ring.t).toBeGreaterThanOrEqual(sec(byId.ring.data) - 1e-9);
-    expect(byId.ring.end - byId.ring.swap.t).toBeGreaterThanOrEqual(sec(byId.ring.swap.data) - 1e-9);
-    expect(byId.ring.end).toBeLessThanOrEqual(MINUTE.RING_OUT + 1e-9);
+    // What a faint circle with no ball means: the size caption's swap. It
+    // comes once the line and the small line have been read, after the sizes
+    // have changed (the circles are on screen), and is read in turn before
+    // the size caption ends; all of it inside the prologue.
+    expect(byId.size.swap.data).toBe('A faint circle with no ball: a disease with no deaths to show.');
+    expect(PROLOGUE.noBall).toBe(byId.size.swap.data);
+    expect(byId.size.swap.t - byId.size.t).toBeGreaterThanOrEqual(Math.max(sec(byId.size.lines[0]), sec(byId.size.data)) - 1e-9);
+    expect(byId.size.swap.t).toBeGreaterThanOrEqual(MINUTE.MORPH1);
+    expect(byId.size.end - byId.size.swap.t).toBeGreaterThanOrEqual(sec(byId.size.swap.data) - 1e-9);
+    expect(byId.size.end).toBeLessThanOrEqual(MINUTE.SIZE_OUT + 1e-9);
+    expect(byId.ring).toBeUndefined();
     expect(byId.symbol.lines).toEqual([
       'A red flash: one person has just died of that disease.',
-      'A white spark on a ring: one new research paper.',
+      'A white spark: one new research paper on that disease.',
     ]);
     expect(byId.symbol.data).toBeUndefined();
     expect(PROLOGUE.flash).toBe(byId.symbol.lines[0]);
+    expect(PROLOGUE.spark).toBe(byId.symbol.lines[1]);
+  });
+
+  it('no line of the story speaks of a ring: no sphere wears one while it plays', () => {
+    for (const c of caps) {
+      for (const text of [...c.lines, c.data, c.swap && c.swap.data]) expect(String(text || ''), c.id).not.toMatch(/\bring/i);
+    }
+    for (const text of Object.values(PROLOGUE)) expect(text).not.toMatch(/\bring/i);
   });
 
   it('the example flash comes with its line and the spark with its own, both inside the prologue', () => {
@@ -449,55 +465,16 @@ describe('captions', () => {
     expect(byId.a.lines).toEqual(subjectLines(a, false));
     expect(byId.a.data).toBe(sourceLine(a));
     expect(byId.b.lines).toEqual(subjectLines(b, true));
-    if (ringDrawnSmall(b)) {
-      expect(byId.b.data).toBe(RING_SMALL);
-      expect(byId.b.swap.data).toBe(sourceLine(b));
-    } else expect(byId.b.data).toBe(sourceLine(b));
+    expect(byId.b.data).toBe(sourceLine(b));
+    expect(byId.b.swap).toBeUndefined();
+    expect(byId.b.dataFrom).toBeUndefined();
+    expect(byId.a.swap).toBeUndefined();
     const nGlobal = diseases.filter(isGlobal).length;
     expect(byId.wide.lines).toEqual(['The same minute, for every disease on the map.']);
     expect(byId.wide.data).toBe(`Each flash is one death. ${fmtFull(nGlobal)} diseases have a worldwide death count.`);
     expect(byId.lit.lines).toEqual([`These ${fmtFull(subj.lit.length)} diseases get the least research for every death.`]);
     expect(byId.lit.data).toBe('They light up one by one, with their names.');
     expect(byId.total.data).toBe(`Some deaths are counted under more than one disease. Research papers: PubMed, ${year}.`);
-  });
-
-  it('a third cue explains a ring drawn smaller than its sphere, only then', () => {
-    const b = diseases[subj.b];
-    const small = nR(b.papers) < nRM(b.mortality) && ringVisibility(nRM(b.mortality), nR(b.papers)) > 0;
-    expect(ringDrawnSmall(b)).toBe(small);
-    if (small) {
-      // The ring sentence is the small line from the second line on; the
-      // source line is the swap.
-      expect(byId.b.data).toBe(RING_SMALL);
-      expect(byId.b.dataFrom).toBe(1);
-      expect(byId.b.swap).toEqual({ t: expect.any(Number), data: sourceLine(b) });
-    } else expect(byId.b.swap).toBeUndefined();
-    expect(RING_SMALL).toBe('Its ring is small because it is studied so little.');
-    expect(byId.a.swap).toBeUndefined();
-    // B with its papers raised past its deaths size: no third cue.
-    const ds = clone();
-    ds[subj.b].papers = ds[subj.b].papers * 100;
-    const c = minuteCaptions(ds, subj, counts).find((x) => x.id === 'b');
-    expect(c.swap).toBeUndefined();
-    expect(c.data).toBe(sourceLine(ds[subj.b]));
-  });
-
-  it('the ring sentence is on screen for its reading time while the camera still holds on B', () => {
-    // Today's data and an altered copy where B's ring is drawn small.
-    const ds = clone();
-    if (!ringDrawnSmall(ds[subj.b])) ds[subj.b].papers = Math.max(1, Math.round(ds[subj.b].papers / 100));
-    for (const rows of [diseases, ds]) {
-      const s = minuteSubjects(rows);
-      const b = rows[s.b];
-      if (!ringDrawnSmall(b)) continue;
-      const c = minuteCaptions(rows, s, minuteCounts(flashSchedule(rows), sparkSchedule(rows))).find((x) => x.id === 'b');
-      const cues = minuteCues([c]);
-      // From the cues: when the ring sentence first shows and when it leaves.
-      const on = cues.find((x) => x.caption && x.caption.data === RING_SMALL);
-      const off = cues.find((x) => x.t > on.t && (!x.caption || x.caption.data !== RING_SMALL));
-      expect(on.t).toBe(c.lineTimes[1]);
-      expect(Math.min(off.t, MINUTE.B_OUT) - on.t).toBeGreaterThanOrEqual(sec(RING_SMALL) - 1e-9);
-    }
   });
 
   it('every count in the last caption equals the schedules', () => {
@@ -552,7 +529,7 @@ describe('captions', () => {
     expect(c.map((x) => x.id)).toContain('a');
     expect(() => minuteCues(c)).not.toThrow();
     const none = minuteCaptions(ds, { ...s, a: -1 }, counts);
-    expect(none.map((x) => x.id)).toEqual(['names', 'size', 'ring', 'symbol', 'open', 'wide', 'lit', 'total']);
+    expect(none.map((x) => x.id)).toEqual(['names', 'size', 'symbol', 'open', 'wide', 'lit', 'total']);
   });
 
   it('a subject with no new papers last year or no worldwide count says so without a number', () => {
@@ -629,25 +606,24 @@ describe('cues', () => {
 describe('the prologue example', () => {
   const subj = minuteSubjects(diseases);
 
-  it('candidates have a worldwide count, are not a close subject, and a ring clearly off the sphere; a ring near the ball first, then outside, then inside', () => {
-    const order = ringExampleOrder(diseases, subj);
+  it('candidates have a worldwide count and new research papers last year and are not a close subject; the larger ball first', () => {
+    const order = exampleOrder(diseases, subj);
     expect(order.length).toBeGreaterThan(0);
-    const want = [...diseases.keys()].filter((i) => isGlobal(diseases[i]) && i !== subj.a && i !== subj.b &&
-      Math.abs(nR(diseases[i].papers) / nRM(diseases[i].mortality) - 1) >= RING_CONTRAST);
+    const want = [...diseases.keys()].filter((i) => isGlobal(diseases[i]) && lastPapers(diseases[i]) > 0 && i !== subj.a && i !== subj.b);
     expect([...order].sort((x, y) => x - y)).toEqual(want);
-    const ratio = (i) => nR(diseases[i].papers) / nRM(diseases[i].mortality);
-    const rank = (i) => (ratio(i) >= RING_NEAR.min && ratio(i) <= RING_NEAR.max ? 0 : ratio(i) > 1 ? 1 : 2);
     for (let k = 1; k < order.length; k++) {
-      const a = order[k - 1], b = order[k];
-      if (rank(a) === rank(b)) expect(nRM(diseases[a].mortality)).toBeGreaterThanOrEqual(nRM(diseases[b].mortality));
-      else expect(rank(a)).toBeLessThan(rank(b));
+      expect(nRM(diseases[order[k - 1]].mortality)).toBeGreaterThanOrEqual(nRM(diseases[order[k]].mortality));
     }
-    expect(RING_NEAR).toEqual({ min: 1.4, max: 2.5 });
+    // A disease with no research papers last year cannot show the spark.
+    const ds = clone();
+    const first = order[0];
+    ds[first].yearlyPapers[ds[first].yearlyPapers.length - 1] = 0;
+    expect(exampleOrder(ds, subj)).not.toContain(first);
   });
 
   it('its flash and spark are not counted', () => {
     const caps = minuteCaptions(diseases, subj, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
-    const i = ringExampleOrder(diseases, subj)[0];
+    const i = exampleOrder(diseases, subj)[0];
     expect(exampleEvents(i, caps)).toEqual({ i, ...exampleTimes(caps) });
     const fl = flashSchedule(diseases), sp = sparkSchedule(diseases);
     expect(fl.some((e) => e.t < MINUTE.PRE)).toBe(false);
@@ -661,7 +637,7 @@ describe('the prologue example', () => {
 describe('names per act', () => {
   const subj = minuteSubjects(diseases);
   const caps = minuteCaptions(diseases, subj, minuteCounts(flashSchedule(diseases), sparkSchedule(diseases)));
-  const ex = ringExampleOrder(diseases, subj)[0];
+  const ex = exampleOrder(diseases, subj)[0];
   const plan = minuteLabelPlan(subj, caps, ex);
 
   it('the brief\'s names for each act, null from the release on', () => {
@@ -687,9 +663,10 @@ describe('names per act', () => {
     const want = [0, MINUTE.APPROACH0, open.t, MINUTE.A_TRAVEL0, MINUTE.A_OUT, tWide, MINUTE.LIT0, MINUTE.PULL0];
     expect(plan.times).toEqual(want);
     // The example is named from the moment the camera starts toward it until
-    // the open line, through the ring, flash and spark captions.
-    for (const id of ['ring', 'symbol']) {
-      const c = caps.find((x) => x.id === id);
+    // the open line, through the flash and spark caption.
+    {
+      const c = caps.find((x) => x.id === 'symbol');
+      expect(labelIndexAt(plan, MINUTE.APPROACH0)).toBe(1);
       expect(labelIndexAt(plan, c.t)).toBe(1);
       expect(labelIndexAt(plan, c.end - 0.01)).toBe(1);
     }

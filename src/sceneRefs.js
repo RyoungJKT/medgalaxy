@@ -127,11 +127,13 @@ export const sceneRefs = {
   // null otherwise (the particles are not built on the LOW tier; at load
   // level 2 they stay built and draw none, `drawn` 0).
   rings: null,
+  // { mesh }: the white glints of a story's sparks (Sparks.jsx), or null.
+  sparks: null,
   particles: null,
   // The self-playing story's per-disease channels ("One minute"), written by
   // its engine every frame while `on`, each 0..1 per disease:
   //   flash: one death, the sphere and its embers toward ember red
-  //   spark: one new paper, its motes white and its ring brighter and wider
+  //   spark: one new paper, a white glint on its sphere (Sparks.jsx) and its motes white
   //   lit:   the ignition, the film hero's resting look without the pulse
   // DiseaseNodes sizes the arrays to the disease list on mount, uploads them
   // (one small attribute and node frame row 3) only while `on`, and keeps

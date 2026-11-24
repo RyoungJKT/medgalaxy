@@ -21,13 +21,6 @@ varying float vDashed;
 varying float vDashN;
 varying float vAlpha;
 varying float vHaze;
-varying float vSpark;   // the story's spark on this disease, 0..1 (node frame row 3)
-varying float vLineW;   // the line width this ring draws: uLineW, plus 1 CSS px at a full spark
-
-// A sparking ring brightens toward this linear grey, and its line alpha
-// toward SPARK_ALPHA: under 0.85 in every channel.
-const float SPARK_LIT = 0.84;
-const float SPARK_ALPHA = 0.9;
 
 float dashes(float n, float t, float pw) {
   float e = abs(fract(t * n + 0.5) - 0.5);
@@ -38,10 +31,10 @@ void main() {
   float d = length(vLocal);
   float fw = max(fwidth(d), 1e-6);
   float distPx = abs(d - vRingR) / fw;
-  float cov = clamp(0.5 * vLineW - distPx + 0.5, 0.0, 1.0);
+  float cov = clamp(0.5 * uLineW - distPx + 0.5, 0.0, 1.0);
   // A faint edge in the stage colour either side, so the line still reads on
   // a bright sphere face; on the dark stage it is invisible.
-  float halo = clamp(0.5 * vLineW + uHaloW - distPx + 0.5, 0.0, 1.0);
+  float halo = clamp(0.5 * uLineW + uHaloW - distPx + 0.5, 0.0, 1.0);
   float lineA = uAlphaSolid;
   if (vDashed > 0.5) {
     // t: turns around the ring; pw: turns per pixel along it.
@@ -54,7 +47,6 @@ void main() {
     halo *= dash;
     lineA = uAlphaDashed;
   }
-  lineA = mix(lineA, SPARK_ALPHA, vSpark);
   float fade = vAlpha * mix(1.0, 0.55, vHaze);
   float aLine = cov * lineA * fade;
   float aHalo = halo * uHaloA * fade * (1.0 - aLine);
@@ -64,7 +56,7 @@ void main() {
   // drawn at all: a disease dimmed to 5 percent (its category switched off)
   // keeps no ring rather than an invisible one that cuts its particles.
   if (lineA * fade < uLineMin || alpha < 0.01) discard;
-  vec3 lineC = mix(mix(uColor, vec3(SPARK_LIT), vSpark), uGround, vHaze);
+  vec3 lineC = mix(uColor, uGround, vHaze);
   vec4 diffuseColor = vec4((lineC * aLine + uGround * aHalo) / alpha, alpha);
   vec3 outgoingLight = diffuseColor.rgb;
   #include <opaque_fragment>

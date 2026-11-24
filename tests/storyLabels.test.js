@@ -341,22 +341,21 @@ describe('the top of the frame a name may use (round 2)', () => {
 describe('the edge a two-line name sits above (round 2)', () => {
   const G = GROUP.GLOBAL;
   it('the papers ring when it is drawn and larger than the ball', () => {
-    expect(labelEdgeR(10, 25, 1, 1, 1, 0, G)).toBe(25);
+    expect(labelEdgeR(10, 25, 1, 1, 1, G)).toBe(25);
   });
   it('the ball when it is the larger', () => {
-    expect(labelEdgeR(30, 25, 1, 1, 1, 0, G)).toBe(30);
+    expect(labelEdgeR(30, 25, 1, 1, 1, G)).toBe(30);
   });
   it('the ball when no ring is drawn: hidden, absent, dimmed below the line the shader draws', () => {
-    expect(labelEdgeR(10, 25, 0, 1, 1, 0, G)).toBe(10);
-    expect(labelEdgeR(10, 25, 1, 0, 1, 0, G)).toBe(10);
+    expect(labelEdgeR(10, 25, 0, 1, 1, G)).toBe(10);
+    expect(labelEdgeR(10, 25, 1, 0, 1, G)).toBe(10);
     const faint = (RING_LINE_MIN / RING_ALPHA_SOLID) * 0.9;
     expect(ringDrawn(faint, G)).toBe(false);
-    expect(labelEdgeR(10, 25, 1, 1, faint, 0, G)).toBe(10);
+    expect(labelEdgeR(10, 25, 1, 1, faint, G)).toBe(10);
   });
-  it('a spark swells the ring as the shader does (up to 60 percent)', () => {
-    expect(labelEdgeR(10, 25, 1, 1, 1, 1, G)).toBeCloseTo(40, 9);
-    expect(labelEdgeR(10, 25, 1, 1, 1, 0.5, G)).toBeCloseTo(32.5, 9);
-    expect(labelEdgeR(10, 25, 1, 1, 1, 3, G)).toBeCloseTo(40, 9);
+  it('the ball while a story plays: the ring gate is closed, so no ring is drawn', () => {
+    // DiseaseNodes writes ring 0 for every disease with a ball in a story.
+    expect(labelEdgeR(10, 25, 0, 1, 1, G)).toBe(10);
   });
 });
 

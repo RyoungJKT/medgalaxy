@@ -197,11 +197,18 @@ describe('particles and rings read row 3', () => {
   it('a sparking disease turns its motes white at the cap', () => {
     expect(pv).toMatch(/col\s*=\s*mix\(\s*col\s*,\s*vec3\(\s*CAP\s*\)\s*,\s*spark\s*\)\s*;/);
   });
-  it('rings fetch row 3, swell up to 60 percent and widen 1 px with a spark', () => {
-    expect(rv).toMatch(/texelFetch\(\s*uNodes\s*,\s*ivec2\(\s*i\s*,\s*3\s*\)\s*,\s*0\s*\)/);
-    expect(rv).toMatch(/const\s+float\s+SPARK_SWELL\s*=\s*0\.6\s*;/);
-    expect(rv).toMatch(/vLineW\s*=\s*uLineW\s*\+\s*\w+\s*\*\s*uPixelRatio\s*;/);
-    expect(rf).toMatch(/const\s+float\s+SPARK_LIT\s*=\s*0\.84\s*;/);
+  it('a ring never changes with a spark: its shaders do not read row 3', () => {
+    expect(rv).not.toMatch(/ivec2\(\s*i\s*,\s*3\s*\)/);
+    expect(rv).not.toMatch(/\bvSpark\b|SPARK_SWELL|\bvLineW\b/);
+    expect(rf).not.toMatch(/\bvSpark\b|SPARK_LIT|SPARK_ALPHA/);
+  });
+  it('the white glint reads the spark from row 3 and the presence from row 1', () => {
+    const sv = srcFile('src/shaders/spark.vert.glsl');
+    expect(sv).toMatch(/texelFetch\(\s*uNodes\s*,\s*ivec2\(\s*i\s*,\s*3\s*\)\s*,\s*0\s*\)\.y/);
+    expect(sv).toMatch(/texelFetch\(\s*uNodes\s*,\s*ivec2\(\s*i\s*,\s*1\s*\)\s*,\s*0\s*\)/);
+    // On the sphere's outline, at the depth of the sphere's nearest point.
+    expect(sv).toMatch(/mv\.xy\s*\+\s*vec2\(\s*uRim\s*,\s*uRim\s*\)\s*\*\s*c\.w/);
+    expect(sv).toMatch(/min\(\s*mv\.z\s*\+\s*c\.w\s*,/);
   });
 });
 

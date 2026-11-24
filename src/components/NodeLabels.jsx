@@ -30,18 +30,13 @@ export function labelTopLimit(storyMode, uiRevealed) {
   return uiRevealed ? HEADER_ZONE : PRE_HEADER_ZONE;
 }
 
-// A spark swells the papers ring by up to this much (ring.vert.glsl
-// SPARK_SWELL; tests/storyChannels.test.js pins the 60 percent).
-const RING_SPARK_SWELL = 0.6;
-
 // The radius a two-line name sits above: the sphere as drawn this frame, or
 // its papers ring when the ring is drawn and is the larger (plan 6, round 2).
-// `ring`, `show`, `dim` and `spark` are the node frame's values (rows 1 and
-// 3); the ring is drawn by the same rule the ring shader and the pick use.
-export function labelEdgeR(drawnR, papersR, ring, show, dim, spark, group) {
+// `ring`, `show` and `dim` are the node frame's values (row 1); the ring is
+// drawn by the same rule the ring shader and the pick use.
+export function labelEdgeR(drawnR, papersR, ring, show, dim, group) {
   if (!ringDrawn(ring * show * dim, group)) return drawnR;
-  const r = papersR * (1 + RING_SPARK_SWELL * (spark > 0 ? (spark < 1 ? spark : 1) : 0));
-  return r > drawnR ? r : drawnR;
+  return papersR > drawnR ? papersR : drawnR;
 }
 
 // ─── Label discipline (review gate F5) ───────────────────────────────────────
@@ -174,8 +169,8 @@ export default function NodeLabels() {
       const nf = sceneRefs.nodeFrame;
       if (!nf || nf.count < n) return drawnR;
       const d = nf.data, c = nf.count;
-      const o1 = (c + i) * 4, o3 = (c * 3 + i) * 4;
-      return labelEdgeR(drawnR, papersRA[i], d[o1 + 1], d[o1 + 2], d[o1 + 3], d[o3 + 1], groupA[i]);
+      const o1 = (c + i) * 4;
+      return labelEdgeR(drawnR, papersRA[i], d[o1 + 1], d[o1 + 2], d[o1 + 3], groupA[i]);
     };
     const glossText = diseases.map((d) => glossOf(d) || '');
     const glossLen = glossText.map((t) => t.length);

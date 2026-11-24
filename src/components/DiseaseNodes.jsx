@@ -15,7 +15,7 @@ import { bakeCraterMap } from '../utils/craterMap';
 import { raySpheres } from '../utils/raySpheres';
 import { FLAGS } from '../utils/urlFlags';
 import { GROUP, ringGroup, ringVisibility, pickRadius, hasSphere } from '../utils/lookState';
-import { ringGateTarget, gateStep } from '../utils/storyRings';
+import { ringGateTarget, gateStep, storyPlaying } from '../utils/storyRings';
 import { createNodeFrame, writeNode, writeNodeColor, packStory, clearStory } from '../utils/nodeFrame';
 import { hazeRange, fieldRadiusOf } from '../utils/haze';
 import plasmaVert from '../shaders/plasma.vert.glsl?raw';
@@ -317,8 +317,9 @@ export default function DiseaseNodes() {
     };
   }, [nodeFrame]);
   const fieldFadeRef = useRef(1);
-  // Each disease's ring gate (utils/storyRings.js): 1, except while one of the
-  // short stories plays, when no sphere carries a ring.
+  // Each disease's ring gate (utils/storyRings.js): 1, except while a story
+  // plays (a short one, "One minute" or "To the edge"), when no sphere
+  // carries a ring.
   const ringGateRef = useRef(null);
   // The story's arrays, sized to this list so `on: true` plus values is all a
   // driver (the engine, a harness) needs.
@@ -657,7 +658,7 @@ export default function DiseaseNodes() {
     // back when it ends. A ring with no sphere stays, faint.
     if (!ringGateRef.current || ringGateRef.current.length !== count) ringGateRef.current = new Float32Array(count).fill(1);
     const ringGate = ringGateRef.current;
-    const inStory = !!store.storyActive;
+    const inStory = storyPlaying(store.storyActive, storyOn);
 
     for (let i = 0; i < count; i++) {
       if (asmActive) {

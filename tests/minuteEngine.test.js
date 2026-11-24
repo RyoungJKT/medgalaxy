@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import useStore from '../src/store';
 import { useMinute } from '../src/minuteStore';
 import { sceneRefs } from '../src/sceneRefs';
-import { MINUTE, MINUTE_ACTS, minuteSubjects, flashSchedule, sparkSchedule, minuteLabelPlan, labelIndexAt, minuteCaptions, minuteCounts, exampleTimes, ringExampleOrder } from '../src/utils/minuteStory';
+import { MINUTE, MINUTE_ACTS, minuteSubjects, flashSchedule, sparkSchedule, minuteLabelPlan, labelIndexAt, minuteCaptions, minuteCounts, exampleTimes, exampleOrder } from '../src/utils/minuteStory';
 import { plainName } from '../src/content/plainWords';
 import { fracAt, project, CLEAR_MIN, HERO_Y, HERO_Y_PORTRAIT, FOV_DEG } from '../src/utils/filmCamera';
 import { SEAT, seatPos, REST_ROTATE_SPEED } from '../src/components/OvertureSequence';
@@ -65,14 +65,14 @@ describe('the camera plan', () => {
     describe(sh.name, () => {
       const plan = planFor(sh);
 
-      it('the prologue eases toward a ring example and holds it at the frame centre, in sight', () => {
+      it('the prologue eases toward an example ball and holds it at the frame centre, in sight', () => {
         const pick = exampleFor(sh);
         expect(pick).toEqual({ i: expect.any(Number), push: true });
-        expect(ringExampleOrder(diseases, subjects)).toContain(pick.i);
+        expect(exampleOrder(diseases, subjects)).toContain(pick.i);
         expect(plan.ex.idx).toBe(pick.i);
         expect(plan.ex.k).toBeGreaterThan(0);
         const s = field.spheres[pick.i];
-        // Before the ring caption the camera is the opening turn alone.
+        // Before the approach the camera is the opening turn alone.
         const before = minutePose(plan, MINUTE.APPROACH0, mk());
         expect(len(before.target)).toBeLessThan(1e-6);
         for (let t = MINUTE.APPROACH1; t <= MINUTE.A_TRAVEL0; t += 0.5) {
@@ -309,8 +309,8 @@ describe('the prologue example from a zoomed-in camera', () => {
         for (const portrait of [false, true]) {
           const pick = exampleSeat({ diseases: ds, subjects: subj, field: f, from, fromTarget: [0, 0, 0], turn0: 0, portrait });
           if (!pick) { misses.push(`${dist} ${dir.map((v) => v.toFixed(2)).join(',')} ${portrait ? 'portrait' : 'wide'}`); continue; }
-          // The pick is a ring example, and the ring is drawn round it.
-          expect(ringExampleOrder(ds, subj)).toContain(pick.i);
+          // The pick is one of the example candidates.
+          expect(exampleOrder(ds, subj)).toContain(pick.i);
         }
       }
     }
@@ -322,7 +322,7 @@ describe('the prologue example from a zoomed-in camera', () => {
   });
 
   it('finds one with the first choice removed from the data', () => {
-    const first = ringExampleOrder(diseases, subjects)[0];
+    const first = exampleOrder(diseases, subjects)[0];
     const ds = diseases.filter((_, i) => i !== first);
     expect(cases(ds)).toEqual([]);
   });
@@ -419,7 +419,8 @@ describe('the engine', () => {
     unsub();
     expect(sawLit).toBeGreaterThan(0.99);
     expect(sawFlash).toBeGreaterThan(0.99);
-    expect(captions.size).toBeGreaterThanOrEqual(10);
+    // Nine captions: the prologue's three (no ring caption) and the minute's six.
+    expect(captions.size).toBeGreaterThanOrEqual(9);
     for (const p of poses) for (const v of p) expect(Number.isFinite(v)).toBe(true);
     // The chrome went away for the story and came back.
     atRest();
@@ -816,7 +817,7 @@ describe('the engine', () => {
       engine.frame(k / FPS);
       maxDip = Math.max(maxDip, sceneRefs.filmDip.a);
     }
-    // Home, the ring example, A, B, wide, home: six held frames (home
+    // Home, the example, A, B, wide, home: six held frames (home
     // twice), in that order.
     const seq = [];
     for (const p of poses) { const k = p.join(','); if (seq[seq.length - 1] !== k) seq.push(k); seen.add(k); }
@@ -859,7 +860,7 @@ describe('the engine', () => {
         }
       }
     }
-    // One object per act, the ring example named from the approach to the
+    // One object per act, the example named from the approach to the
     // open line, then null at the release; set at the act times, never between.
     expect(ex).toBeGreaterThanOrEqual(0);
     expect(sets.map((x) => x.sl && x.sl.subject)).toEqual([-1, ex, -1, subjects.a, subjects.b, -1, -1, null]);

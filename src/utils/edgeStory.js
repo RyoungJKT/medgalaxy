@@ -49,10 +49,9 @@ export const EDGE_WORDS = {
   distance: 'Distance from the centre shows how little a disease is studied.',
   notDeaths: 'It is not how many people it kills.',
   deathsData: 'Deaths: the latest worldwide estimate for each disease.',
-  ring: 'The ring around each ball shows its research papers.',
-  // What a ring with no ball and a dashed ring mean: the prologue's of "One
-  // minute", one copy.
-  emptyRing: PROLOGUE.ringSwap,
+  // What a faint circle with no ball means: the prologue's of "One minute",
+  // one copy.
+  noBall: PROLOGUE.noBall,
 };
 
 // An English ordinal: 1st, 2nd, 3rd, 4th, ... 11th, 12th, 13th, 21st, 101st,
@@ -184,12 +183,13 @@ export function edgeTimeline(diseases, stops) {
   const far = paced('far', T.lookSeat, 0, [EDGE_WORDS.far], null);
   captions.push(far);
   // The look back in two captions. The first comes as the sizes start to
-  // change, with the ring explained as the rings appear (its small line from
-  // the first line), then what an empty ring and a dashed ring mean (its
-  // swap). The second says what distance means.
-  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths], EDGE_WORDS.ring, EDGE_WORDS.emptyRing);
+  // change, with where the death figures come from (its small line), then
+  // what a faint circle with no ball means (its swap): no sphere wears a
+  // ring in this story (storyRings.js), and a disease with no ball in the
+  // deaths sizes keeps a faint circle. The second says what distance means.
+  const deaths = paced('deaths', far.end + E.GAP, 0, [EDGE_WORDS.deaths], EDGE_WORDS.deathsData, EDGE_WORDS.noBall);
   captions.push(deaths);
-  const distance = paced('distance', deaths.end + E.GAP, 0, [EDGE_WORDS.distance, EDGE_WORDS.notDeaths], EDGE_WORDS.deathsData);
+  const distance = paced('distance', deaths.end + E.GAP, 0, [EDGE_WORDS.distance, EDGE_WORDS.notDeaths], null);
   captions.push(distance);
   T.morph0 = deaths.t + E.MORPH_AFTER;
   T.morph1 = T.morph0 + E.MORPH_DUR;
@@ -229,10 +229,9 @@ const DISSOLVE = 0.3;
 
 /**
  * The grade at story time t, into `o`: the field keeps its colours (no drain,
- * the standing rim on), and the spheres keep their papers sizes (so their
- * rings, which show only when a sphere leaves its papers size, stay hidden)
- * until the look back, where they take their deaths sizes, and back during
- * the flight home. `base` 1: a visitor already in the deaths sizes eases to
+ * the standing rim on), and the spheres keep their papers sizes until the
+ * look back, where they take their deaths sizes, and back during the flight
+ * home. `base` 1: a visitor already in the deaths sizes eases to
  * the papers sizes first and ends in deaths sizes again. Reduced motion: the
  * ramps are 300 ms dissolves. `T`: edgeTimeline(...).T.
  */
