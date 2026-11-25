@@ -7,7 +7,8 @@ import { glossOf, plainName } from '../../content/plainWords';
 import { isShortName } from '../../content/shortNames';
 import { DUR, CARD_PICTURE } from '../../utils/motion';
 import { cardModel, topLinks, selectedLabelHalfWidth } from '../../utils/cardPicture';
-import { CARD_W, TOP_CLEAR, BOTTOM_CLEAR, cardWidth, cardPlace } from '../../utils/cardPlace';
+import { CARD_W, TOP_CLEAR, BOTTOM_CLEAR, cardWidth, cardPlace, widthAim, steadyWidth } from '../../utils/cardPlace';
+import { IDLE_REACH, withinIdle } from '../../utils/idle';
 import { Symbols, PAGE, PERSON, PAPER, EMBER } from './PictureSymbols';
 // The card's words are in IBM Plex Sans and its figures in IBM Plex Mono.
 import { SANS, MONO } from '../../utils/type';
@@ -20,6 +21,7 @@ import { sceneRefs } from '../../sceneRefs';
 // together with. What it says comes from utils/cardPicture.js.
 
 const pv = new THREE.Vector3();
+const pr = new THREE.Vector3();
 
 // The tallest card at its full width is about 520 px (the 148 symbols of
 // Leprosy). In a window with little more room than that, the card drops its
@@ -171,7 +173,7 @@ export default function CompareCards() {
       const camera = sceneRefs.camera;
       const canvas = sceneRefs.canvasElement;
       if (!camera || !canvas) { rafRef.current = requestAnimationFrame(track); return; }
-      const curPos = useStore.getState().curPos;
+      const { curPos, catPos } = useStore.getState();
       const idx = selectedNode.index;
       if (!curPos[idx]) { rafRef.current = requestAnimationFrame(track); return; }
       pv.set(curPos[idx][0], curPos[idx][1], curPos[idx][2]);
@@ -187,8 +189,22 @@ export default function CompareCards() {
         const a = anchorRef.current || (anchorRef.current = { ax: 0, ay: 0 });
         a.ax = sx - Math.max(screenR, labelHalf) - GAP;
         a.ay = sy + screenR * 0.5 + 20;
+        // The width: from the furthest left the sphere's idle carries it,
+        // so it holds while the sphere idles, and in steps, so it holds
+        // while the camera breathes (utils/cardPlace.js).
+        const rest = catPos ? catPos[idx] : null;
+        const idling = withinIdle(curPos[idx], rest);
+        let restAx = 0;
+        let reachPx = 0;
+        if (idling) {
+          pr.set(rest[0], rest[1], rest[2]);
+          const perUnit = rc.height / (2 * pr.distanceTo(camera.position) * tanHalfFov);
+          pr.project(camera);
+          restAx = (pr.x * 0.5 + 0.5) * rc.width - Math.max(nodeR * perUnit, labelHalf) - GAP;
+          reachPx = IDLE_REACH * perUnit;
+        }
         const st = stateRef.current;
-        const w = cardWidth(a.ax, window.innerWidth);
+        const w = steadyWidth(st.width, cardWidth(widthAim(a.ax, restAx, reachPx, idling), window.innerWidth));
         if (w !== st.width) { st.width = w; setWidth(w); }
         if (!st.shown) { st.shown = true; setShown(true); }
         placeCard(cardRef.current, a);

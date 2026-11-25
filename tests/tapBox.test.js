@@ -67,6 +67,6 @@ describe('the tapped sphere on a phone', () => {
   it('holds still at its resting place', () => {
     expect(drift).toMatch(/: mobRef\.current && selectedNode \? selectedNode\.index : -1;/);
     expect(drift).toMatch(/const a = i === held \? 0 : bl;/);
-    expect(drift.match(/\* 1[02] \* a;/g)).toHaveLength(3);
+    expect(drift.match(/\* IDLE_AMP\[[012]\] \* a;/g)).toHaveLength(3);
   });
 });

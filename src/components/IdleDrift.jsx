@@ -4,6 +4,7 @@ import useStore from '../store';
 import { gravOwnedNodes } from './GravityLens';
 import { isMob } from '../utils/helpers';
 import { storySubject } from '../utils/storyRings';
+import { IDLE_AMP } from '../utils/idle';
 
 export default function IdleDrift() {
   const phasesRef = useRef(null);
@@ -48,9 +49,9 @@ export default function IdleDrift() {
     for (let i = 0; i < count; i++) {
       if (gravOwnedNodes.has(i)) continue;
       const a = i === held ? 0 : bl;
-      const tx = catPos[i][0] + Math.sin(t * 0.347 + ph[i]) * 12 * a;
-      const ty = catPos[i][1] + Math.cos(t * 0.289 + ph[i] * 1.3) * 12 * a;
-      const tz = catPos[i][2] + Math.sin(t * 0.231 + ph[i] * 0.7) * 10 * a;
+      const tx = catPos[i][0] + Math.sin(t * 0.347 + ph[i]) * IDLE_AMP[0] * a;
+      const ty = catPos[i][1] + Math.cos(t * 0.289 + ph[i] * 1.3) * IDLE_AMP[1] * a;
+      const tz = catPos[i][2] + Math.sin(t * 0.231 + ph[i] * 0.7) * IDLE_AMP[2] * a;
       curPos[i][0] += (tx - curPos[i][0]) * lerpRate;
       curPos[i][1] += (ty - curPos[i][1]) * lerpRate;
       curPos[i][2] += (tz - curPos[i][2]) * lerpRate;
