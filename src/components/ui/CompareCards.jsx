@@ -7,6 +7,7 @@ import { glossOf, plainName } from '../../content/plainWords';
 import { isShortName } from '../../content/shortNames';
 import { DUR, CARD_PICTURE } from '../../utils/motion';
 import { cardModel, topLinks, selectedLabelHalfWidth } from '../../utils/cardPicture';
+import { CARD_W, TOP_CLEAR, BOTTOM_CLEAR, cardWidth, cardPlace } from '../../utils/cardPlace';
 import { Symbols, PAGE, PERSON, PAPER, EMBER } from './PictureSymbols';
 // The card's words are in IBM Plex Sans and its figures in IBM Plex Mono.
 import { SANS, MONO } from '../../utils/type';
@@ -20,10 +21,6 @@ import { sceneRefs } from '../../sceneRefs';
 
 const pv = new THREE.Vector3();
 
-const CARD_W = 380;
-// In a narrow window the card gives way to the sphere and its label, down to
-// this width.
-const CARD_MIN = 300;
 // The tallest card at its full width is about 520 px (the 148 symbols of
 // Leprosy). In a window with little more room than that, the card drops its
 // name, which the sphere's own label and the side panel already show, and
@@ -31,12 +28,6 @@ const CARD_MIN = 300;
 const COMPACT_BELOW = 540;
 const ROOMY = { pad: '18px 20px', picture: '12px 0 9px', rows: 11, rule: '14px 0', facts: 10, links: 14 };
 const TIGHT = { pad: '14px 20px', picture: '8px 0 6px', rows: 8, rule: '10px 0', facts: 6, links: 10 };
-// Edge clearances for the vertical clamp: the header's two rows end ~76px
-// down, the story-chip band starts at innerHeight-84. Both plus a margin.
-const TOP_CLEAR = 84;
-const BOTTOM_CLEAR = 92;
-// Estimated card height for the one render before the ref can be measured.
-const H_ESTIMATE = 460;
 // The gap between the card and the sphere, or the sphere's own label where
 // that reaches further left.
 const GAP = 16;
@@ -113,13 +104,35 @@ const WARM = (
   </span>
 );
 
+// The card's place is written straight to the element, once a frame, as a
+// transform from a fixed left 0 / top 0, the way the spheres' own names are
+// placed (NodeLabels.jsx). Moving it is then a composite-only change that
+// keeps its fractions of a pixel, in step with the sphere. Passing the place
+// through React state rounded it to whole pixels and moved the card a frame
+// late: beside a sphere that idles a few pixels a second, the card stood
+// still for several frames, then jumped one. Places: utils/cardPlace.js.
+let placedEl = null;
+let placedAt = '';
+function placeCard(el, anchor) {
+  if (!el || !anchor) return;
+  const p = cardPlace(anchor.ax, anchor.ay, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
+  const at = `translate3d(${Math.round(p.left * 100) / 100}px,${Math.round(p.top * 100) / 100}px,0)`;
+  if (el === placedEl && at === placedAt) return;
+  el.style.transform = at;
+  placedEl = el;
+  placedAt = at;
+}
+
 export default function CompareCards() {
   const selectedNode = useStore(s => s.selectedNode);
   const diseases = useStore(s => s.diseases);
   const displayEdges = useStore(s => s.displayEdges);
   const selectDisease = useStore(s => s.selectDisease);
   const storyActive = useStore(s => s.storyActive);
-  const [pos, setPos] = useState({ x: 0, y: 0, visible: false });
+  // React holds only what changes the card's layout: whether it is up, and
+  // its width. Its place never passes through here (see placeCard).
+  const [shown, setShown] = useState(false);
+  const [width, setWidth] = useState(CARD_W);
   const [interactive, setInteractive] = useState(false);
   const rafRef = useRef(null);
   const cardRef = useRef(null);
@@ -128,13 +141,13 @@ export default function CompareCards() {
   const openRef = useRef(false);
   const refocusRef = useRef(false);
   const linksId = useId();
-  // The last position the tracker handed to React, rounded to whole pixels.
-  // A frame that lands on the same pixel and visibility sets no state, so a
-  // still camera costs no render at all.
-  const lastPosRef = useRef({ x: NaN, y: NaN, visible: false });
-  // The card's measured height (see the layout effect below the early return).
-  const cardHRef = useRef(null);
-  const [, bumpH] = useState(0);
+  // Where the tracker last saw the sphere: the x the card's right edge aims
+  // for and the y its middle aims for, unrounded. Null until it is found.
+  const anchorRef = useRef(null);
+  // What the tracker last handed to React: a frame that changes neither sets
+  // no state, so the card does not render while it follows.
+  const stateRef = useRef({ shown: false, width: CARD_W });
+  const [, onResize] = useState(0);
 
   const reducedMotion = useMemo(
     () => typeof window !== 'undefined' && !!window.matchMedia &&
@@ -148,8 +161,9 @@ export default function CompareCards() {
   useEffect(() => {
     if (!selectedNode) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      lastPosRef.current = { x: NaN, y: NaN, visible: false };
-      setPos(p => ({ ...p, visible: false }));
+      anchorRef.current = null;
+      stateRef.current.shown = false;
+      setShown(false);
       return;
     }
     const labelHalf = selectedLabelHalfWidth(selectedNode.disease);
@@ -170,13 +184,14 @@ export default function CompareCards() {
         const screenR = nodeR * rc.height / (2 * nodeDist * tanHalfFov);
         const sx = (pv.x * 0.5 + 0.5) * rc.width;
         const sy = (-pv.y * 0.5 + 0.5) * rc.height;
-        const x = Math.round(sx - Math.max(screenR, labelHalf) - GAP);
-        const y = Math.round(sy + screenR * 0.5 + 20);
-        const last = lastPosRef.current;
-        if (x !== last.x || y !== last.y || !last.visible) {
-          lastPosRef.current = { x, y, visible: true };
-          setPos({ x, y, visible: true });
-        }
+        const a = anchorRef.current || (anchorRef.current = { ax: 0, ay: 0 });
+        a.ax = sx - Math.max(screenR, labelHalf) - GAP;
+        a.ay = sy + screenR * 0.5 + 20;
+        const st = stateRef.current;
+        const w = cardWidth(a.ax, window.innerWidth);
+        if (w !== st.width) { st.width = w; setWidth(w); }
+        if (!st.shown) { st.shown = true; setShown(true); }
+        placeCard(cardRef.current, a);
       }
       rafRef.current = requestAnimationFrame(track);
     }
@@ -189,14 +204,14 @@ export default function CompareCards() {
   // already open and moves to another disease (a link on it was used) does
   // not fade again, so it waits for nothing.
   useLayoutEffect(() => {
-    const showing = !!selectedNode && pos.visible && !storyActive;
+    const showing = !!selectedNode && shown && !storyActive;
     if (!showing) { openRef.current = false; setInteractive(false); return undefined; }
     if (openRef.current) { setInteractive(true); return undefined; }
     openRef.current = true;
     setInteractive(false);
     const t = setTimeout(() => setInteractive(true), CARD_PICTURE.base);
     return () => clearTimeout(t);
-  }, [selectedNode, pos.visible, storyActive]);
+  }, [selectedNode, shown, storyActive]);
 
   // Using a link replaces the links, so the keyboard's place would fall back
   // to the page. It goes to the card, from where Tab reaches the new links.
@@ -215,39 +230,29 @@ export default function CompareCards() {
     [selectedNode, displayEdges],
   );
 
-  // The vertical clamp below reads the card's real height off the last
-  // commit. A still card does not re-render, so a commit whose height differs
-  // from the one the clamp used (first paint after the estimate, a new
-  // selection with a taller or shorter picture) asks for one more render, and
-  // only then.
-  useLayoutEffect(() => {
-    const el = cardRef.current;
-    if (el && el.offsetHeight !== cardHRef.current) bumpH((v) => v + 1);
-  });
+  // A card that has just been drawn, or drawn again at another width or
+  // height, is placed before it is painted, not a frame later.
+  useLayoutEffect(() => { placeCard(cardRef.current, anchorRef.current); });
+
+  // The card's room (its greatest height, and whether it closes up) is read
+  // off the window when the card is drawn, and a card that only follows its
+  // sphere is not drawn again: a window that changes size asks for it.
+  useEffect(() => {
+    const on = () => onResize((v) => v + 1);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
 
   if (isMob()) return null;
-  if (storyActive || !selectedNode || !pos.visible || !model) return WARM;
+  if (storyActive || !selectedNode || !shown || !model) return WARM;
 
-  // Keep the card fully on screen: never past the left edge, and, measured
-  // against its real rendered height, never over the header rows or the
-  // story-chip band. Where the window is narrow the card narrows before it
-  // covers the sphere's label; where it is short the card closes up, and
-  // scrolls only if that is still not enough.
-  const width = Math.max(CARD_MIN, Math.min(CARD_W, pos.x - 12, window.innerWidth - 24));
-  const right = Math.min(
-    Math.max(12, window.innerWidth - pos.x),
-    window.innerWidth - width - 12,
-  );
+  // The card is kept fully on screen by its place (utils/cardPlace.js). Where
+  // the window is narrow it narrows before it covers the sphere's label;
+  // where it is short it closes up, and scrolls only if that is still not
+  // enough.
   const room = Math.max(160, window.innerHeight - TOP_CLEAR - BOTTOM_CLEAR);
   const compact = room < COMPACT_BELOW;
   const sp = compact ? TIGHT : ROOMY;
-  const cardH = cardRef.current ? cardRef.current.offsetHeight : Math.min(H_ESTIMATE, room);
-  cardHRef.current = cardH;
-  const topMin = TOP_CLEAR + cardH / 2;
-  const topMax = window.innerHeight - BOTTOM_CLEAR - cardH / 2;
-  const top = topMax >= topMin
-    ? Math.min(Math.max(pos.y, topMin), topMax)
-    : (TOP_CLEAR + window.innerHeight - BOTTOM_CLEAR) / 2;
 
   const disease = selectedNode.disease;
   const color = CC[disease.category];
@@ -256,8 +261,9 @@ export default function CompareCards() {
   return (
     <div ref={cardRef} data-mg-card="" role="region" aria-label={`${model.name}: research papers against deaths`} tabIndex={-1} style={{
       position: 'fixed',
-      right, top,
-      transform: 'translateY(-50%)',
+      left: 0, top: 0,
+      // Placed by placeCard, on its own layer so a move repaints nothing.
+      willChange: 'transform',
       zIndex: 45,
       width, maxHeight: room, overflowY: 'auto',
       background: 'rgba(10,16,30,0.96)',
