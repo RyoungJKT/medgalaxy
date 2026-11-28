@@ -6,17 +6,18 @@ import { DUR, EASE } from '../../utils/motion';
 import StoryChips from './StoryChips';
 import { markStarter, clearStarter, restoreStarter } from '../../utils/returnFocus';
 
-// Home's bottom band: the page's two primary actions (the "One minute" story
-// and "To the edge"), then the story row under its heading. On screen only on
+// Home's bottom band: the page's three primary actions (the "One minute"
+// story, "To the edge" and its v2), then the story row under its heading. On screen only on
 // home: not during the title or the opening film, a story, the Time Machine,
 // the minute story, or while a disease is selected. The band has no button
 // for the Time Machine's tour.
 
-// The copy on the two buttons.
+// The copy on the three buttons.
 export function homeBandCopy() {
   return {
     minute: { label: 'Play one minute', line: 'Deaths and new research, as they happen' },
     edge: { label: 'Fly to the edge', line: 'From the most studied disease to the least' },
+    edge2: { label: 'Fly to the edge v2', line: 'The same flight, faster, with effects' },
   };
 }
 
@@ -39,6 +40,7 @@ const BAND_VAR = '--home-band-top';
 
 export const playMinute = () => useMinute.getState().start('minute');
 export const playEdge = () => useMinute.getState().start('edge');
+export const playEdge2 = () => useMinute.getState().start('edge2');
 
 const primaryStyle = {
   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
@@ -47,10 +49,11 @@ const primaryStyle = {
   transition: `background ${DUR.fast}ms ${EASE.ui}, border-color ${DUR.fast}ms ${EASE.ui}`,
 };
 
-// On a phone the two buttons share one row, half each: their second line
-// wraps, centred.
-function Primary({ copy, onClick, mob, start }) {
-  const size = !mob ? {} : { flex: '1 1 0', minWidth: 0, padding: '5px 8px', justifyContent: 'center' };
+// On a phone the first two buttons share one row, half each (their second
+// line wraps, centred), and the third takes the row under them whole
+// (`wide`), so all three keep a readable size.
+function Primary({ copy, onClick, mob, start, wide = false }) {
+  const size = !mob ? {} : { flex: wide ? '1 1 100%' : '1 1 0', minWidth: 0, padding: '5px 8px', justifyContent: 'center' };
   return (
     <button
       className="home-band-primary"
@@ -105,11 +108,12 @@ export default function HomeBand() {
       }}
     >
       <div style={{
-        display: 'flex', flexDirection: 'row', flexWrap: 'nowrap', gap: mob ? 6 : 12,
+        display: 'flex', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: mob ? 6 : 12,
         width: mob ? '100%' : undefined,
       }}>
         <Primary copy={copy.minute} onClick={playMinute} mob={mob} start="minute" />
         <Primary copy={copy.edge} onClick={playEdge} mob={mob} start="edge" />
+        <Primary copy={copy.edge2} onClick={playEdge2} mob={mob} start="edge2" wide />
       </div>
       <div style={{
         fontSize: mob ? 9 : 10, color: '#94a3b8', letterSpacing: '0.08em',

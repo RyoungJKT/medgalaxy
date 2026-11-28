@@ -87,9 +87,9 @@
 //   phone    only with --mobile (exit 2 without it): TIER is 'LOW', no
 //            composer (no bloom), and the script has captions (play, run with
 //            --mobile, checks the phone shows exactly them)
-//   home     the two buttons of the home band ([data-mg-start] minute and
-//            edge) are on screen inside the frame, the band has no third
-//            (no Time Machine tour button), and none meets the hint chips
+//   home     the three buttons of the home band ([data-mg-start] minute,
+//            edge and edge2) are on screen inside the frame, the band has no
+//            fourth (no Time Machine tour button), and none meets the hint chips
 //            ([data-hint-chips], each chip) or the legend ([data-legend])
 //
 // The rest every exit is compared with is taken once, at first home, before
@@ -800,13 +800,13 @@ async function phone(page) {
 // ── home ──
 async function home(page) {
   await settleHome(page);
-  await page.waitForFunction('document.querySelectorAll("[data-mg-start=minute],[data-mg-start=edge]").length === 2', { timeout: 10000, polling: 100 }).catch(() => {});
+  await page.waitForFunction('document.querySelectorAll("[data-mg-start=minute],[data-mg-start=edge],[data-mg-start=edge2]").length === 3', { timeout: 10000, polling: 100 }).catch(() => {});
   // The band arrives with a short entrance; measure once it has settled.
   await wait(1200);
   const r = await page.evaluate(() => {
     const box = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
     const seen = (el) => { if (!el) return false; const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(el).visibility !== 'hidden' && Number(getComputedStyle(el).opacity) > 0.05; };
-    const buttons = ['minute', 'edge'].map((k) => { const el = document.querySelector(`[data-mg-start="${k}"]`); return { k, on: seen(el), box: el ? box(el) : null, text: el ? el.textContent.trim() : null }; });
+    const buttons = ['minute', 'edge', 'edge2'].map((k) => { const el = document.querySelector(`[data-mg-start="${k}"]`); return { k, on: seen(el), box: el ? box(el) : null, text: el ? el.textContent.trim() : null }; });
     const hints = document.querySelector('[data-hint-chips]');
     const chips = hints && seen(hints) ? [...hints.querySelectorAll('*')].filter((e) => e.children.length === 0 && seen(e) && e.textContent.trim()).map((e) => ({ text: e.textContent.trim(), box: box(e) })) : [];
     const lg = document.querySelector('[data-legend]');
@@ -815,18 +815,18 @@ async function home(page) {
     return { buttons, starts, chips, legend, W: innerWidth, H: innerHeight };
   });
   const bad = [];
-  if (r.starts.join(',') !== 'minute,edge') bad.push(`the band's buttons are [${r.starts.join(', ')}], not [minute, edge]`);
+  if (r.starts.join(',') !== 'minute,edge,edge2') bad.push(`the band's buttons are [${r.starts.join(', ')}], not [minute, edge, edge2]`);
   for (const b of r.buttons) {
     if (!b.on) { bad.push(`${b.k} not on screen`); continue; }
     if (b.box.l < 0 || b.box.t < 0 || b.box.r > r.W || b.box.b > r.H) bad.push(`${b.k} outside the frame ${JSON.stringify(b.box)}`);
     for (const c of r.chips) if (meets(b.box, c.box)) bad.push(`${b.k} meets the hint "${c.text}"`);
     if (r.legend && meets(b.box, r.legend)) bad.push(`${b.k} meets the legend`);
   }
-  // On the desktop both are on home, so a clearance test against neither
+  // On the desktop the chips and the legend are on home, so a clearance test against neither
   // would prove nothing.
   if (!MOBILE && !r.chips.length) bad.push('no hint chip found on screen ([data-hint-chips])');
   if (!MOBILE && !r.legend) bad.push('no legend found on screen ([data-legend])');
-  check('home: the two buttons on screen (and no third), in frame, clear of the hint chips and the legend', !bad.length,
+  check('home: the three buttons on screen (and no fourth), in frame, clear of the hint chips and the legend', !bad.length,
     bad.join('; ') || `${r.buttons.map((b) => `"${b.text}"`).join(', ')}; ${r.chips.length} hint chip texts; legend ${r.legend ? 'on screen' : 'not on screen'}`);
 }
 

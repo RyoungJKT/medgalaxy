@@ -12,6 +12,7 @@ import {
   MINUTE_ACTS, clockAt, tallyAt, exampleOrder, exampleEvents, minuteLabelPlan, labelIndexAt,
 } from '../utils/minuteStory';
 import { edgeStops, edgeTimeline, edgeCues, edgeFx, edgeLabelPlan } from '../utils/edgeStory';
+import { EDGE2, edge2Timeline, edge2Fx, edge2Cine, edge2Data, edge2Release, settleCine } from '../utils/edgeStory2';
 import { plainName } from '../content/plainWords';
 import {
   heroSeat, heroSeatSteps, travelPath, travelPathSteps, screenBox, FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_Y, HERO_Y_PORTRAIT, CLEAR_MIN,
@@ -37,8 +38,9 @@ import { isControl } from './StoryEngine';
 // every continuous channel and the camera's pose are pure functions of the
 // story clock, every caption is a cue fired once as the clock crosses it, so a
 // held frame (window.__minute.seek) is the frame playback draws there.
-// The same engine plays "To the edge" (src/utils/edgeStory.js): one engine,
-// two scripts (createMinuteEngine: minuteScript and edgeScript), so the clock,
+// The same engine plays "To the edge" (src/utils/edgeStory.js) and its v2
+// (src/utils/edgeStory2.js): one engine, three scripts (createMinuteEngine:
+// minuteScript, edgeScript and edge2Script), so the clock,
 // the cues, the names, Space, Escape, the release and the handover are the
 // same code for both; what differs (the plan of shots, the captions and cues,
 // the picture channels, the names, the readouts) comes from the script.
@@ -884,12 +886,14 @@ function nearField(field, near, portrait) {
  * ahead does): the opening turn, a close pass on every stop (the minute's
  * closePassSteps, framing each stop's papers size), the flight out to the
  * look back (the minute's wide shot: the whole map above the caption, no
- * clock, a slow turn), the flight home and the resting turn. Pure: no store,
+ * clock, a slow turn; `clock` true: the band keeps the clock block's room
+ * clear, as v2 does for its counter block), the flight home and the resting
+ * turn. Pure: no store,
  * no three.js. `plan.readyUntil` is how far the plan built so far can be
  * played; Infinity once it is whole. `T`: edgeTimeline(...).T; `stops`:
  * edgeStops(...); `captions`: the look back's (for its band).
  */
-export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field, stops, T, rest, portrait = false, aspect, camDist, seatOf, seatSteps = null, frame = null, captions = null }) {
+export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field, stops, T, rest, portrait = false, aspect, camDist, seatOf, seatSteps = null, frame = null, captions = null, clock = false }) {
   const cd = camDist || len(rest) / SEAT.rest.m;
   const plan = openingPlan({ from, fromTarget, turn0, t1: T.open1 });
   plan.follow = true;
@@ -929,7 +933,8 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
   const el0 = len(last) > 1e-6 ? Math.asin(last[1] / len(last)) / DEG : EDGE_CAM.LOOK_EL_MIN;
   const el = Math.max(EDGE_CAM.LOOK_EL_MIN, Math.min(EDGE_CAM.LOOK_EL_MAX, Math.abs(el0))) * DEG;
   const fr = frameOf(portrait, aspect, frame);
-  const band = storyBand({ ...fr, clock: false, captions: captions ? captionStates(captions) : null });
+  // `clock`: v2 keeps its counter block clear as "One minute" keeps its clock.
+  const band = storyBand({ ...fr, clock, captions: captions ? captionStates(captions) : null });
   const short = Math.min(1, fr.width / fr.height);
   const fill0 = Math.min(EDGE_CAM.LOOK_FILL_MAX, (EDGE_CAM.LOOK_BAND_FILL * (1 - band.top - band.bottom)) / short);
   const halfShort = halfShortOf(portrait, aspect);
@@ -1163,6 +1168,58 @@ export function settleMinute() {
   st.litMax = 0;
   st.litGain = 1;
   if (sceneRefs.filmDip) sceneRefs.filmDip.a = 0;
+  // v2's channels and its camera moves: at rest on every exit.
+  settleCine();
+  restCineCamera();
+}
+
+// v2's bank and wider view on the camera that is drawn. The resting field of
+// view is read when a v2 play begins (holdCineCamera) and put back exactly on
+// every exit (restCineCamera, from settleMinute). The bank is a turn about
+// the view axis after the camera is aimed (the pose's lookAt, or the
+// controls' own update, which runs before the scene's frame callbacks): the
+// camera's up vector is never changed, and the next aim takes the bank off.
+const cineCam = { fov0: null, rolled: false, aim: [0, 0, 0] };
+function holdCineCamera() {
+  const cam = sceneRefs.camera;
+  if (cam && typeof cam.fov === 'number' && cineCam.fov0 == null) cineCam.fov0 = cam.fov;
+}
+// Aims the camera again, at the controls' centre (where the pose and the
+// controls' own update aim it), else at the last aim seen.
+function aimAgain(cam, pose) {
+  const ctl = sceneRefs.controls;
+  const a = cineCam.aim;
+  if (ctl && ctl.target) { a[0] = ctl.target.x; a[1] = ctl.target.y; a[2] = ctl.target.z; }
+  else if (pose) { a[0] = pose.target[0]; a[1] = pose.target[1]; a[2] = pose.target[2]; }
+  cam.lookAt(a[0], a[1], a[2]);
+}
+function applyCineCamera(pose) {
+  const cam = sceneRefs.camera;
+  const c = sceneRefs.cine;
+  if (!cam || typeof cam.fov !== 'number') return;
+  if (cineCam.fov0 == null) cineCam.fov0 = cam.fov;
+  const fov = cineCam.fov0 + c.fovAdd;
+  if (cam.fov !== fov) {
+    cam.fov = fov;
+    if (cam.updateProjectionMatrix) cam.updateProjectionMatrix();
+  }
+  if ((c.roll !== 0 || cineCam.rolled) && cam.lookAt) {
+    aimAgain(cam, pose);
+    if (c.roll !== 0 && cam.rotateZ) cam.rotateZ(c.roll);
+    cineCam.rolled = c.roll !== 0;
+  }
+}
+export function restCineCamera() {
+  const cam = sceneRefs.camera;
+  if (cam && cineCam.fov0 != null && typeof cam.fov === 'number') {
+    if (cam.fov !== cineCam.fov0) {
+      cam.fov = cineCam.fov0;
+      if (cam.updateProjectionMatrix) cam.updateProjectionMatrix();
+    }
+  }
+  if (cam && cineCam.rolled && cam.lookAt) aimAgain(cam, null);
+  cineCam.fov0 = null;
+  cineCam.rolled = false;
 }
 
 // fx.ground is recomputed only when the drain changed (or someone else wrote
@@ -1193,7 +1250,7 @@ function ensureLen(a, n) {
 }
 
 // ─── The engine ──────────────────────────────────────────────────────────────
-// Plays the story useMinute.kind names ('minute' or 'edge') with that story's
+// Plays the story useMinute.kind names ('minute', 'edge' or 'edge2') with that story's
 // script. No React in here, so the tests can run it on a fake clock. `env`:
 //   camDist, reduced (prefers-reduced-motion), low (the phone tier), shape()
 //   -> { portrait, aspect, width?, height?, mob? } (the window's shape and size now),
@@ -1375,7 +1432,54 @@ export function createMinuteEngine(env = {}) {
     channels: () => { sceneRefs.story.litGain = 1; },
     readouts: () => {},
   };
-  const SCRIPTS = { minute: minuteScript, edge: edgeScript };
+  // "Fly to the edge v2": version 1's stops, field, seats and flight paths
+  // (the plan is edgePlanSteps, built in the same slices) on its own shorter
+  // clock, with its effect channels (sceneRefs.cine) and two camera moves of
+  // its own: the push in of a close hold (push, on the pose before it is
+  // written) and the bank and wider view (applyCineCamera, on the camera after
+  // it is aimed). Its look back keeps the counter block clear as "One minute"
+  // keeps its clock (`clock` in the plan's build).
+  const edge2Script = {
+    ...edgeScript,
+    kind: 'edge2',
+    setup(ctx) {
+      const { diseases, field, from, fromTarget, turn0, portrait, aspect, frame, rest, seek } = ctx;
+      const stops = edgeStops(diseases);
+      const { captions, T } = edge2Timeline(diseases, stops);
+      r.sched = { n: diseases.length, stops, captions, labels: diseases.map((d) => plainName(d)) };
+      r.cues = edgeCues(captions, T.end);
+      r.T = { END: T.end, PULL1: T.pull1, TRAVEL0: T.open1, acts: T.acts, edge: T };
+      r.names = edgeLabelPlan(stops, T, diseases);
+      const look = lookCaptions(captions, T);
+      r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait, clock: true };
+      r.planGen = edgePlanSteps({ ...r.build, portrait, aspect });
+      r.plan = r.planGen.next().value;
+      r.planStage = 1;
+      r.planUnit = 0;
+      settleCine();
+      sceneRefs.cineData = edge2Data(diseases, stops, T);
+      sceneRefs.cine.on = true;
+      holdCineCamera();
+      if (seek) edge2Script.advance(0, true);
+      else r.justBegun = true;
+    },
+    fx: (t, o, base, red) => edge2Fx(t, o, r.T.edge, base, red),
+    channels: (t) => {
+      sceneRefs.story.litGain = 1;
+      edge2Cine(t, sceneRefs.cine, r.T.edge, sceneRefs.cineData, reduced());
+      sceneRefs.cine.on = true;
+    },
+    // The push in: the pose moves toward its target by PUSH_FRAC of the
+    // distance at full push.
+    push: (p) => {
+      const k = EDGE2.PUSH_FRAC * sceneRefs.cine.push;
+      if (k === 0) return;
+      for (let q = 0; q < 3; q++) p.pos[q] += (p.target[q] - p.pos[q]) * k;
+    },
+    camera: (p) => applyCineCamera(p),
+  };
+  const SCRIPTS = { minute: minuteScript, edge: edgeScript, edge2: edge2Script };
+  const isEdge = (S) => S === edgeScript || S === edge2Script;
 
   // The minute's plan, finished in stages after a press (see setup).
   function stepPlan() {
@@ -1392,7 +1496,7 @@ export function createMinuteEngine(env = {}) {
     r.stepMs = now() - t0;
   }
   function finishPlan() {
-    if (r.script !== minuteScript) { while (r.planStage) edgeScript.advance(0, true); return; }
+    if (r.script !== minuteScript) { while (r.planStage) r.script.advance(0, true); return; }
     const t0 = now();
     r.plan = minutePlan({ ...r.build, portrait: r.planShape.portrait, aspect: r.planShape.aspect, frame: r.planShape.frame });
     r.planStage = 0;
@@ -1695,6 +1799,8 @@ export function createMinuteEngine(env = {}) {
       kind, c0: clock,
       fx: { desat: fx.desat, glowSuppress: fx.glowSuppress, ember: fx.ember, morph: fx.morphOverride },
       litGain: story.litGain,
+      // v2's channels as they stand, eased to rest with the grade.
+      cine: sceneRefs.cine.on ? { ...sceneRefs.cine } : null,
       from: copyPose(mkPose(), r.pose),
       target0: ctl ? [ctl.target.x, ctl.target.y, ctl.target.z] : [...r.pose.target],
       placed: false,
@@ -1732,6 +1838,11 @@ export function createMinuteEngine(env = {}) {
   }
 
   function stepRelease(clock) {
+    stepReleaseInner(clock);
+    // v2's bank and wider view ride the glide home out with the channels.
+    if (sceneRefs.cine.on) applyCineCamera(r.pose);
+  }
+  function stepReleaseInner(clock) {
     const rel = r.rel;
     const D = rel.D;
     const tau = clock - rel.c0;
@@ -1755,6 +1866,7 @@ export function createMinuteEngine(env = {}) {
         story.lit[i] = r.snap.lit[i] * keep;
       }
       story.litGain = 1 + (rel.litGain - 1) * keep;
+      if (rel.cine) edge2Release(rel.cine, sceneRefs.cine, k, r.base, sceneRefs.cineData);
     } else if (story.on) {
       settleMinute();
       sceneRefs.minuteLive = false;
@@ -1827,12 +1939,13 @@ export function createMinuteEngine(env = {}) {
   // A blend from where the camera and the grade are now into the plan at the
   // new clock (a jump to the next act, a rebuilt plan), over JUMP_BLEND.
   // One reused object.
-  const blendObj = { c0: 0, from: mkPose(), fx: { desat: 0, glowSuppress: 0, ember: 1, morph: null }, off: mkPose(), first: true };
+  const blendObj = { c0: 0, from: mkPose(), fx: { desat: 0, glowSuppress: 0, ember: 1, morph: null }, off: mkPose(), first: true, roll: 0, fovAdd: 0 };
   function startBlend(clock) {
     const b = blendObj;
     b.c0 = clock;
     copyPose(b.from, r.pose);
     b.fx.desat = r.fx.desat; b.fx.glowSuppress = r.fx.glowSuppress; b.fx.ember = r.fx.ember; b.fx.morph = r.fx.morph;
+    b.roll = sceneRefs.cine.roll; b.fovAdd = sceneRefs.cine.fovAdd;
     b.first = true;
     r.blend = b;
   }
@@ -2067,6 +2180,11 @@ export function createMinuteEngine(env = {}) {
     }
     writeFx(o);
     S.channels(t);
+    // v2: a jump blends the bank and the wider view as it blends the grade.
+    if (b && w > 0 && !reduced() && sceneRefs.cine.on) {
+      sceneRefs.cine.roll += (b.roll - sceneRefs.cine.roll) * w;
+      sceneRefs.cine.fovAdd += (b.fovAdd - sceneRefs.cine.fovAdd) * w;
+    }
 
     // ── Camera ──
     if (reduced()) {
@@ -2087,6 +2205,8 @@ export function createMinuteEngine(env = {}) {
       minutePose(r.plan, t, r.tmp);
       // A story that follows its subjects' drift (plan.follow) rides it.
       followDrift(r.plan, t, r.tmp, st.curPos, st.catPos);
+      // v2's push in of a close hold.
+      if (S.push) S.push(r.tmp);
       if (b) {
         if (b.first) {
           for (let k = 0; k < 3; k++) {
@@ -2104,6 +2224,8 @@ export function createMinuteEngine(env = {}) {
       copyPose(r.pose, r.tmp);
       writePose(r.pose);
     }
+    // v2's bank and wider view, once the camera is aimed this frame.
+    if (S.camera) S.camera(r.pose);
     trackVelocity(clock);
     // A held frame overrides any hand on the controls (the harness's hold).
     if (r.paused != null) sceneRefs.handover.cancelled = false;
@@ -2127,9 +2249,9 @@ export function createMinuteEngine(env = {}) {
 
   function state() {
     // The minute's plan is finished from the cache at once (cheap); the
-    // edge's is not hurried by a look: a harness polling state() would
+    // edge's (both versions) is not hurried by a look: a harness polling state() would
     // otherwise run its seat work in one frame.
-    if (r.planStage && r.build && r.script !== edgeScript) finishPlan();
+    if (r.planStage && r.build && !isEdge(r.script)) finishPlan();
     const p = r.plan;
     const story = sceneRefs.story;
     let litMax = 0;
@@ -2140,7 +2262,7 @@ export function createMinuteEngine(env = {}) {
     } : null);
     const mm = useMinute.getState();
     const sl = sceneRefs.storyLabels;
-    const edge = r.script === edgeScript;
+    const edge = isEdge(r.script);
     let plan = null;
     if (p && edge) {
       plan = {
@@ -2179,6 +2301,7 @@ export function createMinuteEngine(env = {}) {
       subjects: r.sched && r.sched.subjects ? { ...r.sched.subjects, lit: [...r.sched.subjects.lit] } : null,
       counts: r.sched && r.sched.counts ? { ...r.sched.counts } : null,
       fx: { ...sceneRefs.fx },
+      cine: { ...sceneRefs.cine },
       storyOn: !!story.on,
       litMax,
       litGain: story.litGain,
@@ -2337,6 +2460,7 @@ export default function MinuteStory({ camDist }) {
     // Dev hook, in the shape of window.__overture:
     //   await window.__minute.seek(33)  → hold the story clock at 33 s
     //   await window.__minute.seek(20, 12, 'edge') → the same in "To the edge"
+    //   await window.__minute.seek(20, 12, 'edge2') → the same in its v2
     //   window.__minute.resume()        → let it play on from there
     const waitFrames = (n) => new Promise((res) => {
       let k = n;

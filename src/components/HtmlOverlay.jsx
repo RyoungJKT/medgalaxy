@@ -19,6 +19,8 @@ import LandingOverlay from './ui/LandingOverlay';
 import CompareCards from './ui/CompareCards';
 import SupernovaOverlay from './ui/SupernovaOverlay';
 import OvertureCaption from './ui/OvertureCaption';
+import CineBars from './ui/CineBars';
+import CineHud from './ui/CineHud';
 import StoryClock from './ui/StoryClock';
 import FilmDip from './ui/FilmDip';
 import OvertureMicroLabels from './ui/OvertureMicroLabels';
@@ -112,7 +114,9 @@ export default function HtmlOverlay() {
       <SupernovaOverlay />
       <FilmDip />
       <OvertureMicroLabels />
+      <CineBars />
       <OvertureCaption />
+      <CineHud />
       <StoryClock />
       <SkipPill />
       <HintChips />

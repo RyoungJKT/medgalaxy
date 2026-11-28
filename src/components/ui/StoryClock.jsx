@@ -89,9 +89,10 @@ export default function StoryClock() {
   const deaths = useMinute((s) => s.tally.deaths);
   const papers = useMinute((s) => s.tally.papers);
   const paper = useMinute((s) => s.paper);
-  // Only "One minute" has a clock; "To the edge" (kind 'edge') has none.
+  // Only "One minute" has a clock; "To the edge" (kind 'edge') and its v2
+  // (kind 'edge2') have none.
   const kind = useMinute((s) => s.kind);
-  if (!active || kind === 'edge') return null;
+  if (!active || kind === 'edge' || kind === 'edge2') return null;
   const mob = isMob();
   return (
     <div

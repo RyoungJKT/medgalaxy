@@ -29,6 +29,11 @@ import IntroSequence from './components/IntroSequence';
 import AssemblyFlight from './components/AssemblyFlight';
 import OvertureSequence, { skipGesture } from './components/OvertureSequence';
 import MinuteStory from './components/MinuteStory';
+import WarpStreaks from './components/cine/WarpStreaks';
+import ArrivalShock from './components/cine/ArrivalShock';
+import OrbitRings from './components/cine/OrbitRings';
+import RouteLine from './components/cine/RouteLine';
+import WaveFront from './components/cine/WaveFront';
 import { useMinute } from './minuteStore';
 import AdaptiveDpr from './components/AdaptiveDpr';
 import SceneReady from './components/SceneReady';
@@ -234,6 +239,12 @@ export default function App() {
           <IntroSequence />
           <OvertureSequence camDist={camDist} />
           <MinuteStory camDist={camDist} />
+          {/* "Fly to the edge v2": its effect layers, each reading sceneRefs.cine. */}
+          <WarpStreaks />
+          <ArrivalShock />
+          <OrbitRings />
+          <RouteLine />
+          <WaveFront />
           <GalaxyRoulette />
           <RouletteDust />
           <SupernovaReveal />
