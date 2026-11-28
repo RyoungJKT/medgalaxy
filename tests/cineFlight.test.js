@@ -3,7 +3,7 @@
 // components draw what these give from sceneRefs.cine.
 import { describe, it, expect } from 'vitest';
 import {
-  STREAKS, SHOCK, streakCount, streakAlpha, streakLength, streakSeeds, streakDepth,
+  STREAKS, SHOCK, streakCount, streakSpread, streakAlpha, streakLength, streakSeeds, streakDepth,
   shockRadius, shockAlpha, shockWidth, lightenInto,
 } from '../src/utils/cineFlight';
 
@@ -95,6 +95,18 @@ describe('streak seeds', () => {
     expect(Math.abs(spreadX) / n).toBeLessThan(0.15);
     expect(Math.abs(spreadY) / n).toBeLessThan(0.15);
   });
+
+  it('on the phone tier sit tighter, still clear of the middle', () => {
+    expect(streakSpread('LOW')).toBeLessThan(streakSpread('HIGH'));
+    const m = streakCount('LOW');
+    const p = streakSeeds(m, STREAKS.SEED, streakSpread('LOW'));
+    const tanHalf = Math.tan((STREAKS.FOV_DEG / 2) * Math.PI / 180);
+    for (let s = 0; s < m; s++) {
+      const r = Math.hypot(p[s * 4], p[s * 4 + 1]);
+      expect(r).toBeGreaterThanOrEqual(STREAKS.CLEAR * tanHalf * STREAKS.FAR - 1e-6);
+      expect(r).toBeLessThanOrEqual(STREAKS.SPREAD_PHONE * tanHalf * STREAKS.FAR + 1e-6);
+    }
+  });
 });
 
 describe('streak depth', () => {
@@ -171,4 +183,30 @@ describe('shockwave', () => {
     lightenInto('#ff0000', 0, out);
     expect(out).toEqual([1, 0, 0]);
   });
+});
+
+// The frame loop of both components: no randomness and no allocation.
+describe('the components\' frame loops', () => {
+  const frameBody = (src) => {
+    const at = src.indexOf('useFrame(');
+    expect(at).toBeGreaterThan(-1);
+    // From useFrame( to its matching close paren.
+    let depth = 0;
+    for (let i = at + 'useFrame'.length; i < src.length; i++) {
+      if (src[i] === '(') depth++;
+      else if (src[i] === ')') { depth--; if (depth === 0) return src.slice(at, i + 1); }
+    }
+    throw new Error('unclosed useFrame');
+  };
+  const files = import.meta.glob(['../src/components/cine/WarpStreaks.jsx', '../src/components/cine/ArrivalShock.jsx'], { query: '?raw', import: 'default', eager: true });
+
+  it('reads both files', () => { expect(Object.keys(files).length).toBe(2); });
+
+  for (const [name, src] of Object.entries(files)) {
+    it(`${name.split('/').pop()}: no Math.random and no new inside useFrame`, () => {
+      const body = frameBody(src);
+      expect(body).not.toMatch(/Math\.random/);
+      expect(body).not.toMatch(/\bnew /);
+    });
+  }
 });

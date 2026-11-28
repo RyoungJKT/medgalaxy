@@ -11,17 +11,18 @@
 // length and brightness from the warp alone.
 
 export const STREAKS = {
-  COUNT: 1400,          // a computer
-  COUNT_MEDIUM: 1000,   // a small computer or a tablet
-  COUNT_PHONE: 420,     // the phone tier
-  PEAK: 0.5,            // the strongest a streak's head is drawn, at warp 1
+  COUNT: 1100,          // a computer
+  COUNT_MEDIUM: 800,    // a small computer or a tablet
+  COUNT_PHONE: 450,     // the phone tier
+  PEAK: 0.45,           // the strongest a streak's head is drawn, at warp 1
   BRIGHT_MAX: 1,        // a streak's own brightness share, seeded 0.45..1
   NEAR: 6,              // the volume, in view depth (world units, camera space)
   FAR: 240,
   SPEED: 150,           // world units a second toward the viewer
-  LEN_MAX: 46,          // a streak's length along the view axis at warp 1
+  LEN_MAX: 40,          // a streak's length along the view axis at warp 1
   CLEAR: 0.2,           // the clear middle: a share of the frame's half height at the far end
   SPREAD: 1.9,          // the outermost streak: a share of the half height at the far end
+  SPREAD_PHONE: 1.25,   // tighter on the phone tier: a tall narrow frame loses most of a wide disc
   FOV_DEG: 60,          // the resting field of view the clear radius is set for
   // Cool whites of the site, from the bluest to the most neutral.
   COLORS: ['#cfe3ff', '#dbe8ff', '#e6eefc', '#f1f5f9'],
@@ -42,6 +43,11 @@ export function streakCount(tier) {
   if (tier === 'LOW') return STREAKS.COUNT_PHONE;
   if (tier === 'MEDIUM') return STREAKS.COUNT_MEDIUM;
   return STREAKS.COUNT;
+}
+
+/** How far out the streaks are spread on a tier (see streakSeeds). */
+export function streakSpread(tier) {
+  return tier === 'LOW' ? STREAKS.SPREAD_PHONE : STREAKS.SPREAD;
 }
 
 /** A streak head's opacity at this warp (0..1): 0 at rest, PEAK at full warp. */
@@ -71,15 +77,15 @@ function mulberry32(a) {
  * (x, y, z0, bright) per streak. x, y are camera space across the view axis,
  * never nearer the axis than the clear radius at the far end (so no streak
  * draws across the middle of the frame, where the sphere being flown to
- * sits), spread evenly over the area out to SPREAD; z0 is the depth offset,
+ * sits), spread evenly over the area out to `spread` half heights; z0 is the depth offset,
  * 0..FAR - NEAR; bright is 0.45..BRIGHT_MAX.
  */
-export function streakSeeds(count, seed = STREAKS.SEED) {
+export function streakSeeds(count, seed = STREAKS.SEED, spread = STREAKS.SPREAD) {
   const rnd = mulberry32(seed);
   const out = new Float32Array(count * 4);
   const tanHalf = Math.tan((STREAKS.FOV_DEG / 2) * Math.PI / 180);
   const r0 = STREAKS.CLEAR * tanHalf * STREAKS.FAR;
-  const r1 = STREAKS.SPREAD * tanHalf * STREAKS.FAR;
+  const r1 = spread * tanHalf * STREAKS.FAR;
   const depth = STREAKS.FAR - STREAKS.NEAR;
   for (let s = 0; s < count; s++) {
     const a = rnd() * Math.PI * 2;
