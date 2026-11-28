@@ -1,9 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { hudRank, hudPapers, barHeight, hudTop, HUD } from '../src/utils/cineHud';
+import { clockBlockPx } from '../src/components/MinuteStory';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
-// clockBlockPx(true) in src/components/MinuteStory.jsx: the phone clock
-// block's bottom edge (16 + 22 x 1.1 + 4 + 12 x 1.3 + 4 + 12 x 1.35).
-const clockBlockPx = () => 80;
+const src = (name) => readFileSync(path.join(process.cwd(), 'src/components/ui', name), 'utf8');
+// The body of a function or arrow assigned to `name`, by brace matching.
+function bodyOf(text, name) {
+  const at = text.search(new RegExp(`(const|function)\\s+${name}\\b`));
+  if (at < 0) return null;
+  const open = text.indexOf('{', at);
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return text.slice(open, i + 1);
+  }
+  return null;
+}
 
 describe('hudRank', () => {
   it('names the rank and the count it is out of', () => {
@@ -65,5 +78,53 @@ describe('the counter block on a phone fits the band the camera keeps clear', ()
   it('sits below the top bar', () => {
     expect(hudTop(844, true)).toBeGreaterThan(barHeight(844, true));
     expect(hudTop(900, false)).toBeGreaterThan(barHeight(900, false));
+  });
+});
+
+describe('the two components', () => {
+  const bars = src('CineBars.jsx');
+  const hud = src('CineHud.jsx');
+
+  it('drive their elements in one requestAnimationFrame loop', () => {
+    expect(bars).toMatch(/requestAnimationFrame\(tick\)/);
+    expect(bars).toMatch(/cancelAnimationFrame/);
+    expect(hud).toMatch(/useCineLoop\(mounted, draw, settle\)/);
+    expect(bars).toMatch(/useCineLoop\(mounted, draw, settle\)/);
+  });
+
+  it('write styles and text through refs, never a state setter per frame', () => {
+    const setters = (text) => [...text.matchAll(/const \[\w+, (set\w+)\] = useState/g)].map((m) => m[1]);
+    for (const text of [bars, hud]) {
+      for (const name of ['tick', 'draw']) {
+        const body = bodyOf(text, name);
+        if (!body) continue;
+        for (const s of setters(bars)) expect(body).not.toMatch(new RegExp(`\\b${s}\\(`));
+        expect(body).not.toMatch(/\bset[A-Z]\w*\(/);
+      }
+    }
+    expect(bodyOf(bars, 'tick')).toBeTruthy();
+    expect(bodyOf(hud, 'draw')).toMatch(/style\.opacity/);
+    expect(bodyOf(hud, 'draw')).toMatch(/textContent/);
+    // The HUD keeps no state of its own.
+    expect(hud).not.toMatch(/useState/);
+  });
+
+  it('take no pointer events, and the block is aria-hidden', () => {
+    expect(bars).toMatch(/pointerEvents: 'none'/);
+    expect(hud).toMatch(/pointerEvents: 'none'/);
+    expect(hud).toMatch(/aria-hidden="true"/);
+  });
+
+  it('use no gradient and no stripe on one edge', () => {
+    for (const text of [bars, hud]) {
+      expect(text).not.toMatch(/gradient/i);
+      expect(text).not.toMatch(/border-?left/i);
+      expect(text).not.toMatch(/backgroundClip|background-clip|WebkitTextFill/i);
+    }
+  });
+
+  it('use tabular figures in IBM Plex Mono', () => {
+    expect(hud).toMatch(/tabular-nums/);
+    expect(hud).toMatch(/IBM Plex Mono/);
   });
 });
