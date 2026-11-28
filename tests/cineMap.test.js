@@ -1,0 +1,206 @@
+// "Fly to the edge v2": the orbit rings, the route line and the deaths wave
+// (src/utils/cineMap.js). Every expectation is computed from the store's data
+// and layout by the same rule, never typed in.
+import { describe, it, expect } from 'vitest';
+import useStore from '../src/store';
+import { edgeStops } from '../src/utils/edgeStory';
+import { edge2Timeline, edge2Data, edge2WaveProgress } from '../src/utils/edgeStory2';
+import { computeLagFactors, morphRadiusAt } from '../src/components/DiseaseNodes';
+import { nR, nRM } from '../src/utils/helpers';
+import {
+  ringPlane, ringRadius, ringGlow, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
+  waveShares, rimDistance, liveWave, waveEase, waveRadius,
+} from '../src/utils/cineMap';
+
+const st = useStore.getState();
+const diseases = st.diseases;
+const catPos = st.catPos;
+const N = diseases.length;
+const stops = edgeStops(diseases);
+const { T } = edge2Timeline(diseases, stops);
+const data = edge2Data(diseases, stops, T);
+const edgePos = catPos[stops[stops.length - 1].i];
+const len = (p) => Math.hypot(p[0], p[1], p[2]);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+describe('ringPlane', () => {
+  const check = (dir) => {
+    const { u, v, n } = ringPlane(dir);
+    expect(len(u)).toBeCloseTo(1, 9);
+    expect(len(v)).toBeCloseTo(1, 9);
+    expect(len(n)).toBeCloseTo(1, 9);
+    expect(dot(u, v)).toBeCloseTo(0, 9);
+    expect(dot(u, n)).toBeCloseTo(0, 9);
+    expect(dot(v, n)).toBeCloseTo(0, 9);
+    // The direction to the edge stop lies in the plane.
+    const L = len(dir);
+    expect(Math.abs(dot(dir, n)) / L).toBeLessThan(1e-9);
+    // As close to level as that allows: the normal leans from straight up
+    // only as far as the edge direction itself rises.
+    const rise = dir[1] / L;
+    expect(Math.abs(n[1])).toBeCloseTo(Math.sqrt(1 - rise * rise), 9);
+    // The second axis is level.
+    expect(v[1]).toBeCloseTo(0, 9);
+  };
+  it('spans a plane through the centre that holds the edge direction, as level as it can be', () => {
+    check(edgePos);
+    check([3, 4, -2]);
+    check([0, 0, 5]);
+    check([1, -7, 0.5]);
+  });
+  it('is still a plane when the edge is straight up', () => {
+    const { u, v, n } = ringPlane([0, 9, 0]);
+    expect(dot(u, v)).toBeCloseTo(0, 9);
+    expect(len(n)).toBeCloseTo(1, 9);
+    expect(dot([0, 1, 0], n)).toBeCloseTo(0, 9);
+  });
+  it('writes into the object it is given', () => {
+    const out = { u: [0, 0, 0], v: [0, 0, 0], n: [0, 0, 0] };
+    expect(ringPlane(edgePos, out)).toBe(out);
+  });
+});
+
+describe('ringRadius', () => {
+  it("is the distance from the centre of the disease at that rank", () => {
+    for (let k = 0; k < N; k += 7) {
+      expect(ringRadius(k + 1, data.rankOrder, catPos)).toBeCloseTo(len(catPos[data.rankOrder[k]]), 9);
+    }
+    for (const s of stops) expect(ringRadius(s.rank, data.rankOrder, catPos)).toBeCloseTo(len(catPos[s.i]), 9);
+  });
+  it('is 0 for a rank outside the list', () => {
+    expect(ringRadius(0, data.rankOrder, catPos)).toBe(0);
+    expect(ringRadius(N + 1, data.rankOrder, catPos)).toBe(0);
+  });
+});
+
+describe('ringGlow', () => {
+  it('is 0 before the crossing, its peak at it, and at rest within 0.6 s', () => {
+    expect(ringGlow(4.99, 5)).toBe(0);
+    expect(ringGlow(0, 5)).toBe(0);
+    expect(ringGlow(5, 5)).toBe(1);
+    for (let d = 0; d <= 0.6; d += 0.01) {
+      const g = ringGlow(5 + d, 5);
+      expect(g).toBeLessThanOrEqual(1);
+      expect(g).toBeGreaterThanOrEqual(RING_GLOW.rest);
+    }
+    expect(ringGlow(5.6, 5)).toBeCloseTo(RING_GLOW.rest, 9);
+    expect(ringGlow(9, 5)).toBe(RING_GLOW.rest);
+    expect(RING_GLOW.rest).toBeGreaterThan(0);
+    expect(RING_GLOW.rest).toBeLessThan(1);
+  });
+  it('only falls after its peak', () => {
+    let prev = 1;
+    for (let d = 0; d <= 1; d += 0.02) {
+      const g = ringGlow(2 + d, 2);
+      expect(g).toBeLessThanOrEqual(prev + 1e-12);
+      prev = g;
+    }
+  });
+});
+
+describe('the route', () => {
+  const pts = routePoints(stops, catPos);
+  it('starts at the first stop, ends at the last, through each stop in order', () => {
+    expect(pts.length).toBe(stops.length * 3);
+    stops.forEach((s, k) => {
+      for (let a = 0; a < 3; a++) expect(pts[k * 3 + a]).toBeCloseTo(catPos[s.i][a], 4);
+    });
+  });
+  it('measures its length along the stops', () => {
+    const L = routeLengths(pts);
+    expect(L.length).toBe(stops.length);
+    expect(L[0]).toBe(0);
+    for (let k = 1; k < stops.length; k++) {
+      const a = catPos[stops[k - 1].i], b = catPos[stops[k].i];
+      expect(L[k] - L[k - 1]).toBeCloseTo(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 3);
+    }
+  });
+  it('finds the head of the drawn part along it', () => {
+    const L = routeLengths(pts);
+    const out = [0, 0, 0];
+    expect(routePointAt(pts, L, 0, out)).toBe(0);
+    expect(out[0]).toBeCloseTo(pts[0], 9);
+    const last = stops.length - 1;
+    expect(routePointAt(pts, L, L[last], out)).toBe(last - 1);
+    for (let a = 0; a < 3; a++) expect(out[a]).toBeCloseTo(pts[last * 3 + a], 3);
+    expect(routePointAt(pts, L, L[last] + 5, out)).toBe(last);
+    // Half way along the second leg.
+    const s = (L[1] + L[2]) / 2;
+    expect(routePointAt(pts, L, s, out)).toBe(1);
+    for (let a = 0; a < 3; a++) expect(out[a]).toBeCloseTo((pts[3 + a] + pts[6 + a]) / 2, 3);
+  });
+  it('is drawn on from 0 to the whole length', () => {
+    expect(routeDrawn(0, 812)).toBe(0);
+    expect(routeDrawn(1, 812)).toBe(812);
+    expect(routeDrawn(0.5, 812)).toBeCloseTo(406, 9);
+    expect(routeDrawn(-1, 812)).toBe(0);
+    expect(routeDrawn(2, 812)).toBe(812);
+  });
+});
+
+describe('the deaths wave', () => {
+  const lag = computeLagFactors(diseases);
+  const share = waveShares(catPos);
+  const rim = rimDistance(catPos);
+
+  it('measures each sphere against the furthest', () => {
+    let far = 0;
+    for (let i = 0; i < N; i++) far = Math.max(far, len(catPos[i]));
+    expect(rim).toBeCloseTo(far, 9);
+    for (let i = 0; i < N; i++) {
+      expect(share[i]).toBeGreaterThanOrEqual(0);
+      expect(share[i]).toBeLessThanOrEqual(1);
+      expect(share[i]).toBeCloseTo(len(catPos[i]) / far, 9);
+    }
+  });
+
+  it('reads the wave only while the channels are on', () => {
+    expect(liveWave(null)).toBe(-1);
+    expect(liveWave({ on: false, wave: 0.4 })).toBe(-1);
+    expect(liveWave({ on: true, wave: -1 })).toBe(-1);
+    expect(liveWave({ on: true, wave: 0 })).toBe(0);
+    expect(liveWave({ on: true, wave: 0.4 })).toBe(0.4);
+  });
+
+  it("with no wave, every radius is today's morphRadiusAt", () => {
+    for (let m = 0; m <= 1.0001; m += 0.05) {
+      for (let i = 0; i < N; i++) {
+        expect(Math.abs(waveRadius(rPapOf(i), rMortOf(i), m, lag[i], -1, share[i]) - morphRadiusAt(diseases[i], m, lag[i]))).toBeLessThan(1e-9);
+      }
+    }
+  });
+
+  it('in the wave, a sphere is blended by its own wave progress, with no lag and no easing on top', () => {
+    for (let w = 0; w <= 1.0001; w += 0.05) {
+      for (let i = 0; i < N; i++) {
+        const p = edge2WaveProgress(w, share[i]);
+        // The scalar morph is ignored while the wave runs. The wave progress
+        // is already smoothed (edge2WaveProgress), so it is the blend itself:
+        // morphRadiusAt's two sizes, mixed by p.
+        const r = waveRadius(rPapOf(i), rMortOf(i), 0.3, lag[i], w, share[i]);
+        const want = morphRadiusAt(diseases[i], 0, lag[i]) * (1 - p) + morphRadiusAt(diseases[i], 1, lag[i]) * p;
+        expect(Math.abs(r - want)).toBeLessThan(1e-9);
+        expect(waveEase(0.3, lag[i], w, share[i])).toBe(p);
+      }
+    }
+  });
+
+  it('puts every sphere at its papers size at wave 0 and its deaths size at wave 1', () => {
+    for (let i = 0; i < N; i++) {
+      if (share[i] > 0) expect(waveRadius(rPapOf(i), rMortOf(i), 0, lag[i], 0, share[i])).toBeCloseTo(nR(diseases[i].papers), 9);
+      expect(waveRadius(rPapOf(i), rMortOf(i), 0, lag[i], 1, share[i])).toBe(nRM(diseases[i].mortality));
+    }
+  });
+
+  it('never leaves a sphere nearer the centre behind one further out', () => {
+    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => share[a] - share[b]);
+    for (let w = 0; w <= 1.0001; w += 0.02) {
+      for (let k = 1; k < N; k++) {
+        expect(waveEase(0, 1, w, share[order[k - 1]])).toBeGreaterThanOrEqual(waveEase(0, 1, w, share[order[k]]));
+      }
+    }
+  });
+});
+
+function rPapOf(i) { return nR(diseases[i].papers); }
+function rMortOf(i) { return nRM(diseases[i].mortality); }
