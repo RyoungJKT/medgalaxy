@@ -46,8 +46,9 @@
 //   g  streaks: the streak object is found by its name (/streak|warp/), else
 //      as the one object drawn in mid flight and not at a seat; hiding it
 //      (its layers) in a held frame of mid flight with warp above 0.5 changes
-//      the picture well above the noise of two identical frames, and at a
-//      seat it is not drawn or changes nothing. The line says how it decided.
+//      pixels that two pictures of the same frame, shown, agree on (at least
+//      300 and 0.05 percent of the frame), and at a seat it is not drawn or
+//      changes fewer. The line says how it decided.
 //   h  radii: held after the wave (T.morph1 + 0.3), every sphere's drawn
 //      radius (sceneRefs.nodeRadius, as tools/verify-edge.mjs reads it) is
 //      its deaths radius (nRM); at home after the end, its papers radius (nR)
@@ -68,6 +69,11 @@
 //      and sceneRefs.cine.on stays false on every frame
 //   m  frames (a report): the mean frame time over the v2 play of b next to
 //      version 1's over its play in l
+//   n  the look back: held at the end of its hold (T.pull0 less 0.05 s, after
+//      its turn and its push in), the centre of every stop's sphere and of at
+//      least 90 percent of the spheres with a deaths size (lookState
+//      hasSphere) is in front of the camera and inside the frame, between
+//      the bars
 //
 // --inject FILE adds FILE's script to the page before it loads (to break the
 // page by hand and see a check fail; never needed for a normal run).
@@ -78,7 +84,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
 const usage = 'usage: node tools/verify-edge2.mjs [--mobile] [--only a,b,...] [--inject FILE]';
-const ALL = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm'];
+const ALL = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'];
 let ONLY = null, INJECT = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
@@ -136,6 +142,7 @@ async function installHelpers() {
   const cf = await import('/src/utils/captions.js');
   const hp = await import('/src/utils/helpers.js');
   const tiers = await import('/src/utils/tiers.js');
+  const ls = await import('/src/utils/lookState.js');
   const D = window._store.getState().diseases;
   const n = D.length;
   const stops = es.edgeStops(D);
@@ -151,6 +158,8 @@ async function installHelpers() {
     nFull: cf.fmtFull(n),
     rPapers: D.map((d) => hp.nR(d.papers)),
     rDeaths: D.map((d) => hp.nRM(d.mortality)),
+    // Whether a disease keeps a sphere in the deaths sizes (lookState hasSphere).
+    deathSphere: D.map((d) => ls.hasSphere(ls.ringGroup(d))),
   };
 
   // The camera as drawn: captured as the renderer draws the spheres (their
@@ -614,19 +623,27 @@ async function seatsCheck(page) {
 async function shot(page) {
   return page.screenshot({ encoding: 'base64' });
 }
-async function diffShots(page, a, b) {
-  return page.evaluate(async (a, b) => {
+// Pixels of three pictures: `noise` those where a and c (the same held frame
+// shown twice) differ; `signal` those where b (the object hidden) differs from
+// both a and c while a and c agree: what the object alone draws, with the
+// frame's own flicker (breathing, twinkle) left out.
+async function diffShots(page, a, b, c) {
+  return page.evaluate(async (a, b, c) => {
     const load = (s) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = `data:image/png;base64,${s}`; });
-    const [ia, ib] = await Promise.all([load(a), load(b)]);
-    const w = ia.width, h = ia.height;
+    const ims = await Promise.all([load(a), load(b), load(c)]);
+    const w = ims[0].width, h = ims[0].height;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const g = cv.getContext('2d', { willReadFrequently: true });
-    g.drawImage(ia, 0, 0); const da = g.getImageData(0, 0, w, h).data;
-    g.clearRect(0, 0, w, h); g.drawImage(ib, 0, 0); const db = g.getImageData(0, 0, w, h).data;
-    let n = 0;
-    for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 30) n++;
-    return n;
-  }, a, b);
+    const px = ims.map((im) => { g.clearRect(0, 0, w, h); g.drawImage(im, 0, 0); return g.getImageData(0, 0, w, h).data; });
+    const dif = (x, y, i) => Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 30;
+    let signal = 0, noise = 0;
+    for (let i = 0; i < px[0].length; i += 4) {
+      const ac = dif(px[0], px[2], i);
+      if (ac) noise++;
+      else if (dif(px[0], px[1], i) && dif(px[2], px[1], i)) signal++;
+    }
+    return { signal, noise, total: w * h };
+  }, a, b, c);
 }
 // The scene's renderable objects with whether each is drawn (it and every
 // ancestor visible).
@@ -667,9 +684,11 @@ async function toggleSignal(page, uuid) {
   await setHidden(page, uuid, false);
   await framesDone(page, 4);
   const c = await shot(page);
-  return { signal: await diffShots(page, a, b), noise: await diffShots(page, a, c) };
+  return diffShots(page, a, b, c);
 }
-const drawnBy = (x) => x.signal > Math.max(300, 3 * x.noise);
+// Drawn: at least 300 pixels and 0.05 percent of the frame that only the
+// object accounts for.
+const drawnBy = (x) => x.signal >= Math.max(300, 0.0005 * x.total);
 async function streaksCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
@@ -715,7 +734,7 @@ async function streaksCheck(page) {
     if (o && o.drawn) {
       const s2 = await toggleSignal(page, obj.uuid);
       seatNote = `at the seat drawn, hiding changes ${s2.signal} px (noise ${s2.noise})`;
-      if (s2.signal > Math.max(150, 1.5 * s2.noise)) bad.push(`at the seat (${seatT} s) it still draws: ${s2.signal} px (noise ${s2.noise})`);
+      if (drawnBy(s2)) bad.push(`at the seat (${seatT} s) it still draws: ${s2.signal} px (noise ${s2.noise})`);
     } else seatNote = 'at the seat not drawn (hidden)';
   }
   await key(page, 'Escape');
@@ -759,6 +778,46 @@ async function radiiCheck(page) {
   }
   check('h', 'radii: every sphere at its deaths radius after the wave, at its papers radius after the end', !bad.length,
     `${bad.join('; ') || 'ok'}; ${ve.n} spheres; ${n1}; ${n2}`);
+}
+
+// ── n: the look back ──
+const LOOK_SHARE = 0.9;
+async function lookCheck(page) {
+  const ve = page.__ve, T = ve.T;
+  await settleHome(page);
+  if (!(await startV2(page))) { check('n', 'the look back: the v2 button is on home', false); return; }
+  const t = +(T.pull0 - 0.05).toFixed(3);
+  await seek(page, t, 14);
+  await wait(300);
+  const s = await page.evaluate(() => {
+    const sc = window.__scene, cam = sc.camera, cur = window._store.getState().curPos, n = window.__v2.n, off = sc.nodeOffset;
+    cam.updateMatrixWorld();
+    const v = cam.position.clone();
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const p = cur[i];
+      v.set(p[0], p[1], p[2]);
+      if (off && off.length >= n * 3) { v.x += off[i * 3]; v.y += off[i * 3 + 1]; v.z += off[i * 3 + 2]; }
+      v.project(cam);
+      pts.push({ x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, front: v.z < 1 && v.z > -1 });
+    }
+    const bars = window.__v2bars().bars;
+    let top = 0, bot = innerHeight;
+    for (const b of bars) { if (b.edge === 'top') top = Math.max(top, b.vis.b); else bot = Math.min(bot, b.vis.t); }
+    return { pts, top, bot, W: innerWidth, H: innerHeight, bars: bars.length, wave: sc.cine.wave };
+  });
+  const inside = (p) => p.front && p.x >= 0 && p.x <= s.W && p.y >= s.top && p.y <= s.bot;
+  const bad = [];
+  const outStops = ve.stops.filter((st) => !inside(s.pts[st.i]));
+  for (const st of outStops) { const p = s.pts[st.i]; bad.push(`${ve.names[st.i]} at ${Math.round(p.x)},${Math.round(p.y)}${p.front ? '' : ' behind'}`); }
+  const withSphere = ve.deathSphere.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
+  const inCount = withSphere.filter((i) => inside(s.pts[i])).length;
+  const share = withSphere.length ? inCount / withSphere.length : 1;
+  if (share < LOOK_SHARE) bad.push(`${inCount} of ${withSphere.length} spheres with a deaths size inside (${(share * 100).toFixed(1)} percent)`);
+  if (s.bars < 2) bad.push(`${s.bars} bars on screen`);
+  await key(page, 'Escape');
+  check('n', `the look back: at the end of its hold the four stops and ${LOOK_SHARE * 100} percent of the deaths spheres inside the frame, between the bars`, !bad.length,
+    `${bad.join('; ') || 'ok'}; at ${f2(t)} s (wave ${f2(s.wave)}): ${inCount} of ${withSphere.length} deaths spheres inside (${(share * 100).toFixed(1)} percent); stops ${ve.stops.length - outStops.length} of ${ve.stops.length}; band ${Math.round(s.top)} to ${Math.round(s.bot)} of ${s.H}`);
 }
 
 // ── i: exits ──
@@ -955,6 +1014,7 @@ try {
   if (want('c')) await seatsCheck(page);
   if (want('g')) await streaksCheck(page);
   if (want('h')) await radiiCheck(page);
+  if (want('n')) await lookCheck(page);
   if (want('i')) await exitsCheck(page);
   if (want('j')) await resizeCheck(page);
   let v1Frames = null;

@@ -220,3 +220,38 @@ export function waveFrontAlpha(wave) {
   const outA = s <= 1 ? 1 : Math.max(0, (1 + EDGE2.WAVE_WIDTH - s) / EDGE2.WAVE_WIDTH);
   return Math.min(inA, outA);
 }
+
+// The soft band of glow behind the wave's front (toward the centre), so the
+// front reads as a wave sweeping outward: `width` its depth as a share of the
+// rim's distance, `alpha` its peak opacity, `lip` the share of its depth over
+// which it falls from its peak to 0 at the front's own line, so where the
+// line, the band and the route cross the colours still add under 1.0.
+export const WAVE_BAND = Object.freeze({ width: 0.07, alpha: 0.25, lip: 0.12 });
+
+/**
+ * The band at wave `wave`, into `out` { inner, outer, alpha }: its edges as
+ * shares of the rim's distance (outer at the front, inner WAVE_BAND.width
+ * behind it, never behind the centre) and its peak opacity, which fades in
+ * and out with the front's (waveFrontAlpha). 0 opacity with no wave.
+ */
+export function waveBand(wave, out = { inner: 0, outer: 0, alpha: 0 }) {
+  const s = waveFrontShare(wave);
+  out.outer = s;
+  out.inner = s > WAVE_BAND.width ? s - WAVE_BAND.width : 0;
+  out.alpha = WAVE_BAND.alpha * waveFrontAlpha(wave);
+  return out;
+}
+
+/**
+ * The band's opacity across it, 0..1 of its peak, at `q` (0 its inner edge,
+ * 1 the front): rising smoothly from 0 to its peak at 1 - lip, then down to 0
+ * at the front's line.
+ */
+export function waveBandProfile(q) {
+  const top = 1 - WAVE_BAND.lip;
+  if (q <= 0) return 0;
+  if (q >= 1) return 0;
+  if (q >= top) return (1 - q) / WAVE_BAND.lip;
+  const x = q / top;
+  return x * x * (3 - 2 * x);
+}

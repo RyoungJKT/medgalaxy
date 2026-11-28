@@ -41,6 +41,8 @@ export const EDGE2 = {
   SHOCK: 0.9,          // an arrival shockwave's length
   LAND: 0.5,           // the counter's landing decays over this long
   WAVE_WIDTH: 0.18,    // the size wave's front, a share of the rim's distance
+  LOOK_TURN_DEG: 32,   // the look back's turn over its hold (version 1: 8)
+  LOOK_PUSH: 0.18,     // and how much closer to the map's centre it ends
 };
 
 // The words that do not change with the data. `centre` and `edge` are the
@@ -150,10 +152,9 @@ export const CINE_REST = Object.freeze({
   on: false, t: 0, warp: 0, roll: 0, fovAdd: 0, push: 0, bars: 0, hud: 0,
   rank: 1, papers: 0, land: 0, rings: 0, ringRank: 0, shockI: -1, shockK: 0, route: 0, wave: -1,
 });
-export const CINE_FIELDS = Object.keys(CINE_REST);
 
 // Every field but `on` to its rest value.
-function restInto(out) {
+export function restInto(out) {
   out.t = 0; out.warp = 0; out.roll = 0; out.fovAdd = 0; out.push = 0; out.bars = 0; out.hud = 0;
   out.rank = 1; out.papers = 0; out.land = 0; out.rings = 0; out.ringRank = 0;
   out.shockI = -1; out.shockK = 0; out.route = 0; out.wave = -1;
@@ -258,7 +259,8 @@ export function edge2Cine(t, out, T, data, reduced = false) {
   const gone = 1 - sramp(t, T.pull0, T.pull0 + 1.2);
   out.rings = sramp(t, ringsIn, ringsIn + 0.6) * gone;
   out.ringRank = m && t >= T.seats[m - 1] ? data.n : rank;
-  out.route = (reduced ? (t >= T.lookSeat - 0.4 ? 1 : 0) : sramp(t, T.lookSeat - 0.4, T.lookSeat + 1.4)) * gone;
+  // Reduced motion: no draw on, a 0.6 s fade in whole.
+  out.route = (reduced ? lramp(t, T.lookSeat - 0.4, T.lookSeat + 0.2) : sramp(t, T.lookSeat - 0.4, T.lookSeat + 1.4)) * gone;
 
   // The size wave.
   if (reduced || t < T.morph0 || t >= T.unmorph0) out.wave = -1;
@@ -273,8 +275,9 @@ export function edge2Cine(t, out, T, data, reduced = false) {
  * (none past the last stop's rank, which the counter never reaches);
  * `ringTimes[k]` the story time the counter first reaches `ringRanks[k]`;
  * `papersByRank[k]` the research papers of the disease at rank k + 1.
+ * `reduced`: the counter steps at each seat, so do the ring times.
  */
-export function edge2Data(diseases, stops, T) {
+export function edge2Data(diseases, stops, T, reduced = false) {
   const order = edgeRanking(diseases);
   const n = order.length;
   const rankOrder = Int16Array.from(order);
@@ -285,6 +288,12 @@ export function edge2Data(diseases, stops, T) {
   const ringRanks = [...set].filter((r) => r >= 1 && r <= top).sort((a, b) => a - b);
   const ringTimes = ringRanks.map((R) => {
     if (!stops.length || R <= stops[0].rank) return 0;
+    // Reduced motion: the counter steps at each seat (rankAt), so a ring is
+    // reached at the seat of the first stop at or past its rank.
+    if (reduced) {
+      for (let k = 1; k < stops.length; k++) if (stops[k].rank >= R) return T.seats[k];
+      return T.seats[stops.length - 1];
+    }
     for (let k = 1; k < stops.length; k++) {
       const a = stops[k - 1].rank, b = stops[k].rank;
       if (R > b) continue;

@@ -33,7 +33,7 @@ const vert = /* glsl */ `
     float d = head + aEnd * uLen;
     // In from the far end, out before the near end: a streak that wraps
     // round is invisible at both ends of its trip, so nothing pops.
-    float fade = smoothstep(uFar, uFar - 50.0, head) * smoothstep(uNear, uNear + 26.0, head);
+    float fade = (1.0 - smoothstep(uFar - 50.0, uFar, head)) * smoothstep(uNear, uNear + 26.0, head);
     vAlpha = uAlpha * aSeed.w * fade * (1.0 - aEnd);
     vColor = aColor;
     // Camera space straight into the projection: the volume rides the camera.

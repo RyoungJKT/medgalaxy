@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import useStore from '../src/store';
 import { useMinute } from '../src/minuteStore';
 import { sceneRefs } from '../src/sceneRefs';
-import { createMinuteEngine, settleMinute, minutePose, followDrift } from '../src/components/MinuteStory';
+import { createMinuteEngine, settleMinute, minutePose, followDrift, edgePlan, EDGE_CAM } from '../src/components/MinuteStory';
 import { edgeStops, edgeTimeline } from '../src/utils/edgeStory';
 import { EDGE2, CINE_REST, edge2Timeline, edge2Cine, edge2Data } from '../src/utils/edgeStory2';
 
@@ -19,6 +19,7 @@ const { T } = edge2Timeline(diseases, stops);
 const data = edge2Data(diseases, stops, T);
 const V1 = edgeTimeline(diseases, stops).T;
 const mk = () => ({ pos: [0, 0, 0], target: [0, 0, 0] });
+const DEG = Math.PI / 180;
 const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 let poses;
@@ -144,19 +145,36 @@ describe('Fly to the edge v2: the engine', () => {
     expect(useMinute.getState().active).toBe(false);
   });
 
-  it('a stop during the size wave: the front eases to the visitor\'s own sizes', () => {
-    useStore.setState({ storyView: 'papers' });
-    useMinute.getState().start('edge2');
-    let c = run(0, (T.morph0 + T.morph1) / 2);
-    const w0 = sceneRefs.cine.wave;
-    expect(w0).toBeGreaterThan(0);
-    useMinute.getState().stop();
-    c += 1 / FPS; engine.frame(c);
-    expect(sceneRefs.cine.wave).toBeLessThanOrEqual(w0);
-    expect(sceneRefs.cine.wave).toBeGreaterThanOrEqual(0);
-    for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) { c += 1 / FPS; engine.frame(c); }
-    cineAtRest();
-  });
+  for (const [view, goal] of [['papers', 0], ['deaths', 1]]) {
+    it(`a stop during the size wave, the ${view} view: the front eases to ${goal} on every frame and gets there before the settle`, () => {
+      useStore.setState({ storyView: view });
+      useMinute.getState().start('edge2');
+      let c = run(0, (T.morph0 + T.morph1) / 2);
+      const w0 = sceneRefs.cine.wave;
+      expect(w0).toBeGreaterThan(0);
+      expect(w0).toBeLessThan(1);
+      useMinute.getState().stop();
+      let prev = w0, frames = 0, reached = false;
+      for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) {
+        c += 1 / FPS; engine.frame(c);
+        if (!sceneRefs.cine.on) break;
+        const w = sceneRefs.cine.wave;
+        frames++;
+        expect(w).toBeGreaterThanOrEqual(0);
+        expect(w).toBeLessThanOrEqual(1);
+        // Never away from its goal.
+        if (goal === 0) expect(w).toBeLessThanOrEqual(prev + 1e-12);
+        else expect(w).toBeGreaterThanOrEqual(prev - 1e-12);
+        if (Math.abs(w - goal) < 1e-6) reached = true;
+        prev = w;
+      }
+      expect(frames).toBeGreaterThan(1);
+      expect(reached).toBe(true);
+      for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) { c += 1 / FPS; engine.frame(c); }
+      cineAtRest();
+      useStore.setState({ storyView: null });
+    });
+  }
 
   it('a claim in mid flight: at rest on that very call', () => {
     useMinute.getState().start('edge2');
@@ -268,4 +286,46 @@ describe('Fly to the edge v2: the engine', () => {
       expect(cam.fov).toBeCloseTo(60 + sceneRefs.cine.fovAdd, 9);
     }
   });
+
+  // The look back of v2: a wider turn and a slow push in over its hold.
+  function builtOf(kind) {
+    useMinute.getState().start(kind);
+    run(0, 0.5);
+    while (engine.r.planStage) engine.frame(0.5);
+    return engine.r.build;
+  }
+  const azOf = (p) => Math.atan2(p[0], p[2]);
+
+  it('version 1\'s plan poses are the same with the look back options at their defaults', () => {
+    const b = builtOf('edge');
+    expect(b.lookTurnDeg).toBeUndefined();
+    expect(b.lookPush).toBeUndefined();
+    const a = edgePlan({ ...b, portrait: false, aspect: 1.6 });
+    const z = edgePlan({ ...b, portrait: false, aspect: 1.6, lookTurnDeg: EDGE_CAM.LOOK_TURN_DEG, lookPush: 0 });
+    const o1 = mk(), o2 = mk();
+    for (let t = 0; t < V1.end + 1; t += 0.25) expect(minutePose(z, t, o2)).toEqual(minutePose(a, t, o1));
+  });
+
+  it('v2\'s look back turns 32 degrees and ends 18 percent closer, and flies home from where it ends', () => {
+    const b = builtOf('edge2');
+    expect(b.lookTurnDeg).toBe(EDGE2.LOOK_TURN_DEG);
+    expect(b.lookPush).toBe(EDGE2.LOOK_PUSH);
+    const plan = edgePlan({ ...b, portrait: false, aspect: 1.6 });
+    const p0 = minutePose(plan, T.lookSeat, mk()).pos;
+    const p1 = minutePose(plan, T.pull0 - 1e-9, mk()).pos;
+    let turn = (azOf(p0) - azOf(p1)) / DEG;
+    turn = ((turn % 360) + 540) % 360 - 180;
+    expect(Math.abs(Math.abs(turn) - EDGE2.LOOK_TURN_DEG)).toBeLessThan(0.5);
+    expect(Math.abs(Math.hypot(...p1) / Math.hypot(...p0) - (1 - EDGE2.LOOK_PUSH))).toBeLessThan(0.01);
+    // Eased in and out: half the push by the middle of the hold, none at
+    // either end's first instant.
+    const mid = minutePose(plan, (T.lookSeat + T.pull0) / 2, mk()).pos;
+    expect(Math.abs(Math.hypot(...mid) / Math.hypot(...p0) - (1 - EDGE2.LOOK_PUSH / 2))).toBeLessThan(0.01);
+    // Continuous into the flight home, in place and in speed.
+    const e = 1e-4;
+    const a = minutePose(plan, T.pull0 - e, mk()), c = minutePose(plan, T.pull0 + e, mk());
+    expect(d3(a.pos, c.pos)).toBeLessThan(Math.hypot(...p0) * 1e-3);
+    expect(d3(a.target, c.target)).toBeLessThan(Math.hypot(...p0) * 1e-3);
+  });
 });
+

@@ -6,7 +6,7 @@ import useStore from '../src/store';
 import { sceneRefs } from '../src/sceneRefs';
 import { edgeStops, edgeRanking, edgeTimeline } from '../src/utils/edgeStory';
 import {
-  EDGE2, EDGE2_WORDS, edge2Timeline, edge2Fx, CINE_REST, edge2Cine, edge2Data, edge2WaveProgress, settleCine,
+  EDGE2, EDGE2_WORDS, edge2Timeline, edge2Fx, CINE_REST, edge2Cine, edge2Data, edge2WaveProgress, settleCine, restInto,
 } from '../src/utils/edgeStory2';
 import { PROLOGUE } from '../src/utils/minuteStory';
 import { readMs } from '../src/utils/storyTiming';
@@ -246,6 +246,19 @@ describe('the v2 channels', () => {
     }
   });
 
+  it('under reduced motion the route fades in whole over 0.6 s, never a jump', () => {
+    const a = T.lookSeat - 0.4, b = a + 0.6;
+    expect(edge2Cine(a, o, T, data, true).route).toBe(0);
+    expect(edge2Cine(a + 0.3, o, T, data, true).route).toBeCloseTo(0.5, 9);
+    expect(edge2Cine(b, o, T, data, true).route).toBeCloseTo(1, 9);
+    let prev = 0;
+    for (let t = a; t <= b + 1e-9; t += 1 / 60) {
+      const v = edge2Cine(t, o, T, data, true).route;
+      expect(v - prev).toBeLessThan(0.05);
+      prev = v;
+    }
+  });
+
   it('the bars, the counter block, the rings, the route and the wave come and go on their times', () => {
     expect(edge2Cine(0.6, o, T, data, false).bars).toBeCloseTo(1, 9);
     expect(edge2Cine(T.end - 1, o, T, data, false).bars).toBeCloseTo(1, 9);
@@ -283,7 +296,7 @@ describe('the v2 channels', () => {
     }
   });
 
-  it('writes into the object it is given and allocates nothing of its own', () => {
+  it('writes every field into the object it is given and returns that object', () => {
     const out = {};
     expect(edge2Cine(T.seats[1], out, T, data, false)).toBe(out);
     expect(Object.keys(out).sort()).toEqual([...FIELDS].sort());
@@ -308,6 +321,22 @@ describe('the v2 data', () => {
     }
     expect(data.T).toBe(T);
     expect(data.stops.map((s) => s.i)).toEqual(stops.map((s) => s.i));
+  });
+
+  it('under reduced motion the ring times are the seats the stepping counter reaches them at', () => {
+    const dr = edge2Data(diseases, stops, T, true);
+    expect(dr.ringRanks).toEqual(data.ringRanks);
+    const o = {};
+    for (let k = 0; k < dr.ringTimes.length; k++) {
+      const t = dr.ringTimes[k];
+      const R = dr.ringRanks[k];
+      expect(t === 0 || T.seats.includes(t)).toBe(true);
+      // The stepping counter has reached the rank at the ring's time and not
+      // a frame before it.
+      const at = t > 0 ? edge2Cine(t, o, T, dr, true).rank : stops[0].rank;
+      expect(at).toBeGreaterThanOrEqual(R);
+      if (t > 0) expect(edge2Cine(t - 1e-3, o, T, dr, true).rank).toBeLessThan(R);
+    }
   });
 });
 
@@ -336,6 +365,13 @@ describe('the rest', () => {
     settleCine();
     expect({ ...sceneRefs.cine }).toEqual({ ...CINE_REST });
     expect(sceneRefs.cineData).toBe(null);
+  });
+
+  it('restInto puts every field but on to CINE_REST', () => {
+    const o = edge2Cine(T.seats[1] + 0.2, {}, T, data, false);
+    o.on = true;
+    expect(restInto(o)).toBe(o);
+    expect(o).toEqual({ ...CINE_REST, on: true });
   });
 });
 

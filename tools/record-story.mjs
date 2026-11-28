@@ -3,13 +3,14 @@
 // (home at once): 2 s of home, the start, the whole run, and 3 s after it
 // ends. Writes an H.264 mp4 (yuv420p, 30 fps).
 //
-//   node tools/with-server.mjs --port 5328 -- tools/record-story.mjs --story <minute|edge|tour|ID> --out <mp4>
+//   node tools/with-server.mjs --port 5328 -- tools/record-story.mjs --story <minute|edge|edge2|tour|ID> --out <mp4>
 //     [--mobile] [--reduced-motion]
 //
 //   minute   "Play one minute" on the home band; ends when useMinute.active
 //            goes back to false
 //   edge     "Fly to the edge" on the home band (the button
 //            [data-mg-start="edge"]); ends the same way
+//   edge2    "Fly to the edge v2" ([data-mg-start="edge2"]); ends the same way
 //   tour     the Time Machine's tour, started through the store (the page
 //            has no button for it); ends when tmPhase is back to 'idle' and
 //            the tour's exit has finished
@@ -17,7 +18,7 @@
 //            richpoor, mismatch) through window.__story.start(ID); ends when
 //            storyActive is null and the story row is back
 //
-// Runs on the dev server: the end of either cinematic story is read from the page's own
+// Runs on the dev server: the end of each cinematic story is read from the page's own
 // store module (/src/minuteStore.js), imported through Vite.
 //
 // The recorder is record-opening.mjs's: Chrome's screencast, each frame saved
@@ -36,7 +37,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const FFMPEG = existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg';
 const FFPROBE = existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe';
 const STORIES = ['researched', 'killers', 'forgotten', 'silent', 'richpoor', 'mismatch'];
-const usage = `usage: node tools/record-story.mjs --story <minute|edge|tour|${STORIES.join('|')}> --out <mp4> [--mobile] [--reduced-motion]`;
+const usage = `usage: node tools/record-story.mjs --story <minute|edge|edge2|tour|${STORIES.join('|')}> --out <mp4> [--mobile] [--reduced-motion]`;
 const args = process.argv.slice(2);
 const VALUE = new Set(['--out', '--story']);
 const FLAG = new Set(['--mobile', '--reduced-motion']);
@@ -48,7 +49,7 @@ const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : nu
 const outArg = get('--out');
 const story = get('--story');
 if (!outArg || !/\.mp4$/i.test(outArg) || !story) { console.error(usage); process.exit(2); }
-if (story !== 'minute' && story !== 'edge' && story !== 'tour' && !STORIES.includes(story)) { console.error(`unknown story: ${story}\n${usage}`); process.exit(2); }
+if (story !== 'minute' && story !== 'edge' && story !== 'edge2' && story !== 'tour' && !STORIES.includes(story)) { console.error(`unknown story: ${story}\n${usage}`); process.exit(2); }
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced-motion');
 const BASE = process.env.MG_URL;
@@ -104,7 +105,7 @@ try {
       const r = window.__rec;
       const s = window._store.getState();
       let on;
-      if (story === 'minute' || story === 'edge') on = !!window.__recMinute.getState().active && window.__recMinute.getState().kind === story;
+      if (story === 'minute' || story === 'edge' || story === 'edge2') on = !!window.__recMinute.getState().active && window.__recMinute.getState().kind === story;
       else if (story === 'tour') on = s.tmPhase !== 'idle' || !!(window.__scene.tm && (window.__scene.tm.active || window.__scene.tm.exit));
       else on = s.storyActive === story || !s.storyVisible;
       if (on && !r.seen) { r.seen = true; if (r.startAt == null) r.startAt = performance.now(); }
@@ -132,14 +133,14 @@ try {
   await wait(2000);
 
   // The start, the way a visitor starts it.
-  if (story === 'edge') {
-    const ok = await page.evaluate(() => {
-      const b = document.querySelector('[data-mg-start="edge"]');
+  if (story === 'edge' || story === 'edge2') {
+    const ok = await page.evaluate((k) => {
+      const b = document.querySelector(`[data-mg-start="${k}"]`);
       if (!b) return false;
       b.click();
       return true;
-    });
-    if (!ok) throw new Error('no "Fly to the edge" button ([data-mg-start="edge"]) on home');
+    }, story);
+    if (!ok) throw new Error(`no button [data-mg-start="${story}"] on home`);
   } else if (story === 'tour') {
     await page.evaluate(() => window._store.getState().startTimeMachine(true));
   } else if (story === 'minute') {

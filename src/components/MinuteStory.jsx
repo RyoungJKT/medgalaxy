@@ -891,9 +891,11 @@ function nearField(field, near, portrait) {
  * turn. Pure: no store,
  * no three.js. `plan.readyUntil` is how far the plan built so far can be
  * played; Infinity once it is whole. `T`: edgeTimeline(...).T; `stops`:
- * edgeStops(...); `captions`: the look back's (for its band).
+ * edgeStops(...); `captions`: the look back's (for its band). `lookTurnDeg`:
+ * how far the look back turns over its hold; `lookPush`: the share of its
+ * distance it closes on the map's centre over the hold (v2 passes both).
  */
-export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field, stops, T, rest, portrait = false, aspect, camDist, seatOf, seatSteps = null, frame = null, captions = null, clock = false }) {
+export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field, stops, T, rest, portrait = false, aspect, camDist, seatOf, seatSteps = null, frame = null, captions = null, clock = false, lookTurnDeg = EDGE_CAM.LOOK_TURN_DEG, lookPush = 0 }) {
   const cd = camDist || len(rest) / SEAT.rest.m;
   const plan = openingPlan({ from, fromTarget, turn0, t1: T.open1 });
   plan.follow = true;
@@ -939,7 +941,7 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
   const fill0 = Math.min(EDGE_CAM.LOOK_FILL_MAX, (EDGE_CAM.LOOK_BAND_FILL * (1 - band.top - band.bottom)) / short);
   const halfShort = halfShortOf(portrait, aspect);
   const dir = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)];
-  const omega = (EDGE_CAM.LOOK_TURN_DEG * DEG) / Math.max(1e-3, T.pull0 - T.lookSeat);
+  const omega = (lookTurnDeg * DEG) / Math.max(1e-3, T.pull0 - T.lookSeat);
   // Seen off the frame's centre the map's sphere draws a little larger than
   // its fill: the fill is lowered until its image is inside the band (the
   // turn keeps the elevation, so one pose stands for the whole hold).
@@ -959,6 +961,9 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
   const look = {
     kind: 'wide', t0: T.lookSeat, t1: T.pull0, omega, R: field.R, halfShort, f0: fill, f1: fill,
     h: { pivot: [0, 0, 0], dir, dist, yFrac: band.yFrac, push: 0, arc: 0 },
+    // The slow push in over the hold (v2): the camera this share closer to
+    // the map's centre at its end, eased in and out.
+    lookPush,
   };
   const lp = holdPose({ ...look.h }, 0, mkPose());
   const near = nearField(field, prev >= 0 && closeIsNear(field, prev, portrait) ? [prev] : [], portrait);
@@ -1069,6 +1074,7 @@ export function minutePose(plan, t, out) {
       const fill = s.f0 + (s.f1 - s.f0) * easeHermite(x / (s.t1 - s.t0), 0, 1);
       s.h.dist = fillDist(s.R, fill, s.halfShort);
       s.h.arc = -s.omega * x;
+      if (s.lookPush) s.h.push = s.lookPush * easeHermite(Math.min(1, x / (s.t1 - s.t0)), 0, 0);
       return holdPose(s.h, 1, out);
     }
     case 'rest':
@@ -1451,13 +1457,13 @@ export function createMinuteEngine(env = {}) {
       r.T = { END: T.end, PULL1: T.pull1, TRAVEL0: T.open1, acts: T.acts, edge: T };
       r.names = edgeLabelPlan(stops, T, diseases);
       const look = lookCaptions(captions, T);
-      r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait, clock: true };
+      r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait, clock: true, lookTurnDeg: EDGE2.LOOK_TURN_DEG, lookPush: EDGE2.LOOK_PUSH };
       r.planGen = edgePlanSteps({ ...r.build, portrait, aspect });
       r.plan = r.planGen.next().value;
       r.planStage = 1;
       r.planUnit = 0;
       settleCine();
-      sceneRefs.cineData = edge2Data(diseases, stops, T);
+      sceneRefs.cineData = edge2Data(diseases, stops, T, reduced());
       sceneRefs.cine.on = true;
       holdCineCamera();
       if (seek) edge2Script.advance(0, true);

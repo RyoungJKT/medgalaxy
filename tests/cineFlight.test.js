@@ -123,8 +123,14 @@ describe('streak depth', () => {
     expect(d0 - d1).toBeCloseTo(STREAKS.SPEED * 0.1, 6);
   });
 
-  it('is a function of the clock alone: the same time gives the same depth', () => {
-    expect(streakDepth(33, 7.25)).toBe(streakDepth(33, 7.25));
+  it('is a function of the clock alone: the depth at a time is the sum worked out by hand', () => {
+    // FAR less (z0 + SPEED t) wrapped into the volume's depth, computed here
+    // without the module's helpers, at times that wrap and times that do not.
+    const depth = STREAKS.FAR - STREAKS.NEAR;
+    for (const [z0, t] of [[33, 7.25], [0, 0.5], [200, 3], [17, 29.9]]) {
+      const u = (z0 + STREAKS.SPEED * t) - Math.floor((z0 + STREAKS.SPEED * t) / depth) * depth;
+      expect(streakDepth(z0, t)).toBeCloseTo(STREAKS.FAR - u, 9);
+    }
     expect(streakDepth(33, 0)).toBeCloseTo(STREAKS.FAR - 33, 9);
   });
 });

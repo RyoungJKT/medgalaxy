@@ -13,7 +13,7 @@ import routeSrc from '../src/components/cine/RouteLine.jsx?raw';
 import waveSrc from '../src/components/cine/WaveFront.jsx?raw';
 import nodesSrc from '../src/components/DiseaseNodes.jsx?raw';
 import {
-  ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, waveFrontShare, waveFrontAlpha, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
+  ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, waveFrontShare, waveFrontAlpha, waveBand, waveBandProfile, WAVE_BAND, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
   waveShares, rimDistance, liveWave, waveEase, waveRadius,
 } from '../src/utils/cineMap';
 
@@ -157,6 +157,54 @@ describe('the wave front', () => {
     expect(waveFrontAlpha(1)).toBeCloseTo(0, 12);
     expect(waveFrontAlpha(1 / (1 + W))).toBeCloseTo(1, 9);
     expect(waveFrontAlpha((1 + W / 2) / (1 + W))).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe('the wave band', () => {
+  const W = EDGE2.WAVE_WIDTH;
+  it('lies just behind the front, about 7 percent of the rim wide, at the front\'s fade', () => {
+    expect(WAVE_BAND.width).toBeCloseTo(0.07, 9);
+    expect(WAVE_BAND.alpha).toBeCloseTo(0.25, 9);
+    const b = {};
+    // Wave 0: nothing to draw.
+    expect(waveBand(0, b)).toBe(b);
+    expect(b.outer).toBe(0); expect(b.inner).toBe(0); expect(b.alpha).toBe(0);
+    // Wave 0.5: from the front back toward the centre, whole.
+    waveBand(0.5, b);
+    expect(b.outer).toBeCloseTo(waveFrontShare(0.5), 12);
+    expect(b.inner).toBeCloseTo(0.5 * (1 + W) - 0.07, 12);
+    expect(b.alpha).toBeCloseTo(0.25, 12);
+    // Wave 1: past the rim, faded out with the front.
+    waveBand(1, b);
+    expect(b.outer).toBeCloseTo(1 + W, 12);
+    expect(b.inner).toBeCloseTo(1 + W - 0.07, 12);
+    expect(b.alpha).toBeCloseTo(0, 12);
+    // Leaving the centre the band never reaches behind it.
+    waveBand(0.02, b);
+    expect(b.inner).toBe(0);
+    expect(b.alpha).toBeCloseTo(0.25 * waveFrontAlpha(0.02), 12);
+    // No wave: nothing.
+    waveBand(-1, b);
+    expect(b.alpha).toBe(0);
+  });
+  it('is brightest at the leading edge and falls smoothly to nothing at its inner edge', () => {
+    expect(waveBandProfile(0)).toBe(0);
+    expect(waveBandProfile(1 - WAVE_BAND.lip)).toBe(1);
+    // A hair under the line itself, so the line, the band and the route add under 1.0.
+    expect(waveBandProfile(1)).toBe(0);
+    let prev = 0;
+    for (let q = 0; q <= 1 - WAVE_BAND.lip + 1e-9; q += 0.01) {
+      const a = waveBandProfile(q);
+      expect(a).toBeGreaterThanOrEqual(prev - 1e-12);
+      prev = a;
+    }
+    expect(WAVE_BAND.lip).toBeLessThan(0.2);
+  });
+  it('the band, the line and a resting ring under them stay under 1.0 per channel', () => {
+    // Colours as the components draw them: band #f1f5f9 at its peak, line #f1f5f9 at 0.45,
+    // a resting ring at most 0.2 per channel (#94a3b8 at 0.1 toward #f1f5f9 at 0.5 by 0.25).
+    const ring = 0.580 * 0.1 + (0.976 * 0.5 - 0.580 * 0.1) * 0.25 + 0.03;
+    expect(0.976 * WAVE_BAND.alpha + 0.976 * 0.45 + ring).toBeLessThan(1);
   });
 });
 
