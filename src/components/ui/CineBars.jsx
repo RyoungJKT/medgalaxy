@@ -4,19 +4,26 @@ import { sceneRefs } from '../../sceneRefs';
 import { isMob } from '../../utils/helpers';
 import { barHeight } from '../../utils/cineHud';
 
-// "Fly to the edge v2": two black bars that slide in from the top and bottom
+// "Fly to the edge v2": two dark bars that slide in from the top and bottom
 // edges of the frame by sceneRefs.cine.bars (0 out of the frame, 1 all the
 // way in). Over the canvas, under the caption, the counter block and the
 // skip control (their order in HtmlOverlay.jsx: the bars before the caption,
 // at the caption shade's z-index, so the shade and the words draw over them).
-// They take no pointer events and carry no words.
+// They take no pointer events and carry no words. Their colour is the
+// caption shade's own (rgb 3, 4, 9), not pure black: the shade lies over the
+// bottom bar, and any opacity of a colour over itself is that colour, so the
+// two bars show the same dark on screen.
 // Mounted while a v2 story plays and after it, until its channels are back
-// at rest (the glide home after a stop eases them out). One frame loop
+// at rest. A stop in mid story (Escape, skip story) eases the channels out
+// over the glide home, and the bars and the block follow them out; a claim
+// (something else taking the scene) puts every channel at rest at once, so
+// both then leave in one frame. One frame loop
 // writes the two transforms straight to the elements; nothing renders per
 // frame, and everything drawn comes from the channels, so a held clock shows
 // what a playing one shows.
 
 const Z = 45;
+const BAR = 'rgb(3, 4, 9)';
 
 const atRest = (c) => !c.on && c.bars === 0 && c.hud === 0;
 
@@ -64,7 +71,7 @@ export function useCineLoop(mounted, draw, settle) {
 
 const barStyle = (top) => ({
   position: 'absolute', left: 0, right: 0, [top ? 'top' : 'bottom']: 0,
-  background: '#000', pointerEvents: 'none', zIndex: Z,
+  background: BAR, pointerEvents: 'none', zIndex: Z,
   transform: top ? 'translateY(-100%)' : 'translateY(100%)',
   willChange: 'transform',
 });

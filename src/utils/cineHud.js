@@ -19,6 +19,33 @@ export const HUD = {
   punch: 0.06,
 };
 
+// Wide enough for the longest place ("153rd") and paper line, so the block
+// keeps its width while the numbers spin.
+const RANK_CH = 5;
+const LINE_CH = 25;
+
+/**
+ * The block's whole layout for one kind of frame: `block` (everything on the
+ * outer element but its top edge, opacity and transform, which follow the
+ * frame height and the channels), `rank`, `col` (the two lines' column),
+ * `line1`, `line2`, and `transform(scale)`, the outer element's transform.
+ * The component applies all of it at render and again whenever the frame
+ * flips between computer and phone (a resize, a turn of the phone).
+ */
+export function hudLayout(mob) {
+  const K = mob ? HUD.mobile : HUD.desktop;
+  return {
+    block: mob
+      ? { left: '50%', display: 'flex', alignItems: 'center', gap: '10px', height: `${K.rowPx}px`, transformOrigin: '50% 50%' }
+      : { left: `${K.left}px`, display: 'block', alignItems: 'normal', gap: '0px', height: 'auto', transformOrigin: '0 0' },
+    rank: { fontSize: `${K.rank}px`, textAlign: mob ? 'right' : 'left', minWidth: `${RANK_CH}ch` },
+    col: { minWidth: `${Math.round(LINE_CH * 0.6 * K.line1)}px`, marginTop: mob ? '0px' : '8px' },
+    line1: { fontSize: `${K.line1}px` },
+    line2: { fontSize: `${K.line2}px` },
+    transform: mob ? (s) => `translateX(-50%) scale(${s})` : (s) => `scale(${s})`,
+  };
+}
+
 // The bars' share of the frame height.
 const BAR = { desktop: 0.07, mobile: 0.045 };
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hudRank, hudPapers, barHeight, hudTop, HUD } from '../src/utils/cineHud';
+import { hudRank, hudPapers, barHeight, hudTop, hudLayout, HUD } from '../src/utils/cineHud';
 import { clockBlockPx } from '../src/components/MinuteStory';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -27,6 +27,16 @@ describe('hudRank', () => {
     expect(hudRank(1.6, 153).big).toBe('2nd');
     expect(hudRank(12.4, 153).big).toBe('12th');
     expect(hudRank(152.7, 153).big).toBe('153rd');
+  });
+  it('uses th for 11, 12 and 13 in every hundred, and st, nd, rd otherwise', () => {
+    const big = (r) => hudRank(r, 153).big;
+    expect(big(11)).toBe('11th');
+    expect(big(12)).toBe('12th');
+    expect(big(13)).toBe('13th');
+    expect(big(21)).toBe('21st');
+    expect(big(101)).toBe('101st');
+    expect(big(111)).toBe('111th');
+    expect(big(113)).toBe('113th');
   });
   it('never shows a place outside 1 to n', () => {
     expect(hudRank(0.2, 153).big).toBe('1st');
@@ -93,16 +103,17 @@ describe('the two components', () => {
   });
 
   it('write styles and text through refs, never a state setter per frame', () => {
-    const setters = (text) => [...text.matchAll(/const \[\w+, (set\w+)\] = useState/g)].map((m) => m[1]);
-    for (const text of [bars, hud]) {
-      for (const name of ['tick', 'draw']) {
-        const body = bodyOf(text, name);
-        if (!body) continue;
-        for (const s of setters(bars)) expect(body).not.toMatch(new RegExp(`\\b${s}\\(`));
-        expect(body).not.toMatch(/\bset[A-Z]\w*\(/);
-      }
+    // Each file's own frame loop body: the shared loop (tick) lives in the
+    // bars file, and each component's draw is what it runs every frame.
+    const loops = [['CineBars.jsx', bars, 'tick'], ['CineBars.jsx', bars, 'draw'], ['CineHud.jsx', hud, 'draw']];
+    for (const [file, text, name] of loops) {
+      const body = bodyOf(text, name);
+      expect(body, `${file}: no ${name} body found`).toBeTruthy();
+      const setters = [...text.matchAll(/const \[\w+, (set\w+)\] = useState/g)].map((m) => m[1]);
+      for (const s of setters) expect(body, `${file} ${name} calls ${s}`).not.toMatch(new RegExp(`\\b${s}\\(`));
+      expect(body, `${file} ${name}`).not.toMatch(/\bset[A-Z]\w*\(/);
     }
-    expect(bodyOf(bars, 'tick')).toBeTruthy();
+    expect(bodyOf(bars, 'draw')).toMatch(/style\.transform/);
     expect(bodyOf(hud, 'draw')).toMatch(/style\.opacity/);
     expect(bodyOf(hud, 'draw')).toMatch(/textContent/);
     // The HUD keeps no state of its own.
@@ -126,5 +137,58 @@ describe('the two components', () => {
   it('use tabular figures in IBM Plex Mono', () => {
     expect(hud).toMatch(/tabular-nums/);
     expect(hud).toMatch(/IBM Plex Mono/);
+  });
+});
+
+describe('the block follows a flip between computer and phone', () => {
+  const desk = hudLayout(false);
+  const mob = hudLayout(true);
+
+  it('the two layouts differ in every property that must change', () => {
+    for (const k of ['left', 'display', 'alignItems', 'gap', 'height', 'transformOrigin']) {
+      expect(desk.block[k], `block.${k}`).toBeDefined();
+      expect(mob.block[k], `block.${k}`).toBeDefined();
+      expect(desk.block[k], `block.${k}`).not.toBe(mob.block[k]);
+    }
+    expect(desk.rank.fontSize).not.toBe(mob.rank.fontSize);
+    expect(desk.rank.textAlign).not.toBe(mob.rank.textAlign);
+    expect(desk.col.marginTop).not.toBe(mob.col.marginTop);
+    expect(desk.transform(1)).not.toBe(mob.transform(1));
+    expect(mob.transform(1.06)).toBe('translateX(-50%) scale(1.06)');
+    expect(desk.transform(1.06)).toBe('scale(1.06)');
+  });
+
+  it('both layouts name the same properties, so applying one overwrites the other', () => {
+    for (const part of ['block', 'rank', 'col', 'line1', 'line2']) {
+      expect(Object.keys(desk[part]).sort(), part).toEqual(Object.keys(mob[part]).sort());
+    }
+  });
+
+  it('the component applies the whole layout on a flip and rewrites the transform', () => {
+    const hud = src('CineHud.jsx');
+    const fit = bodyOf(hud, 'fit');
+    expect(fit).toBeTruthy();
+    expect(fit).toMatch(/isMob\(\)/);
+    expect(fit).toMatch(/hudLayout\(mob\)/);
+    expect(fit).toMatch(/applyLayout\(/);
+    expect(fit).toMatch(/shown\.current\.sc = -1/);
+    expect(hud).toMatch(/addEventListener\('resize', fit\)/);
+    // The frame loop takes its transform from the applied layout, never from
+    // a separate test of the frame.
+    expect(bodyOf(hud, 'draw')).toMatch(/layoutRef\.current\.transform\(/);
+    expect(bodyOf(hud, 'draw')).not.toMatch(/isMob|mobRef/);
+    // The render starts from the same layout.
+    expect(hud).toMatch(/const L = hudLayout\(mob\)/);
+    for (const part of ['block', 'rank', 'col', 'line1', 'line2']) expect(hud).toMatch(new RegExp(`L\\.${part}\\b`));
+  });
+});
+
+describe('the two bars are the same dark on screen', () => {
+  it('are drawn in the caption shade colour', () => {
+    const bars = src('CineBars.jsx');
+    const cap = src('OvertureCaption.jsx');
+    expect(cap).toMatch(/rgba\(3, 4, 9, 0\.86\)/);
+    expect(bars).toMatch(/const BAR = 'rgb\(3, 4, 9\)'/);
+    expect(bars).toMatch(/background: BAR/);
   });
 });
