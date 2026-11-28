@@ -50,9 +50,31 @@ export function ringRadius(rank, rankOrder, catPos) {
   return p ? Math.hypot(p[0], p[1], p[2]) : 0;
 }
 
+/**
+ * Which ring ranks get a circle, so the outer orbits (where the layout packs
+ * the less studied diseases close together) do not crowd into a band: every
+ * stop's ring, then each other ring at least `minGap` (same units as the
+ * radii) from every ring already kept, innermost first. A radius of 0 (rank 1,
+ * at the centre) gets none. Into `out` (1 keep, 0 not); returns the count kept.
+ */
+export function ringKeep(radii, isStop, minGap, out, K = radii.length) {
+  let kept = 0;
+  for (let k = 0; k < K; k++) {
+    out[k] = isStop[k] && radii[k] > 0 ? 1 : 0;
+    kept += out[k];
+  }
+  for (let k = 0; k < K; k++) {
+    if (out[k] || !(radii[k] > 0)) continue;
+    let ok = true;
+    for (let j = 0; j < K && ok; j++) if (out[j] && Math.abs(radii[j] - radii[k]) < minGap) ok = false;
+    if (ok) { out[k] = 1; kept++; }
+  }
+  return kept;
+}
+
 // A ring's glow: 0 before the counter crosses it, 1 at the crossing, falling
 // to `rest` over `settle` seconds and staying there.
-export const RING_GLOW = Object.freeze({ rest: 0.3, settle: 0.6 });
+export const RING_GLOW = Object.freeze({ rest: 0.25, settle: 0.6 });
 
 /** The glow of a ring crossed at story time `crossedAt`, at story time `t`. */
 export function ringGlow(t, crossedAt) {

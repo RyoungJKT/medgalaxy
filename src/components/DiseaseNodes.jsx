@@ -8,7 +8,8 @@ import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { useAttentionColors } from './AttentionMap';
 import { igniteWeights } from '../utils/igniteWeights';
-import { lagFactor, staggeredEase, springStepInto, DUR, AMBIENT } from '../utils/motion';
+import { lagFactor, springStepInto, DUR, AMBIENT } from '../utils/motion';
+import { liveWave, waveEase, waveShares } from '../utils/cineMap';
 import { ASM, fogRangeAt } from '../utils/assembly';
 import { STAGE } from '../utils/stage';
 import { bakeCraterMap } from '../utils/craterMap';
@@ -134,9 +135,12 @@ export function computeLagFactors(diseases) {
 }
 
 // This node's radius at a given global morph progress `morphT` (0 = papers,
-// 1 = mortality) and its own lag factor `L` from computeLagFactors.
-export function morphRadiusAt(disease, morphT, L) {
-  const ease = staggeredEase(morphT, L);
+// 1 = mortality) and its own lag factor `L` from computeLagFactors. With
+// `wave` (0..1, "Fly to the edge v2"'s deaths wave, -1 none, the default)
+// and the sphere's `share` of the rim's distance, its progress is the wave's
+// instead (cineMap.waveEase): the one rule the frame loop below uses too.
+export function morphRadiusAt(disease, morphT, L, wave = -1, share = 0) {
+  const ease = waveEase(morphT, L, wave, share);
   return nR(disease.papers) * (1 - ease) + nRM(disease.mortality) * ease;
 }
 
@@ -153,6 +157,7 @@ function morphTargetOf(fx, store) {
 export default function DiseaseNodes() {
   const meshRef = useRef();
   const diseases = useStore(s => s.diseases);
+  const catPos = useStore(s => s.catPos);
   const shaderMode = useStore(s => s.shaderMode);
   const count = diseases.length;
   const mobDevice = TIER === 'LOW';
@@ -220,6 +225,9 @@ export default function DiseaseNodes() {
   // computeLagFactors above), so this only needs to change when the disease
   // list itself changes, never mid-transition.
   const lag = useMemo(() => computeLagFactors(diseases), [diseases]);
+  // Each sphere's resting distance from the centre over the rim's: where the
+  // v2 deaths wave reaches it (cineMap.waveShares).
+  const shares = useMemo(() => waveShares(catPos), [catPos]);
   // prefers-reduced-motion, read once on mount: the micro-breathe is ambient
   // motion with no informational content, which is exactly what that preference
   // asks to be spared.
@@ -267,10 +275,11 @@ export default function DiseaseNodes() {
       }
       const tm = sceneRefs.tm;
       if (tm && tm.active && tm.radiusAt) return tm.radiusAt(i);
-      return morphRadiusAt(diseases[i], morphRef.current, L);
+      const wave = shares.length === diseases.length ? liveWave(sceneRefs.cine) : -1;
+      return morphRadiusAt(diseases[i], morphRef.current, L, wave, wave >= 0 ? shares[i] : 0);
     };
     return () => { sceneRefs.nodeRadius = null; };
-  }, [diseases, lag]);
+  }, [diseases, lag, shares]);
 
   // ADDENDUM 1 section 4 item 4: the resting galaxy micro-breathe rides the
   // same aPhase the shaders do, so the geometry's own attribute is built here
@@ -591,6 +600,10 @@ export default function DiseaseNodes() {
     const morphTarget = morphTargetOf(fx, store);
     morphRef.current += (morphTarget - morphRef.current) * (fx.morphOverride != null ? 1 : 0.06);
     const morphT = fx.morphOverride ?? morphRef.current;
+    // "Fly to the edge v2": while its deaths wave runs, each sphere's progress
+    // is the wave's at its distance (cineMap.waveEase); -1 otherwise, and then
+    // waveEase is staggeredEase exactly.
+    const wave = shares.length === count ? liveWave(sceneRefs.cine) : -1;
 
     const hoverIdx = store.hoveredNode ? store.hoveredNode.index : -1;
     const flightAttr = mesh.geometry.getAttribute('aFlight');
@@ -680,9 +693,9 @@ export default function DiseaseNodes() {
         _v3.z += nodeOff[i * 3 + 2];
       }
       // The morph, evaluated here rather than through morphRadiusAt so the
-      // eased progress `e` is kept: the same staggeredEase and the same blend,
-      // so `r` is exactly morphRadiusAt(diseases[i], morphT, lag[i]).
-      const e = staggeredEase(morphT, lag ? lag[i] : 1);
+      // eased progress `e` is kept: the same waveEase and the same blend, so
+      // `r` is exactly morphRadiusAt(diseases[i], morphT, lag[i], wave, shares[i]).
+      const e = waveEase(morphT, lag ? lag[i] : 1, wave, shares[i]);
       const rMorph = rPap[i] * (1 - e) + rMort[i] * e;
       const r = tm && tm.active ? tm.radiusAt(i) : rMorph;
       // Deaths progress and ring follow the field fade rather than cutting:

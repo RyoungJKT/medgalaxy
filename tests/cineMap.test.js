@@ -7,8 +7,12 @@ import { edgeStops } from '../src/utils/edgeStory';
 import { edge2Timeline, edge2Data, edge2WaveProgress } from '../src/utils/edgeStory2';
 import { computeLagFactors, morphRadiusAt } from '../src/components/DiseaseNodes';
 import { nR, nRM } from '../src/utils/helpers';
+import orbitSrc from '../src/components/cine/OrbitRings.jsx?raw';
+import routeSrc from '../src/components/cine/RouteLine.jsx?raw';
+import waveSrc from '../src/components/cine/WaveFront.jsx?raw';
+import nodesSrc from '../src/components/DiseaseNodes.jsx?raw';
 import {
-  ringPlane, ringRadius, ringGlow, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
+  ringPlane, ringRadius, ringGlow, ringKeep, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
   waveShares, rimDistance, liveWave, waveEase, waveRadius,
 } from '../src/utils/cineMap';
 
@@ -70,6 +74,28 @@ describe('ringRadius', () => {
   it('is 0 for a rank outside the list', () => {
     expect(ringRadius(0, data.rankOrder, catPos)).toBe(0);
     expect(ringRadius(N + 1, data.rankOrder, catPos)).toBe(0);
+  });
+});
+
+describe('ringKeep', () => {
+  it('keeps every stop ring and spaces the others at least the gap apart', () => {
+    const K = data.ringRanks.length;
+    const radii = data.ringRanks.map((r) => ringRadius(r, data.rankOrder, catPos));
+    const stopRanks = new Set(stops.map((s) => s.rank));
+    const isStop = data.ringRanks.map((r) => stopRanks.has(r));
+    const gap = rimDistance(catPos) * 0.05;
+    const out = new Uint8Array(K);
+    const n = ringKeep(radii, isStop, gap, out);
+    expect(n).toBe(out.reduce((a, b) => a + b, 0));
+    for (let k = 0; k < K; k++) {
+      if (isStop[k] && radii[k] > 0) expect(out[k]).toBe(1);
+      if (!(radii[k] > 0)) expect(out[k]).toBe(0);
+    }
+    for (let a = 0; a < K; a++) for (let b = 0; b < K; b++) {
+      if (a !== b && out[a] && out[b] && !(isStop[a] && isStop[b])) expect(Math.abs(radii[a] - radii[b])).toBeGreaterThanOrEqual(gap);
+    }
+    // More than the stops alone: the run outward still crosses orbits.
+    expect(n).toBeGreaterThan(stops.length);
   });
 });
 
@@ -214,3 +240,49 @@ describe('the deaths wave', () => {
 
 function rPapOf(i) { return nR(diseases[i].papers); }
 function rMortOf(i) { return nRM(diseases[i].mortality); }
+
+// The body of a component's frame loop: from `useFrame(() => {` to the
+// closing `  });` at the component's own indent.
+function frameBody(src) {
+  const a = src.indexOf('useFrame(');
+  const open = src.indexOf('{', a);
+  const close = src.indexOf('\n  });', open);
+  return src.slice(open + 1, close);
+}
+
+describe('the three graphics, in source', () => {
+  const comps = { OrbitRings: orbitSrc, RouteLine: routeSrc, WaveFront: waveSrc };
+  for (const [name, src] of Object.entries(comps)) {
+    it(`${name} draws nothing and returns at once while the channels are off`, () => {
+      const body = frameBody(src);
+      expect(body).toMatch(/!cine\.on|cine && cine\.on/);
+      // The early return comes before any work.
+      const ret = body.indexOf('return;');
+      expect(ret).toBeGreaterThan(0);
+      expect(body.slice(0, ret)).toMatch(/visible = false/);
+      expect(body.slice(0, ret)).not.toMatch(/needsUpdate/);
+    });
+    it(`${name} does not allocate in its frame loop`, () => {
+      const body = frameBody(src).replace(/\/\/.*$/gm, '');
+      expect(body).not.toMatch(/\bnew\s/);
+      expect(body).not.toMatch(/=>/);
+      expect(body).not.toMatch(/=\s*\[|\(\s*\[|=\s*\{\s*\w+\s*:/);
+      expect(body).not.toMatch(/\.(map|filter|slice|subarray|concat)\(/);
+    });
+    it(`${name} keeps its colours under the bloom threshold`, () => {
+      expect(src).toMatch(/AdditiveBlending/);
+      expect(src).not.toMatch(/linewidth/);
+    });
+  }
+
+  it('DiseaseNodes takes every live radius through the one wave rule', () => {
+    const body = frameBody(nodesSrc.slice(nodesSrc.indexOf('export default function DiseaseNodes')));
+    expect(body).toMatch(/liveWave\(sceneRefs\.cine\)/);
+    expect(body).toMatch(/waveEase\(morphT, lag \? lag\[i\] : 1, wave, shares\[i\]\)/);
+    expect(body).not.toMatch(/staggeredEase\(/);
+    const live = nodesSrc.slice(nodesSrc.indexOf('sceneRefs.nodeRadius = '), nodesSrc.indexOf('sceneRefs.nodeRadius = null'));
+    expect(live).toMatch(/liveWave\(sceneRefs\.cine\)/);
+    expect(live).toMatch(/morphRadiusAt\(diseases\[i\], morphRef\.current, L, wave,/);
+    expect(nodesSrc).toMatch(/export function morphRadiusAt\(disease, morphT, L, wave = -1, share = 0\)\s*\{\s*const ease = waveEase\(morphT, L, wave, share\);/);
+  });
+});
