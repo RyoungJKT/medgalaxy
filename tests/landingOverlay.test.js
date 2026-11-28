@@ -203,7 +203,7 @@ describe('LandingOverlay (the title screen)', () => {
     const html = renderToStaticMarkup(React.createElement(LandingOverlay));
     expect(html).toContain('z-index:200');
     expect(html).toContain('The Cartography<br/>of Human Disease');
-    expect(html).toContain('Papers, deaths, and what the world overlooks');
+    expect(html).toContain('Research papers on PubMed, deaths,<br/>and what the world overlooks');
     expect(html).toContain('Click anywhere to begin');
     // No opaque full-frame backdrop on the root any more.
     expect(html).not.toContain('rgba(2,4,10,0.98)');

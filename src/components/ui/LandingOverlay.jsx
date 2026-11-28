@@ -173,7 +173,9 @@ export default function LandingOverlay() {
           The Cartography<br />of Human Disease
         </h1>
 
-        {/* Subtitle */}
+        {/* Subtitle. Broken after "deaths," by hand, as the title is: left to
+            wrap on its own, the line leaves one word alone on a second line
+            on a computer. Both halves fit a 320 px phone. */}
         <p style={{
           position: 'relative',
           fontFamily: "'IBM Plex Mono', monospace",
@@ -186,7 +188,7 @@ export default function LandingOverlay() {
           opacity: 0,
           animation: 'landingFadeUp 1.0s ease 1.0s forwards',
         }}>
-          Papers, deaths, and what the world overlooks
+          Research papers on PubMed, deaths,<br />and what the world overlooks
         </p>
 
         {/* Prompt. The subtitle's colour, pulsing from full down to a trough
