@@ -73,10 +73,12 @@ export function routePoints(stops, catPos) {
   return out;
 }
 
-/** The distance along the route at each corner: 0 at the first stop, the whole length at the last. */
-export function routeLengths(pts) {
-  const m = pts.length / 3;
-  const out = new Float64Array(m);
+/**
+ * The distance along the route at each corner: 0 at the first stop, the
+ * whole length at the last. The first `m` corners of `pts`, into `out`.
+ */
+export function routeLengths(pts, m = pts.length / 3, out = new Float64Array(m)) {
+  if (m > 0) out[0] = 0;
   for (let k = 1; k < m; k++) {
     const dx = pts[k * 3] - pts[k * 3 - 3];
     const dy = pts[k * 3 + 1] - pts[k * 3 - 2];
@@ -92,11 +94,11 @@ export function routeDrawn(route, total) {
 }
 
 /**
- * The point `s` along the route, into `out` (x, y, z); returns the index of
- * the corner it follows (the last corner when `s` reaches the end).
+ * The point `s` along the route of `m` corners, into `out` (x, y, z);
+ * returns the index of the corner it follows (the last corner when `s`
+ * passes the end).
  */
-export function routePointAt(pts, lengths, s, out) {
-  const m = lengths.length;
+export function routePointAt(pts, lengths, s, out, m = lengths.length) {
   if (!m) { out[0] = 0; out[1] = 0; out[2] = 0; return -1; }
   if (!(s > 0)) { out[0] = pts[0]; out[1] = pts[1]; out[2] = pts[2]; return 0; }
   for (let k = 1; k < m; k++) {

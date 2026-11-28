@@ -115,6 +115,16 @@ describe('the route', () => {
       expect(L[k] - L[k - 1]).toBeCloseTo(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 3);
     }
   });
+  it('measures and walks the first corners of a longer buffer in place', () => {
+    const big = new Float32Array(8 * 3);
+    big.set(pts);
+    const lens = new Float64Array(8).fill(99);
+    expect(routeLengths(big, stops.length, lens)).toBe(lens);
+    const L = routeLengths(pts);
+    for (let k = 0; k < stops.length; k++) expect(lens[k]).toBeCloseTo(L[k], 9);
+    const out = [0, 0, 0];
+    expect(routePointAt(big, lens, L[stops.length - 1] + 5, out, stops.length)).toBe(stops.length - 1);
+  });
   it('finds the head of the drawn part along it', () => {
     const L = routeLengths(pts);
     const out = [0, 0, 0];
