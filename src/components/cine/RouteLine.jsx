@@ -14,9 +14,11 @@ import { ringPlane, rimDistance, routeLengths, routeDrawn, routePointAt } from '
 
 // More than the stops of any play (four today).
 const MAX_STOPS = 8;
-// A little brighter than the rings, under the bloom threshold after opacity.
+// A little brighter than the resting rings. Additive: where it crosses a
+// flashing ring (0.5) or the wave front (0.45) the sum stays under the bloom
+// threshold.
 const C_ROUTE = new THREE.Color('#cfe3ff');
-const A_ROUTE = 0.6;
+const A_ROUTE = 0.5;
 // A tick's length as a share of the rim's distance, and how far along the
 // route (same share) it takes to come in once the line reaches its stop.
 const TICK = 0.022;

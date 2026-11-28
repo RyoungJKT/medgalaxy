@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import useStore from '../../store';
 import { sceneRefs } from '../../sceneRefs';
 import { TIER } from '../../utils/tiers';
-import { ringPlane, ringRadius, ringGlow, ringKeep, rimDistance } from '../../utils/cineMap';
+import { ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, rimDistance } from '../../utils/cineMap';
 
 // "Fly to the edge v2": the orbit rings. One thin circle about the map's
 // centre at the distance of each ring rank (cineData.ringRanks: every stop's
@@ -18,12 +18,16 @@ import { ringPlane, ringRadius, ringGlow, ringKeep, rimDistance } from '../../ut
 const SEG = TIER === 'LOW' ? 64 : 128;
 // More than the ring ranks of any play (153 diseases: 15 tens and 4 stops).
 const MAX_RINGS = 32;
-// Resting faint grey, flashing toward near white. Additive, and every
-// channel after opacity stays under the bloom threshold (0.55 * 0.95 < 1).
+// The ring ranks a play may list (every 10th rank and the stops, up to the
+// last stop's rank); ringSlots picks at most MAX_RINGS of them, stops first.
+const MAX_RANKS = 256;
+// Resting faint grey, flashing toward near white. Additive: a flashing ring
+// where it crosses the route (0.5) or the wave front (0.45) sums under the
+// bloom threshold (0.5 + 0.5 < 1 per channel after opacity).
 const C_REST = new THREE.Color('#94a3b8');
 const C_FLASH = new THREE.Color('#f1f5f9');
 const A_REST = 0.1;
-const A_FLASH = 0.55;
+const A_FLASH = 0.5;
 // The least gap between two orbits drawn, a share of the rim's distance: the
 // layout packs the less studied diseases close together near the rim, and
 // every 10th rank there would draw a solid band (ringKeep).
@@ -67,9 +71,9 @@ export default function OrbitRings() {
       glowOf: new Float32Array(MAX_RINGS).fill(-1),
       // Per ring rank: its radius, whether a stop sits on it, whether it is
       // drawn; per drawn slot, the ring rank it shows.
-      radii: new Float64Array(MAX_RINGS),
-      isStop: new Uint8Array(MAX_RINGS),
-      keep: new Uint8Array(MAX_RINGS),
+      radii: new Float64Array(MAX_RANKS),
+      isStop: new Uint8Array(MAX_RANKS),
+      keep: new Uint8Array(MAX_RANKS),
       slotK: new Int16Array(MAX_RINGS),
     };
   }, []);
@@ -93,15 +97,14 @@ export default function OrbitRings() {
       ringPlane(stops.length ? catPos[stops[stops.length - 1].i] : X_AXIS, plane);
       const { u, v } = plane;
       const pos = geo.attributes.position.array;
-      const RK = Math.min(MAX_RINGS, data.ringRanks.length);
+      const RK = Math.min(MAX_RANKS, data.ringRanks.length);
       for (let k = 0; k < RK; k++) {
         radii[k] = ringRadius(data.ringRanks[k], data.rankOrder, catPos);
         isStop[k] = 0;
         for (let j = 0; j < stops.length; j++) if (stops[j].rank === data.ringRanks[k]) isStop[k] = 1;
       }
       ringKeep(radii, isStop, rim * MIN_GAP, keep, RK);
-      let K = 0;
-      for (let k = 0; k < RK; k++) if (keep[k]) slotK[K++] = k;
+      const K = ringSlots(keep, isStop, MAX_RINGS, slotK, RK);
       for (let q = 0; q < K; q++) {
         const R = radii[slotK[q]];
         for (let s = 0; s < SEG; s++) {

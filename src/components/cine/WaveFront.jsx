@@ -4,21 +4,21 @@ import * as THREE from 'three';
 import useStore from '../../store';
 import { sceneRefs } from '../../sceneRefs';
 import { TIER } from '../../utils/tiers';
-import { ringPlane, rimDistance } from '../../utils/cineMap';
+import { ringPlane, rimDistance, waveFrontShare, waveFrontAlpha } from '../../utils/cineMap';
 
 // "Fly to the edge v2": the deaths wave's front. One thin bright circle in
-// ringPlane about the map's centre, its radius cine.wave times the rim's
-// distance, shown only while the wave runs (0 < wave < 1). Each sphere takes
-// its deaths size as this front passes it (DiseaseNodes.jsx, the same wave
-// through cineMap.waveEase).
+// ringPlane about the map's centre, at the leading edge of the band in which
+// sizes change (cineMap.waveFrontShare of the rim's distance), shown only
+// while the wave runs (0 < wave < 1). A sphere starts to take its deaths size
+// only once this front has passed it (DiseaseNodes.jsx, the same wave through
+// cineMap.waveEase). It fades in leaving the centre and out past the rim
+// (cineMap.waveFrontAlpha).
 
 const SEG = TIER === 'LOW' ? 64 : 128;
-// Near white; under the bloom threshold after opacity (0.95 * 0.6 < 1).
+// Near white. Additive: where it crosses a flashing ring (0.5) or the route
+// (0.5) the sum stays under the bloom threshold (0.45 + 0.5 < 1).
 const COLOR = new THREE.Color('#f1f5f9');
-const ALPHA = 0.6;
-// The front fades in as it leaves the centre and out as it reaches the rim,
-// over this share of the wave.
-const EDGE_FADE = 0.06;
+const ALPHA = 0.45;
 const X_AXIS = Object.freeze([1, 0, 0]);
 
 export default function WaveFront() {
@@ -72,9 +72,8 @@ export default function WaveFront() {
       loop.geometry.attributes.position.needsUpdate = true;
       built.current = data;
     }
-    const fade = Math.min(1, w / EDGE_FADE, (1 - w) / EDGE_FADE);
-    loop.scale.setScalar(w * rim);
-    loop.material.opacity = ALPHA * fade;
+    loop.scale.setScalar(waveFrontShare(w) * rim);
+    loop.material.opacity = ALPHA * waveFrontAlpha(w);
     loop.visible = true;
   });
 

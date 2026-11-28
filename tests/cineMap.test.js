@@ -4,15 +4,16 @@
 import { describe, it, expect } from 'vitest';
 import useStore from '../src/store';
 import { edgeStops } from '../src/utils/edgeStory';
-import { edge2Timeline, edge2Data, edge2WaveProgress } from '../src/utils/edgeStory2';
+import { edge2Timeline, edge2Data, edge2WaveProgress, EDGE2 } from '../src/utils/edgeStory2';
 import { computeLagFactors, morphRadiusAt } from '../src/components/DiseaseNodes';
 import { nR, nRM } from '../src/utils/helpers';
+import { staggeredEase } from '../src/utils/motion';
 import orbitSrc from '../src/components/cine/OrbitRings.jsx?raw';
 import routeSrc from '../src/components/cine/RouteLine.jsx?raw';
 import waveSrc from '../src/components/cine/WaveFront.jsx?raw';
 import nodesSrc from '../src/components/DiseaseNodes.jsx?raw';
 import {
-  ringPlane, ringRadius, ringGlow, ringKeep, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
+  ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, waveFrontShare, waveFrontAlpha, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
   waveShares, rimDistance, liveWave, waveEase, waveRadius,
 } from '../src/utils/cineMap';
 
@@ -96,6 +97,66 @@ describe('ringKeep', () => {
     }
     // More than the stops alone: the run outward still crosses orbits.
     expect(n).toBeGreaterThan(stops.length);
+  });
+});
+
+describe('ringSlots', () => {
+  it('fills the buffer inside out and never drops a stop ring for the cap', () => {
+    // 40 kept rings, stops at 5, 20 and the last.
+    const K = 40;
+    const keep = new Uint8Array(K).fill(1);
+    const isStop = new Uint8Array(K);
+    isStop[5] = 1; isStop[20] = 1; isStop[K - 1] = 1;
+    const out = new Int16Array(K);
+    const n = ringSlots(keep, isStop, 32, out);
+    expect(n).toBe(32);
+    const got = Array.from(out.slice(0, n));
+    expect(got).toContain(5);
+    expect(got).toContain(20);
+    expect(got).toContain(K - 1);
+    // In ring order, and the rings dropped are the outer non-stop ones.
+    for (let q = 1; q < n; q++) expect(got[q]).toBeGreaterThan(got[q - 1]);
+    // Rings 0 to 30 (29 others and the stops at 5 and 20), then the edge stop's.
+    expect(got).toEqual([...Array.from({ length: 31 }, (_, k) => k), K - 1]);
+  });
+  it('takes every kept ring when they fit, and skips the rest', () => {
+    const keep = Uint8Array.from([0, 1, 1, 0, 1]);
+    const isStop = Uint8Array.from([0, 1, 0, 0, 1]);
+    const out = new Int16Array(5);
+    expect(ringSlots(keep, isStop, 32, out)).toBe(3);
+    expect(Array.from(out.slice(0, 3))).toEqual([1, 2, 4]);
+  });
+  it('holds every stop ring of this play', () => {
+    const K = data.ringRanks.length;
+    const radii = data.ringRanks.map((r) => ringRadius(r, data.rankOrder, catPos));
+    const stopRanks = new Set(stops.map((s) => s.rank));
+    const isStop = data.ringRanks.map((r) => (stopRanks.has(r) ? 1 : 0));
+    const keep = new Uint8Array(K);
+    ringKeep(radii, isStop, rimDistance(catPos) * 0.06, keep);
+    const out = new Int16Array(K);
+    const n = ringSlots(keep, isStop, 3, out);
+    const held = new Set(Array.from(out.slice(0, n)).map((k) => data.ringRanks[k]));
+    for (const s of stops) if (ringRadius(s.rank, data.rankOrder, catPos) > 0) expect(held.has(s.rank)).toBe(true);
+  });
+});
+
+describe('the wave front', () => {
+  const W = EDGE2.WAVE_WIDTH;
+  it('is drawn at the leading edge of the band where sizes change', () => {
+    expect(waveFrontShare(-1)).toBe(0);
+    expect(waveFrontShare(0)).toBe(0);
+    expect(waveFrontShare(0.5)).toBeCloseTo(0.5 * (1 + W), 12);
+    expect(waveFrontShare(1)).toBeCloseTo(1 + W, 12);
+    // A sphere just outside the front has not started to change.
+    for (const w of [0.1, 0.5, 0.8]) expect(edge2WaveProgress(w, waveFrontShare(w) + 1e-6)).toBe(0);
+  });
+  it('fades in from the centre, is whole inside the rim, and fades out past it', () => {
+    expect(waveFrontAlpha(-1)).toBe(0);
+    expect(waveFrontAlpha(0)).toBe(0);
+    expect(waveFrontAlpha(0.5)).toBe(1);
+    expect(waveFrontAlpha(1)).toBeCloseTo(0, 12);
+    expect(waveFrontAlpha(1 / (1 + W))).toBeCloseTo(1, 9);
+    expect(waveFrontAlpha((1 + W / 2) / (1 + W))).toBeCloseTo(0.5, 9);
   });
 });
 
@@ -201,7 +262,14 @@ describe('the deaths wave', () => {
   it("with no wave, every radius is today's morphRadiusAt", () => {
     for (let m = 0; m <= 1.0001; m += 0.05) {
       for (let i = 0; i < N; i++) {
-        expect(Math.abs(waveRadius(rPapOf(i), rMortOf(i), m, lag[i], -1, share[i]) - morphRadiusAt(diseases[i], m, lag[i]))).toBeLessThan(1e-9);
+        // Today's rule written out from motion.js, not through the new code.
+        const e = staggeredEase(m, lag[i]);
+        const today = nR(diseases[i].papers) * (1 - e) + nRM(diseases[i].mortality) * e;
+        expect(Math.abs(waveRadius(rPapOf(i), rMortOf(i), m, lag[i], -1, share[i]) - today)).toBeLessThan(1e-9);
+        expect(Math.abs(morphRadiusAt(diseases[i], m, lag[i]) - today)).toBeLessThan(1e-9);
+        // An explicit -1 with a share that is not 0 changes nothing.
+        expect(Math.abs(morphRadiusAt(diseases[i], m, lag[i], -1, 0.37) - today)).toBeLessThan(1e-9);
+        expect(Math.abs(morphRadiusAt(diseases[i], m, lag[i], -1, share[i]) - today)).toBeLessThan(1e-9);
       }
     }
   });

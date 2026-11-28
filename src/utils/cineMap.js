@@ -7,7 +7,7 @@
 // they read as one set of orbits seen at an angle. Pure: the components in
 // src/components/cine/ and DiseaseNodes.jsx read these.
 import { staggeredEase } from './motion';
-import { edge2WaveProgress } from './edgeStory2';
+import { edge2WaveProgress, EDGE2 } from './edgeStory2';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -70,6 +70,25 @@ export function ringKeep(radii, isStop, minGap, out, K = radii.length) {
     if (ok) { out[k] = 1; kept++; }
   }
   return kept;
+}
+
+/**
+ * The slots of the rings drawn, when the buffer holds `max`: every kept stop
+ * ring first, then the other kept rings innermost first, so a cap drops
+ * outer rings that are not a stop's, never a stop's. Into `out` the ring
+ * indices, in ring order (inside out); returns how many.
+ */
+export function ringSlots(keep, isStop, max, out, K = keep.length) {
+  let stopsKept = 0;
+  for (let k = 0; k < K; k++) if (keep[k] && isStop[k]) stopsKept++;
+  let room = max - stopsKept;
+  let n = 0;
+  for (let k = 0; k < K && n < max; k++) {
+    if (!keep[k]) continue;
+    if (isStop[k]) { out[n++] = k; continue; }
+    if (room > 0) { out[n++] = k; room--; }
+  }
+  return n;
 }
 
 // A ring's glow: 0 before the counter crosses it, 1 at the crossing, falling
@@ -175,4 +194,29 @@ export function waveEase(morphT, L, wave, share) {
 export function waveRadius(rPap, rMort, morphT, L, wave, share) {
   const e = waveEase(morphT, L, wave, share);
   return rPap * (1 - e) + rMort * e;
+}
+
+// The wave front's fade in as it leaves the centre, a share of the wave.
+export const FRONT_IN = 0.06;
+
+/**
+ * Where the wave's front is drawn, as a share of the rim's distance: the
+ * leading edge of the band in which sizes change (edge2WaveProgress), so a
+ * sphere starts to change only once the front has passed it. 0 with no wave.
+ */
+export function waveFrontShare(wave) {
+  return wave >= 0 ? wave * (1 + EDGE2.WAVE_WIDTH) : 0;
+}
+
+/**
+ * The front's opacity, 0..1 of its full value: 0 with no wave and at wave 0,
+ * fading in over FRONT_IN, whole while inside the rim, fading out as it runs
+ * on past the rim (share 1 to 1 + WAVE_WIDTH, the end of the wave).
+ */
+export function waveFrontAlpha(wave) {
+  if (!(wave > 0)) return 0;
+  const s = waveFrontShare(wave);
+  const inA = wave < FRONT_IN ? wave / FRONT_IN : 1;
+  const outA = s <= 1 ? 1 : Math.max(0, (1 + EDGE2.WAVE_WIDTH - s) / EDGE2.WAVE_WIDTH);
+  return Math.min(inA, outA);
 }
