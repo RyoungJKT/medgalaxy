@@ -71,10 +71,10 @@
 //   m  frames (a report): the mean frame time over the v2 play of b next to
 //      version 1's over its play in l
 //   n  the look back: held at the end of its hold (T.pull0 less 0.05 s, after
-//      its turn and its push in), the centre of every stop's sphere and of at
-//      least 90 percent of the spheres with a deaths size (lookState
-//      hasSphere) is in front of the camera and inside the frame, between
-//      the bars
+//      its turn and its push in), the centre of every stop's sphere and of
+//      every sphere with a deaths size (lookState hasSphere) is in front of
+//      the camera and inside the frame's sides, under the top bar and above
+//      the caption block's top
 //
 // --inject FILE adds FILE's script to the page before it loads (to break the
 // page by hand and see a check fail; never needed for a normal run).
@@ -786,7 +786,8 @@ async function radiiCheck(page) {
 }
 
 // ── n: the look back ──
-const LOOK_SHARE = 0.9;
+// Every sphere with a deaths size inside the frame's sides, under the top bar
+// and above the caption block's top (the plan limits the push in so).
 async function lookCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
@@ -809,7 +810,11 @@ async function lookCheck(page) {
     const bars = window.__v2bars().bars;
     let top = 0, bot = innerHeight;
     for (const b of bars) { if (b.edge === 'top') top = Math.max(top, b.vis.b); else bot = Math.min(bot, b.vis.t); }
-    return { pts, top, bot, W: innerWidth, H: innerHeight, bars: bars.length, wave: sc.cine.wave };
+    // The caption block's top, when the caption is up.
+    const cap = window.__v2caption();
+    const capTop = cap.on && cap.box ? cap.box.t : null;
+    if (capTop != null) bot = Math.min(bot, capTop);
+    return { pts, top, bot, capTop, W: innerWidth, H: innerHeight, bars: bars.length, wave: sc.cine.wave };
   });
   const inside = (p) => p.front && p.x >= 0 && p.x <= s.W && p.y >= s.top && p.y <= s.bot;
   const bad = [];
@@ -818,11 +823,13 @@ async function lookCheck(page) {
   const withSphere = ve.deathSphere.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
   const inCount = withSphere.filter((i) => inside(s.pts[i])).length;
   const share = withSphere.length ? inCount / withSphere.length : 1;
-  if (share < LOOK_SHARE) bad.push(`${inCount} of ${withSphere.length} spheres with a deaths size inside (${(share * 100).toFixed(1)} percent)`);
+  const outside = withSphere.filter((i) => !inside(s.pts[i]));
+  if (outside.length) bad.push(`${outside.length} of ${withSphere.length} spheres with a deaths size outside: ${outside.slice(0, 6).map((i) => `${ve.names[i]} at ${Math.round(s.pts[i].x)},${Math.round(s.pts[i].y)}`).join(', ')}`);
+  if (s.capTop == null) bad.push('no caption on screen to measure against');
   if (s.bars < 2) bad.push(`${s.bars} bars on screen`);
   await key(page, 'Escape');
-  check('n', `the look back: at the end of its hold the four stops and ${LOOK_SHARE * 100} percent of the deaths spheres inside the frame, between the bars`, !bad.length,
-    `${bad.join('; ') || 'ok'}; at ${f2(t)} s (wave ${f2(s.wave)}): ${inCount} of ${withSphere.length} deaths spheres inside (${(share * 100).toFixed(1)} percent); stops ${ve.stops.length - outStops.length} of ${ve.stops.length}; band ${Math.round(s.top)} to ${Math.round(s.bot)} of ${s.H}`);
+  check('n', 'the look back: at the end of its hold the four stops and every deaths sphere inside the frame\'s sides, under the top bar and above the caption block', !bad.length,
+    `${bad.join('; ') || 'ok'}; at ${f2(t)} s (wave ${f2(s.wave)}): ${inCount} of ${withSphere.length} deaths spheres inside (${(share * 100).toFixed(1)} percent); stops ${ve.stops.length - outStops.length} of ${ve.stops.length}; band ${Math.round(s.top)} to ${Math.round(s.bot)} of ${s.H} (caption top ${s.capTop == null ? 'none' : Math.round(s.capTop)})`);
 }
 
 // ── i: exits ──

@@ -10,6 +10,7 @@ import { useAttentionColors } from './AttentionMap';
 import { igniteWeights } from '../utils/igniteWeights';
 import { lagFactor, springStepInto, DUR, AMBIENT } from '../utils/motion';
 import { liveWave, waveEase, waveShares } from '../utils/cineMap';
+import { waveHandoffStep, waveHandoffEase } from '../utils/edgeStory2';
 import { ASM, fogRangeAt } from '../utils/assembly';
 import { STAGE } from '../utils/stage';
 import { bakeCraterMap } from '../utils/craterMap';
@@ -139,6 +140,14 @@ export function computeLagFactors(diseases) {
 // `wave` (0..1, "Fly to the edge v2"'s deaths wave, -1 none, the default)
 // and the sphere's `share` of the rim's distance, its progress is the wave's
 // instead (cineMap.waveEase): the one rule the frame loop below uses too.
+// A sphere's papers to deaths progress as the frame loop draws it: the wave's
+// or the lagged morph's (waveEase), and after a claim that ended a wave, the
+// ease held from the last wave frame (`held`) let go of at weight `w`
+// (edgeStory2.waveHandoffStep). `w` 0 is waveEase exactly.
+export function sphereEase(morphT, L, wave, share, held, w) {
+  return waveHandoffEase(waveEase(morphT, L, wave, share), held, w);
+}
+
 export function morphRadiusAt(disease, morphT, L, wave = -1, share = 0) {
   const ease = waveEase(morphT, L, wave, share);
   return nR(disease.papers) * (1 - ease) + nRM(disease.mortality) * ease;
@@ -228,6 +237,9 @@ export default function DiseaseNodes() {
   // Each sphere's resting distance from the centre over the rim's: where the
   // v2 deaths wave reaches it (cineMap.waveShares).
   const shares = useMemo(() => waveShares(catPos), [catPos]);
+  // The wave's hand-off after a claim (edgeStory2.waveHandoffStep): the
+  // eases drawn on the last wave frame, and the weight they still have.
+  const handoff = useMemo(() => ({ live: false, k: 0, w: 0, hold: new Float64Array(diseases.length) }), [diseases]);
   // prefers-reduced-motion, read once on mount: the micro-breathe is ambient
   // motion with no informational content, which is exactly what that preference
   // asks to be spared.
@@ -276,10 +288,14 @@ export default function DiseaseNodes() {
       const tm = sceneRefs.tm;
       if (tm && tm.active && tm.radiusAt) return tm.radiusAt(i);
       const wave = shares.length === diseases.length ? liveWave(sceneRefs.cine) : -1;
+      if (wave < 0 && handoff.w > 0) {
+        const e = sphereEase(morphRef.current, L, -1, 0, handoff.hold[i], handoff.w);
+        return nR(diseases[i].papers) * (1 - e) + nRM(diseases[i].mortality) * e;
+      }
       return morphRadiusAt(diseases[i], morphRef.current, L, wave, wave >= 0 ? shares[i] : 0);
     };
     return () => { sceneRefs.nodeRadius = null; };
-  }, [diseases, lag, shares]);
+  }, [diseases, lag, shares, handoff]);
 
   // ADDENDUM 1 section 4 item 4: the resting galaxy micro-breathe rides the
   // same aPhase the shaders do, so the geometry's own attribute is built here
@@ -604,6 +620,12 @@ export default function DiseaseNodes() {
     // is the wave's at its distance (cineMap.waveEase); -1 otherwise, and then
     // waveEase is staggeredEase exactly.
     const wave = shares.length === count ? liveWave(sceneRefs.cine) : -1;
+    // A claim that ended the wave: the sizes let go of the wave's picture
+    // over a short hand-off instead of jumping (edgeStory2.waveHandoffStep).
+    const cineOn = !!(sceneRefs.cine && sceneRefs.cine.on);
+    const handW = handoff.hold.length === count ? waveHandoffStep(handoff, wave, cineOn, dt) : 0;
+    handoff.w = handW;
+    const hold = handoff.hold;
 
     const hoverIdx = store.hoveredNode ? store.hoveredNode.index : -1;
     const flightAttr = mesh.geometry.getAttribute('aFlight');
@@ -694,8 +716,11 @@ export default function DiseaseNodes() {
       }
       // The morph, evaluated here rather than through morphRadiusAt so the
       // eased progress `e` is kept: the same waveEase and the same blend, so
-      // `r` is exactly morphRadiusAt(diseases[i], morphT, lag[i], wave, shares[i]).
-      const e = waveEase(morphT, lag ? lag[i] : 1, wave, shares[i]);
+      // `r` is exactly morphRadiusAt(diseases[i], morphT, lag[i], wave, shares[i])
+      // (and after a claim in the wave, the hand-off's held ease let go of).
+      // (sphereEase's sum, written out: the wave rule, then the hand-off.)
+      const e = waveHandoffEase(waveEase(morphT, lag ? lag[i] : 1, wave, shares[i]), hold[i], handW);
+      if (wave >= 0) hold[i] = e;
       const rMorph = rPap[i] * (1 - e) + rMort[i] * e;
       const r = tm && tm.active ? tm.radiusAt(i) : rMorph;
       // Deaths progress and ring follow the field fade rather than cutting:

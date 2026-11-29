@@ -30,6 +30,16 @@ export function labelTopLimit(storyMode, uiRevealed) {
   return uiRevealed ? HEADER_ZONE : PRE_HEADER_ZONE;
 }
 
+// The tangent of half the drawn camera's field of view, which a name's offset
+// from its sphere is measured in. The camera's own fov (v2 widens it in its
+// flights); 60 degrees, the scene's, when there is none. Written as
+// (fov / 60) * (PI / 6) so a camera at 60 gives Math.tan(Math.PI / 6) exactly,
+// the value used before.
+export function tanHalfFovOf(camera) {
+  const fov = camera && typeof camera.fov === 'number' && camera.fov > 0 ? camera.fov : 60;
+  return Math.tan((fov / 60) * (Math.PI / 6));
+}
+
 // The radius a two-line name sits above: the sphere as drawn this frame, or
 // its papers ring when the ring is drawn and is the larger (plan 6, round 2).
 // `ring`, `show` and `dim` are the node frame's values (row 1); the ring is
@@ -469,7 +479,7 @@ export default function NodeLabels() {
       const nodeOff = sceneRefs.nodeOffset;
       const offOk = !!(nodeOff && nodeOff.length >= n * 3);
 
-      const tanHalfFov = Math.tan(Math.PI / 6); // fov=60 → half=30°
+      const tanHalfFov = tanHalfFovOf(camera);
 
       // The font each label will actually be written at (pass 2 below), needed
       // here because a label's width, and therefore whether it collides, is
@@ -696,7 +706,7 @@ export default function NodeLabels() {
       const sp = liveOn ? story.spark : null;
       const nodeOff = sceneRefs.nodeOffset;
       const offOk = !!(nodeOff && nodeOff.length >= n * 3);
-      const tanHalfFov = Math.tan(Math.PI / 6);
+      const tanHalfFov = tanHalfFovOf(camera);
       const topLimit = labelTopLimit(true, storeState.uiRevealed);
       const k = mob ? 'mob' : 'desk';
       const subject = sl.subject != null && sl.subject >= 0 && sl.subject < n ? sl.subject : -1;

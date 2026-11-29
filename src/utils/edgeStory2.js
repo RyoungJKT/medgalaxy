@@ -411,16 +411,18 @@ export function edge2WaveProgress(wave, share) {
  * grade's own factor in the engine's release). A wave in progress eases to
  * the visitor's own sizes (`base` 0: the front back to 0; 1: on to 1); the
  * counter eases back to rank 1 with its papers read from the data at the
- * rank it shows; the shockwave's disease and the story clock hold until the
- * settle puts everything at rest. No allocation.
+ * rank it shows; the shockwave's disease holds and its ring runs on out to
+ * its end (shockK to 1, where it has faded), never back onto the sphere; the
+ * story clock runs on by `since` (seconds since the release began), so the
+ * streaks keep moving while they fade. No allocation.
  */
-export function edge2Release(from, out, k, base, data) {
+export function edge2Release(from, out, k, base, data, since = 0) {
   const keep = 1 - k;
-  out.t = from.t;
+  out.t = from.t + since;
   out.warp = from.warp * keep; out.roll = from.roll * keep; out.fovAdd = from.fovAdd * keep;
   out.push = from.push * keep; out.bars = from.bars * keep; out.hud = from.hud * keep;
   out.land = from.land * keep; out.rings = from.rings * keep; out.route = from.route * keep;
-  out.shockI = from.shockI; out.shockK = from.shockK * keep;
+  out.shockI = from.shockI; out.shockK = from.shockK + (1 - from.shockK) * k;
   out.rank = from.rank + (1 - from.rank) * k;
   out.ringRank = from.ringRank * keep;
   const ri = Math.round(out.rank) - 1;
@@ -428,6 +430,32 @@ export function edge2Release(from, out, k, base, data) {
   out.wave = from.wave < 0 ? -1 : from.wave + ((base > 0 ? 1 : 0) - from.wave) * k;
   out.dip = from.dip * keep; out.mark = from.mark * keep; out.markI = from.markI;
   return out;
+}
+
+/**
+ * The size wave's hand-off after a claim. A claim (a sphere click, a view
+ * change, another story) puts the channels at rest in one frame, wave -1 with
+ * them, and the spheres would jump from the wave's sizes (each its own
+ * progress by its distance) to the plain morph's (one lagged progress for
+ * all), which no single morph value can match. So the drawing side keeps the
+ * eases it drew on the last wave frame (`hold`, one per sphere) and lets go
+ * of them over WAVE_HANDOFF seconds into the live ones. Only when the wave
+ * goes with the channels off: inside a play (the wave's own end, a seek) the
+ * picture stays a function of the clock alone. `h` ({ live, k }) is the
+ * caller's; returns the weight of the held eases this frame (1 on the first
+ * frame after the claim, 0 when there is nothing to hold). No allocation.
+ */
+export const WAVE_HANDOFF = 0.4;
+export function waveHandoffStep(h, wave, on, dt) {
+  if (wave >= 0) { h.live = true; h.k = 0; return 0; }
+  if (h.live) { h.live = false; h.k = on ? 0 : 1; return h.k; }
+  if (h.k > 0) h.k = Math.max(0, h.k - (dt > 0 ? dt : 0) / WAVE_HANDOFF);
+  return smooth01(h.k);
+}
+/** A sphere's ease under the hand-off: its live ease `e` and held ease `held` at weight `w`. */
+export function waveHandoffEase(e, held, w) {
+  if (!(w > 0)) return e;
+  return w >= 1 ? held : e + (held - e) * w;
 }
 
 // Both at rest: the channels (every field, `on` false) and no play data.

@@ -22,6 +22,7 @@ import {
   REDUCED_DIP, shapeChanged,
 } from './OvertureSequence';
 import { isControl } from './StoryEngine';
+import { barHeight } from '../utils/cineHud';
 
 // ─── "One minute": the engine ────────────────────────────────────────────────
 // A prologue that teaches the picture (what a sphere, its size, a red flash
@@ -971,12 +972,31 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
     fill *= 0.98;
   }
   const dist = fillDist(field.R, fill, halfShort);
+  // The slow push in (v2) is as deep as the frame allows: over the whole hold
+  // every sphere's image stays inside the frame's sides, above the caption
+  // band and under the top bar (lookPushFitsSteps). Found once here, a few sphere
+  // boxes per step between yields, never per frame.
+  let push = 0;
+  if (lookPush > 0) {
+    const fit = { pivot: [0, 0, 0], dir, dist, yFrac: band.yFrac, push: 0, arc: 0 };
+    const lim = { aspect: frameAspect, bottom: -0.5 + band.bottom, top: 0.5 - barHeight(fr.height, fr.mob) / fr.height };
+    const hold = T.pull0 - T.lookSeat;
+    if (yield* lookPushFitsSteps(plan, field, fit, lookPush, omega, hold, lim, P)) push = lookPush;
+    else {
+      let lo = 0, hi = lookPush;
+      for (let k = 0; k < LOOK_FIT_STEPS; k++) {
+        const mid = (lo + hi) / 2;
+        if (yield* lookPushFitsSteps(plan, field, fit, mid, omega, hold, lim, P)) lo = mid; else hi = mid;
+      }
+      push = lo;
+    }
+  }
   const look = {
     kind: 'wide', t0: T.lookSeat, t1: T.pull0, omega, R: field.R, halfShort, f0: fill, f1: fill,
     h: { pivot: [0, 0, 0], dir, dist, yFrac: band.yFrac, push: 0, arc: 0 },
     // The slow push in over the hold (v2): the camera this share closer to
     // the map's centre at its end, eased in and out.
-    lookPush,
+    lookPush: push,
   };
   const lp = holdPose({ ...look.h }, 0, mkPose());
   const near = nearField(field, prev >= 0 && closeIsNear(field, prev, portrait) ? [prev] : [], portrait);
@@ -985,7 +1005,7 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
   leg.fa = prev; leg.fb = -1;
   plan.segs.push(leg, look);
   plan.clearance.look = way.clearance;
-  plan.look = { pos: lp.pos, target: lp.target, dist, fill, omega, band };
+  plan.look = { pos: lp.pos, target: lp.target, dist, fill, omega, band, push };
   plan.held.push({ t: T.lookSeat, pos: lp.pos, target: lp.target, fi: -1 });
 
   // Home.
@@ -998,6 +1018,34 @@ export function* edgePlanSteps({ from, fromTarget = [0, 0, 0], turn0 = 0, field,
 }
 export function edgePlan(o) {
   return drainSteps(edgePlanSteps(o));
+}
+
+// The look back's push in, tested at LOOK_FIT_SAMPLES times over its hold
+// (the push eased as minutePose eases it, the turn with it): true when every
+// sphere, at its largest size (field.spheres[i].r), is inside `lim` ({ aspect,
+// bottom, top }, screen units of the frame's height, 0 at its centre). `h` and
+// `P` are scratch, reused. As steps: it yields `plan` after each sample time
+// (one pass over the spheres), so the plan's slices stay short.
+const LOOK_FIT_SAMPLES = 16;
+const LOOK_FIT_STEPS = 10;
+const LOOK_FIT_MARGIN = 0.003;
+function* lookPushFitsSteps(plan, field, h, push, omega, hold, lim, P) {
+  // A little inside the limits, for the times between the samples.
+  const m = LOOK_FIT_MARGIN;
+  const half = lim.aspect / 2 - m;
+  for (let j = 1; j <= LOOK_FIT_SAMPLES; j++) {
+    const s = j / LOOK_FIT_SAMPLES;
+    h.push = push * easeHermite(s, 0, 0);
+    h.arc = -omega * hold * s;
+    holdPose(h, 1, P);
+    for (let i = 0; i < field.spheres.length; i++) {
+      const sp = field.spheres[i];
+      const b = screenBox(P.pos, P.target, sp.pos, sp.r, lim.aspect).box;
+      if (!b || b.x[0] < -half || b.x[1] > half || b.y[0] < lim.bottom + m || b.y[1] > lim.top - m) return false;
+    }
+    yield plan;
+  }
+  return true;
 }
 
 // Reduced motion for a plan that lists its held frames (plan.held, { t, pos,
@@ -1297,6 +1345,9 @@ export function createMinuteEngine(env = {}) {
     hasPrev: false,
     fx: { desat: 0, morph: null, glowSuppress: 0, ember: 1 },
     blend: null,
+    // v2's bank and wider view carried from a glide home into a new run
+    // pressed during it (c0: when, -Infinity none).
+    carry: { c0: -Infinity, roll: 0, fovAdd: 0 },
     rel: null,
     hArmed: false,
     tallyNext: -Infinity,
@@ -1918,7 +1969,7 @@ export function createMinuteEngine(env = {}) {
         story.lit[i] = r.snap.lit[i] * keep;
       }
       story.litGain = 1 + (rel.litGain - 1) * keep;
-      if (rel.cine) edge2Release(rel.cine, sceneRefs.cine, k, r.base, sceneRefs.cineData);
+      if (rel.cine) edge2Release(rel.cine, sceneRefs.cine, k, r.base, sceneRefs.cineData, tau);
     } else if (story.on) {
       settleMinute();
       sceneRefs.minuteLive = false;
@@ -1992,13 +2043,14 @@ export function createMinuteEngine(env = {}) {
   // A blend from where the camera and the grade are now into the plan at the
   // new clock (a jump to the next act, a rebuilt plan), over JUMP_BLEND.
   // One reused object.
-  const blendObj = { c0: 0, from: mkPose(), fx: { desat: 0, glowSuppress: 0, ember: 1, morph: null }, off: mkPose(), first: true, roll: 0, fovAdd: 0 };
+  const blendObj = { c0: 0, from: mkPose(), fx: { desat: 0, glowSuppress: 0, ember: 1, morph: null }, off: mkPose(), first: true, roll: 0, fovAdd: 0, wave: -1 };
   function startBlend(clock) {
     const b = blendObj;
     b.c0 = clock;
     copyPose(b.from, r.pose);
     b.fx.desat = r.fx.desat; b.fx.glowSuppress = r.fx.glowSuppress; b.fx.ember = r.fx.ember; b.fx.morph = r.fx.morph;
     b.roll = sceneRefs.cine.roll; b.fovAdd = sceneRefs.cine.fovAdd;
+    b.wave = sceneRefs.cine.on ? sceneRefs.cine.wave : -1;
     b.first = true;
     r.blend = b;
   }
@@ -2123,14 +2175,23 @@ export function createMinuteEngine(env = {}) {
       const st = useStore.getState();
       if (minuteBlocked(st) || st.selectedNode != null) { claim(); return; }
       if (!m.active) { stepRelease(clock); return; }
-      // Pressed again during the glide: start over from here.
+      // Pressed again during the glide: start over from here. v2's bank and
+      // wider view as the glide has them are carried into the new run's first
+      // blend (carry, below), so the camera eases instead of snapping.
+      const cc = sceneRefs.cine;
+      const carry = cc.on && !reduced() && (cc.roll !== 0 || cc.fovAdd !== 0);
+      r.carry.roll = carry ? cc.roll : 0;
+      r.carry.fovAdd = carry ? cc.fovAdd : 0;
       settleMinute();
       r.mode = 'idle';
+      begin(clock);
+      r.carry.c0 = carry ? clock : -Infinity;
     }
 
     if (r.mode === 'idle') {
       if (!m.active) return;
       begin(clock);
+      r.carry.c0 = -Infinity;
     }
 
     // ── run ──
@@ -2228,15 +2289,37 @@ export function createMinuteEngine(env = {}) {
         o.desat += (b.fx.desat - o.desat) * w;
         o.glowSuppress += (b.fx.glowSuppress - o.glowSuppress) * w;
         o.ember += (b.fx.ember - o.ember) * w;
-        if (o.morph != null && b.fx.morph != null) o.morph += (b.fx.morph - o.morph) * w;
+        if (o.morph != null && b.fx.morph != null && !(b.wave >= 0)) o.morph += (b.fx.morph - o.morph) * w;
       }
     }
     writeFx(o);
     S.channels(t);
-    // v2: a jump blends the bank and the wider view as it blends the grade.
+    // v2: a jump blends the bank and the wider view as it blends the grade,
+    // and the size wave's front when it runs at both ends. The front's blend
+    // ends by the time the wave does (unmorph0, where the plain morph takes
+    // the sizes on from 1), so the hand from the wave to the morph is the
+    // play's own; while it runs the morph is not blended (the wave draws).
     if (b && w > 0 && !reduced() && sceneRefs.cine.on) {
-      sceneRefs.cine.roll += (b.roll - sceneRefs.cine.roll) * w;
-      sceneRefs.cine.fovAdd += (b.fovAdd - sceneRefs.cine.fovAdd) * w;
+      const c = sceneRefs.cine;
+      c.roll += (b.roll - c.roll) * w;
+      c.fovAdd += (b.fovAdd - c.fovAdd) * w;
+    }
+    if (b && b.wave >= 0 && !reduced() && sceneRefs.cine.on && sceneRefs.cine.wave >= 0) {
+      const c = sceneRefs.cine;
+      const tau = clock - b.c0;
+      const d = Math.min(MINUTE_CAM.JUMP_BLEND, RT.edge.unmorph0 - (t - tau));
+      const ww = d > 0 ? 1 - sramp(tau, 0, d) : 0;
+      if (ww > 0) c.wave += (b.wave - c.wave) * ww;
+    }
+    // A second press during the glide home: the bank and the wider view the
+    // glide had, eased into the new run's over JUMP_BLEND.
+    if (r.carry.c0 > -Infinity && sceneRefs.cine.on) {
+      const wc = 1 - sramp(clock - r.carry.c0, 0, MINUTE_CAM.JUMP_BLEND);
+      const c = sceneRefs.cine;
+      if (wc > 0) {
+        c.roll += (r.carry.roll - c.roll) * wc;
+        c.fovAdd += (r.carry.fovAdd - c.fovAdd) * wc;
+      } else r.carry.c0 = -Infinity;
     }
 
     // ── Camera ──

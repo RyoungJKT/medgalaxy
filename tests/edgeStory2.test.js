@@ -7,7 +7,9 @@ import { sceneRefs } from '../src/sceneRefs';
 import { edgeStops, edgeRanking, edgeTimeline } from '../src/utils/edgeStory';
 import {
   EDGE2, EDGE2_WORDS, edge2Timeline, edge2Fx, CINE_REST, edge2Cine, edge2Data, edge2WaveProgress, settleCine, restInto,
+  edge2Release, waveHandoffStep, waveHandoffEase, WAVE_HANDOFF,
 } from '../src/utils/edgeStory2';
+import { shockAlpha, shockRadius, streakTravel } from '../src/utils/cineFlight';
 import { PROLOGUE } from '../src/utils/minuteStory';
 import { readMs } from '../src/utils/storyTiming';
 import { plainName, plainSource } from '../src/content/plainWords';
@@ -355,6 +357,80 @@ describe('the v2 wave', () => {
         prev = p;
       }
     }
+  });
+});
+
+describe('the v2 release', () => {
+  it('the arrival ring runs out and fades on a glide home: never brighter than at the release, at its last value at the end', () => {
+    const tShock = T.seats[1] + 0.3 * EDGE2.SHOCK;
+    const from = { ...edge2Cine(tShock, {}, T, data, false) };
+    expect(from.shockK).toBeCloseTo(0.3, 9);
+    const a0 = shockAlpha(from.shockK);
+    const out = {};
+    let prevR = -Infinity;
+    for (let j = 0; j <= 100; j++) {
+      edge2Release(from, out, j / 100, 0, data);
+      expect(out.shockI).toBe(from.shockI);
+      expect(shockAlpha(out.shockK)).toBeLessThanOrEqual(a0 + 1e-12);
+      // And the ring runs on outward, never back onto the sphere.
+      const R = shockRadius(out.shockK, 1);
+      expect(R).toBeGreaterThanOrEqual(prevR - 1e-12);
+      prevR = R;
+    }
+    edge2Release(from, out, 1, 0, data);
+    expect(out.shockK).toBe(1);
+    expect(shockAlpha(out.shockK)).toBe(shockAlpha(1));
+  });
+
+  it('the story clock runs on through the release by the time since it began, so the streaks keep moving as they fade', () => {
+    const tFly = (T.legs[1] + T.seats[1]) / 2;
+    const from = { ...edge2Cine(tFly, {}, T, data, false) };
+    expect(from.warp).toBeGreaterThan(0);
+    const out = {};
+    edge2Release(from, out, 0, 0, data);
+    expect(out.t).toBe(from.t);
+    edge2Release(from, out, 0.4, 0, data, 0.5);
+    expect(out.t).toBeCloseTo(tFly + 0.5, 12);
+    expect(streakTravel(out.t)).not.toBe(streakTravel(from.t));
+    edge2Release(from, out, 1, 0, data, 1.2);
+    expect(out.t).toBeCloseTo(tFly + 1.2, 12);
+  });
+});
+
+describe('the wave hand-off after a claim', () => {
+  it('holds the eases drawn on the last wave frame, then lets go over WAVE_HANDOFF', () => {
+    const h = { live: false, k: 0 };
+    // The wave runs (cine on): no hold.
+    expect(waveHandoffStep(h, 0.4, true, 1 / 60)).toBe(0);
+    expect(waveHandoffStep(h, 0.5, true, 1 / 60)).toBe(0);
+    // A claim: the wave gone with the channels off. The first frame is the held picture.
+    expect(waveHandoffStep(h, -1, false, 1 / 60)).toBe(1);
+    let prev = 1;
+    let frames = 0;
+    for (;;) {
+      const w = waveHandoffStep(h, -1, false, 1 / 60);
+      expect(w).toBeLessThanOrEqual(prev);
+      // Each frame lets go of at most a small step.
+      expect(prev - w).toBeLessThan(0.1);
+      prev = w;
+      frames++;
+      if (w === 0) break;
+      expect(frames).toBeLessThan(600);
+    }
+    expect(frames / 60).toBeCloseTo(WAVE_HANDOFF, 1);
+  });
+
+  it('the wave\'s own end inside a play (the channels on) holds nothing, so a held clock shows what a playing one does', () => {
+    const h = { live: false, k: 0 };
+    waveHandoffStep(h, 1, true, 1 / 60);
+    expect(waveHandoffStep(h, -1, true, 1 / 60)).toBe(0);
+    expect(waveHandoffStep(h, -1, false, 1 / 60)).toBe(0);
+  });
+
+  it('waveHandoffEase blends the held ease into the live one', () => {
+    expect(waveHandoffEase(0.3, 0.9, 0)).toBe(0.3);
+    expect(waveHandoffEase(0.3, 0.9, 1)).toBe(0.9);
+    expect(waveHandoffEase(0.3, 0.9, 0.5)).toBeCloseTo(0.6, 12);
   });
 });
 

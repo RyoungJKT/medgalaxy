@@ -70,7 +70,7 @@ One object, `sceneRefs.cine`, is written every frame of a version 2 play, each f
 | Field | Rest | Meaning |
 |---|---|---|
 | `on` | false | true from a play's begin until everything is back at rest |
-| `t` | 0 | the story clock in seconds |
+| `t` | 0 | the story clock in seconds; during the glide home after a release it runs on by the time since the release, so the streaks keep moving while they fade |
 | `warp` | 0 | 0..1 star streak strength, flights only |
 | `roll` | 0 | radians, camera bank about its view axis, flights only |
 | `fovAdd` | 0 | degrees added to the resting field of view, flights only |
@@ -83,15 +83,19 @@ One object, `sceneRefs.cine`, is written every frame of a version 2 play, each f
 | `rings` | 0 | 0..1 orbit rings opacity |
 | `ringRank` | 0 | rings of rank up to this are lit |
 | `shockI` | -1 | disease index whose arrival shockwave plays |
-| `shockK` | 0 | 0..1 that shockwave's progress |
+| `shockK` | 0 | 0..1 that shockwave's progress; a release runs it on to 1 (the ring runs out and fades), never back |
 | `route` | 0 | 0..1 how much of the route line is drawn |
-| `wave` | -1 | -1 no wave; 0..1 the deaths wave front as a share of the rim's distance from the centre |
+| `wave` | -1 | -1 no wave; 0..1 the wave's progress, linear from `morph0` to `morph1`. The front is drawn at `wave * (1 + WAVE_WIDTH)` of the rim's distance from the centre (`waveFrontShare`), and a sphere at share `s` of that distance has progress `smooth01((wave * (1 + WAVE_WIDTH) - s) / WAVE_WIDTH)` (`edge2WaveProgress`), so wave 1 has every sphere in its deaths size |
 
-`sceneRefs.cineData` holds what does not change during a play: `{ stops, n, rankOrder, ringRanks, ringTimes, T }`. It is null at rest.
+`sceneRefs.cineData` holds what does not change during a play: `{ stops, n, rankOrder, ringRanks, ringTimes, T, papersByRank, hero }` (`edge2Data`): `papersByRank[k]` the research papers of the disease at rank k + 1, which the counter's `papers` reads; `hero` the opening's named disease, -1 for version 2. It is null at rest.
 
 ## Exits and rest
 
-Every exit version 1 has (the end, Escape or "skip story", Space past the last act, a hand on the camera, something else taking the scene, unmount) leaves `sceneRefs.cine` at rest, `sceneRefs.cineData` null, the camera's field of view at its resting value and the camera's bank at zero. During the glide home after Escape the channels ease out with the grade.
+Every exit version 1 has (the end, Escape or "skip story", Space past the last act, a hand on the camera, something else taking the scene, unmount) leaves `sceneRefs.cine` at rest, `sceneRefs.cineData` null, the camera's field of view at its resting value and the camera's bank at zero. During the glide home after Escape the channels ease out with the grade (`edge2Release`): each from its value at the release, the arrival ring running on out, the story clock running on, the wave easing to the visitor's own sizes.
+
+A claim (a sphere click, a view change, another story) puts the channels at rest in one frame. If it comes during the size wave, the spheres let go of the wave's sizes over 0.4 s into the plain morph's instead of jumping (`waveHandoffStep`, drawn in `DiseaseNodes.jsx`); inside a play this never applies, so a held clock shows what a playing one does. Space during the wave blends the wave's front into the next act's, done by the time the sizes start back. A second press of the story's button during its own glide home carries the bank and the widened view into the new run and eases them out over the jump blend.
+
+The look back's slow push in (`LOOK_PUSH`, 0.18) is as deep as the frame allows: the plan finds the largest push up to it for which every sphere, at its largest size, stays inside the frame's sides, under the top bar and above the caption block over the whole hold (about 0.08 to 0.12 on the frames the checks play).
 
 ## Reduced motion and phone
 
