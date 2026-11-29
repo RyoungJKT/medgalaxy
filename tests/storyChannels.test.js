@@ -246,7 +246,7 @@ describe('scene loop guards', () => {
 });
 
 describe('bloom gate: the story wakes it only through litMax', () => {
-  const quiet = () => ({ supernovaPhase: 'idle', storyActive: false, selectedNode: null, activeMode: 'explore', roulettePhase: 'idle', spotlightActive: false });
+  const quiet = () => ({ supernovaPhase: 'idle', storyActive: false, selectedNode: null, activeMode: 'explore', spotlightActive: false });
   it('litMax above 0.001 wakes bloom', () => {
     expect(bloomWanted(quiet(), { ignite: 0, litMax: 0.0011 })).toBe(true);
     expect(bloomWanted(quiet(), { ignite: 0, litMax: 1 })).toBe(true);

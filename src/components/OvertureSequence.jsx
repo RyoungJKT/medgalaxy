@@ -806,10 +806,10 @@ function writeFx(o) {
 }
 
 // Something other than the tail has claimed the camera: a fly target, a tween
-// of its own, the Time Machine, a selection, the roulette or the supernova.
+// of its own, the Time Machine, a selection or the supernova.
 function cameraClaimed(store, tail) {
   if (store.flyTarget !== tail.fly) return true;
-  if (store.tmPhase !== 'idle' || store.selectedNode != null || store.roulettePhase !== 'idle') return true;
+  if (store.tmPhase !== 'idle' || store.selectedNode != null) return true;
   if (store.supernovaPhase !== 'idle' && store.supernovaPhase !== 'complete') return true;
   const cam = sceneRefs.camera, ctl = sceneRefs.controls;
   // cameraPose kills every camera tween each frame the tail writes, so a tween

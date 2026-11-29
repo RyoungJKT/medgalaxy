@@ -189,8 +189,8 @@ function dropStory() {
   if (leaving) useStore.setState({ storyStep: 0, storyVisible: true });
 }
 
-// Something else takes the scene (the Time Machine, the roulette, the film,
-// a supernova) or the visitor picks a disease or presses a view mode while a
+// Something else takes the scene (the Time Machine, the film, a supernova)
+// or the visitor picks a disease or presses a view mode while a
 // story plays or leaves: the story ends now. Its timers stop (the leave timer
 // too, so it cannot write the row under the next owner), its caption,
 // provenance and sizing clear, its subject is no longer selected, and the

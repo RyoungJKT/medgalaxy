@@ -704,8 +704,6 @@ describe('the engine', () => {
       () => { useStore.getState().stopTimeMachine(); useStore.setState({ _tmSnapshot: null, tmPhase: 'idle' }); }],
     ['a story chip', () => useStore.getState().setStoryActive('killers'), (st) => st.storyVisible,
       () => useStore.setState({ storyActive: null, storyCaption: '', storyStep: 0 })],
-    ['the roulette', () => useStore.getState().startRoulette(), (st) => st._rouletteSnapshot.storyVisible,
-      () => useStore.getState().stopRoulette()],
     ['the spotlight', () => useStore.getState().setSpotlightActive(true), (st) => st.storyVisible,
       () => useStore.getState().setSpotlightActive(false)],
     ['a view mode', () => useStore.getState().setActiveMode('explode'), (st) => st.storyVisible,
@@ -731,12 +729,13 @@ describe('the engine', () => {
 
   it('a takeover in the frame between the press and the engine still hands the row back', () => {
     useMinute.getState().start();
-    useStore.getState().startRoulette();
+    useStore.getState().startTimeMachine(true);
     try {
       expect(useMinute.getState().active).toBe(false);
-      expect(useStore.getState()._rouletteSnapshot.storyVisible).toBe(true);
+      expect(useStore.getState()._tmSnapshot.storyVisible).toBe(true);
     } finally {
-      useStore.getState().stopRoulette();
+      useStore.getState().stopTimeMachine();
+      useStore.setState({ _tmSnapshot: null, tmPhase: 'idle' });
     }
     expect(useStore.getState().storyVisible).toBe(true);
   });

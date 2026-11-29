@@ -422,10 +422,6 @@ export default function NodeLabels() {
       const curPos = storeState.curPos;
       const hovIdx = storeState.hoveredNode?.index ?? -1;
       const selIdx = storeState.selectedNode?.index ?? -1;
-      const rPhase = storeState.roulettePhase;
-      const ringNodes = storeState.rouletteRingNodes;
-      const rouletteActive = rPhase !== 'idle';
-      const ringSet = rouletteActive && ringNodes.length > 0 ? new Set(ringNodes) : null;
       const introScales = sceneRefs.introScales;
       if (canvas !== measured) watch(canvas);
       const kids = container.children;
@@ -529,11 +525,6 @@ export default function NodeLabels() {
         // 2026-09-10 plan). Seventy other labels under a supernova reveal read
         // as a debugger, not a film.
         if (storeState.storyActive && i !== selIdx) continue;
-
-        // Hide all labels during spin (motion too fast for labels to read)
-        // Hide non-ring-node labels during other roulette phases
-        if (rPhase === 'spinup') continue;
-        if (ringSet && !ringSet.has(i)) continue;
 
         // Hide very tiny labels when zoomed out. The finale's isolated node is
         // exempt: it is small precisely because it never surged, and the whole

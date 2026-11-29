@@ -13,10 +13,9 @@ export default function IdleDrift() {
 
   useFrame((state, delta) => {
     const store = useStore.getState();
-    const { activeMode, curPos, catPos, diseases, introPhase, roulettePhase,
+    const { activeMode, curPos, catPos, diseases, introPhase,
             overtureActive, selectedNode, storyActive } = store;
     if (activeMode) { blendRef.current = 0; return; }
-    if (roulettePhase !== 'idle') { blendRef.current = 0; return; }
     // The overture owns the field; drift eases back in from zero after it.
     if (overtureActive) { blendRef.current = 0; return; }
     if (introPhase < 5) return;

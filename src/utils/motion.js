@@ -1,6 +1,6 @@
 // The motion constitution (DIRECTION section 4): one shared vocabulary for the
 // opening film, the Time Machine, and every inherited feature (supernova,
-// roulette, spotlight, stories, Attention Map). Nothing outside this file
+// spotlight, stories, Attention Map). Nothing outside this file
 // should invent its own duration/easing constant for a world or instrument
 // motion — import DUR/EASE instead, so a future retiming touches one file.
 //

@@ -1,10 +1,10 @@
-// Who may pick a sphere with the pointer. Nobody while the opening film, the
-// roulette or a self-playing story drives the camera and the caption: a click
+// Who may pick a sphere with the pointer. Nobody while the opening film or a
+// self-playing story drives the camera and the caption: a click
 // there would fly the camera off while the story keeps advancing underneath.
 // Nobody either during the opening story's fade up (introFadeUp): the title
 // click is often followed by a second click or tap in the dark.
 export function pickBlocked(s, m, cine) {
-  return !!s.overtureActive || (s.roulettePhase ?? 'idle') !== 'idle' || !!s.storyActive || introFadeUp(m, cine);
+  return !!s.overtureActive || !!s.storyActive || introFadeUp(m, cine);
 }
 
 // The opening story (kind 'intro') is fading up from the dark the title
@@ -24,8 +24,6 @@ export function introFadeUp(m, cine) {
 // The opening's fade up ignores it the same way.
 export function doubleClickReset(s, m, cine) {
   if (s.overtureActive || s.storyActive || introFadeUp(m, cine)) return;
-  // Cancel roulette if active
-  if (s.roulettePhase !== 'idle') { s.deselect(); s.stopRoulette(); return; }
   // Stop spotlight
   if (s.spotlightActive) { s.setSpotlightActive(false); s.setSpotlightCaption(''); }
   // Close overlays

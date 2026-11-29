@@ -21,12 +21,11 @@ const REST = {
 };
 
 // Anything else that owns the scene: the opening film, the Time Machine, a
-// story, the roulette or a live supernova.
+// story or a live supernova.
 export function minuteBlocked(s) {
   if (s.overtureActive) return true;
   if (s.tmPhase !== 'idle') return true;
   if (s.storyActive) return true;
-  if (s.roulettePhase !== 'idle') return true;
   if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return true;
   return false;
 }

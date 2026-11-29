@@ -41,7 +41,7 @@ describe('the phone card\'s place', () => {
     }
     // Under the header (about 60 px) and the Time Machine's own button (ends 100 px down).
     expect(PHONE_HEAD).toBeGreaterThanOrEqual(104);
-    expect(source).toMatch(/footBusy = \(tmPhase \?\? 'idle'\) !== 'idle' \|\| !!spotlightActive \|\| \(roulettePhase \?\? 'idle'\) !== 'idle'/);
+    expect(source).toMatch(/footBusy = \(tmPhase \?\? 'idle'\) !== 'idle' \|\| !!spotlightActive;/);
   });
 });
 

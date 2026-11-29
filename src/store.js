@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import diseasesData from '../data/diseases.json';
 import connectionsData from '../data/connections.json';
-import { processData, nR, isMob, matchesSearch } from './utils/helpers';
+import { processData, nR, isMob } from './utils/helpers';
 import { computeLayouts } from './utils/layout';
 import { CATS } from './utils/constants';
 import { sceneRefs } from './sceneRefs';
@@ -144,14 +144,6 @@ const useStore = create(
 
     // ── Methodology panel (credibility layer) ──
     methodologyOpen: false,
-
-    // ── Galaxy Roulette (separate from activeMode to avoid conflicts) ──
-    roulettePhase: 'idle', // 'idle' | 'assembling' | 'spinup' | 'reveal'
-    rouletteWinner: null,
-    rouletteEligible: [],
-    rouletteRingNodes: [], // subset actually placed in orbital rings
-    rouletteCaption: '',
-    _rouletteSnapshot: null, // pre-roulette state for clean restore
 
     // ── Supernova Reveal ──
     supernovaPhase: 'idle', // 'idle' | 'prefocus' | 'charge' | 'burst' | 'linkwave' | 'settle' | 'complete'
@@ -348,12 +340,11 @@ const useStore = create(
     },
 
     // Opens the film. Tears down anything that could write the scene while it
-    // plays, in the same shape startRoulette uses for its own takeover.
+    // plays.
     startOverture: () => {
       const s = get();
       if (s.overtureDone || s.overtureActive) return;
       if (s.tmPhase !== 'idle') s.stopTimeMachine();
-      if (s.roulettePhase !== 'idle') s.stopRoulette();
       set({
         overtureActive: true,
         overtureBeat: 0,
@@ -394,59 +385,6 @@ const useStore = create(
       set({ ...settleFilm(), uiRevealed: false, hintsShown: false });
     },
 
-    setRoulettePhase: (v) => set({ roulettePhase: v }),
-    setRouletteWinner: (v) => set({ rouletteWinner: v }),
-    setRouletteCaption: (v) => set({ rouletteCaption: v }),
-
-    startRoulette: () => {
-      const s0 = get();
-      if (s0.overtureActive) return;
-      if (s0.tmPhase !== 'idle') s0.stopTimeMachine();
-      endMinute();
-      const { diseases: ds, activeCats, searchQuery, spotlightActive, storyActive,
-              storyVisible, selectedNode } = get();
-      const sq = searchQuery.toLowerCase();
-      const eligible = [];
-      for (let i = 0; i < ds.length; i++) {
-        if (!activeCats.has(ds[i].category)) continue;
-        if (!matchesSearch(ds[i], sq)) continue;
-        eligible.push(i);
-      }
-      if (eligible.length < 6) return;
-      // A story playing or leaving ends now and hands the row back, so the
-      // snapshot holds the row as home will want it after (review I1).
-      const storyWas = endStory(get, set);
-      // Snapshot pre-roulette state for restore
-      const snapshot = {
-        spotlightActive, storyActive,
-        storyVisible: storyWas ? true : get().storyVisible,
-        selectedNode: storyWas ? null : selectedNode,
-      };
-      set({
-        roulettePhase: 'assembling',
-        rouletteWinner: null,
-        rouletteEligible: eligible,
-        rouletteCaption: '',
-        _rouletteSnapshot: snapshot,
-        spotlightActive: false,
-        spotlightCaption: '',
-        storyVisible: false,
-      });
-    },
-
-    stopRoulette: () => {
-      const snapshot = get()._rouletteSnapshot;
-      set({
-        roulettePhase: 'idle',
-        rouletteWinner: null,
-        rouletteEligible: [],
-        rouletteRingNodes: [],
-        rouletteCaption: '',
-        _rouletteSnapshot: null,
-        storyVisible: snapshot ? snapshot.storyVisible : true,
-      });
-    },
-
     triggerSupernova: (idx, opts) => {
       const s = get();
       if (s.overtureActive) return;
@@ -463,9 +401,6 @@ const useStore = create(
         set({ spotlightActive: false, spotlightCaption: '' });
       }
       if (!keepStory) endStory(get, set);
-      if (s.roulettePhase !== 'idle') {
-        s.stopRoulette();
-      }
 
       // Cache ranked neighbor batches at trigger time
       const { displayEdges, diseases } = s;
@@ -533,14 +468,13 @@ const useStore = create(
     setTmCaption: (v) => set({ tmCaption: v }),
     setTmFocusIdx: (v) => set({ tmFocusIdx: v }),
 
-    // Takes over node radius from the papers/mortality morph, same teardown
-    // shape as startRoulette: refuses while another full-scene takeover (the
-    // overture, roulette, or a live supernova) owns the field, and parks the
-    // engine at the most recent year every time it starts fresh.
+    // Takes over node radius from the papers/mortality morph: refuses while
+    // another full-scene takeover (the overture or a live supernova) owns the
+    // field, and parks the engine at the most recent year every time it starts
+    // fresh.
     startTimeMachine: (auto) => {
       const s = get();
       if (s.overtureActive) return;
-      if (s.roulettePhase !== 'idle') return;
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return;
       endMinute();
       // A story playing or in its leave window ends now: its leave timer can
@@ -573,7 +507,7 @@ const useStore = create(
         }
       }
       // The rail owns bottom center for as long as it is up, so the story chips
-      // stand down (same snapshot/restore shape roulette uses for its takeover),
+      // stand down (their visibility is snapshotted here and restored on exit),
       // and anything else that drives the camera or the caption slot stands down
       // with them.
       set({

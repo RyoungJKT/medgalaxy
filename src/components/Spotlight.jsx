@@ -90,12 +90,11 @@ export default function Spotlight() {
       (s) => s.spotlightActive,
       (active) => {
         const sr = stateRef.current;
-        if (useStore.getState().roulettePhase !== 'idle') return;
 
         if (active) {
-          // Suppression gate lives on the start path only, mirroring
-          // stopRoulette's restore-first shape: if the film opens mid-run, the
-          // deactivation below must still be able to clear the interval.
+          // Suppression gate lives on the start path only: if the film opens
+          // mid-run, the deactivation below must still be able to clear the
+          // interval.
           if (useStore.getState().overtureActive) return;
           const { idMap, diseases } = useStore.getState();
           const list = buildSpotlightList(idMap, diseases);

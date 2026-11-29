@@ -323,7 +323,7 @@ export default function CameraRig({ camDist }) {
   }, []);
 
   useFrame((state, delta) => {
-    const { introPhase, roulettePhase, supernovaPhase, overtureActive, filmStarted, overtureDone } = useStore.getState();
+    const { introPhase, supernovaPhase, overtureActive, filmStarted, overtureDone } = useStore.getState();
     const handover = sceneRefs.handover;
     // "One minute" directs the camera like the film: no breathing, no cursor
     // parallax, no idle turn while its engine writes the pose (its release
@@ -401,8 +401,6 @@ export default function CameraRig({ camDist }) {
         controlsRef.current.autoRotate = false;
       } else if (supernovaPhase !== 'idle' && supernovaPhase !== 'complete') {
         controlsRef.current.autoRotate = false;
-      } else if (roulettePhase === 'reveal') {
-        controlsRef.current.autoRotate = true;
       } else {
         if (!introStarted.current) introStarted.current = true;
         idleFrames.current++;

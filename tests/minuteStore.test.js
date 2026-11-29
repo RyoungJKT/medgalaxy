@@ -9,7 +9,7 @@ const m = () => useMinute.getState();
 
 const IDLE = {
   overtureActive: false, tmPhase: 'idle', storyActive: null,
-  roulettePhase: 'idle', supernovaPhase: 'idle',
+  supernovaPhase: 'idle',
   selectedNode: null, activeMode: null, spotlightActive: false, spotlightCaption: '',
   storyVisible: true,
 };
@@ -30,7 +30,6 @@ describe('useMinute', () => {
     ['the Time Machine is touring', { tmPhase: 'tour' }],
     ['the Time Machine is scrubbing', { tmPhase: 'scrub' }],
     ['a story is playing', { storyActive: 'mismatch' }],
-    ['the roulette is running', { roulettePhase: 'spinup' }],
     ['a supernova is live', { supernovaPhase: 'burst' }],
   ];
   for (const [why, patch] of refusals) {

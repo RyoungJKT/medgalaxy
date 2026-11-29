@@ -33,10 +33,10 @@ export default function SupernovaDust() {
   const opacityRef = useRef(0);
   const diseases = useStore(s => s.diseases);
 
-  // Bottom-decile-of-papers-per-death membership (DIRECTION section 4:
-  // "dust particles tint by the revealed disease's papers-per-death color on
-  // the Attention Map scale, so a roulette landing on an overlooked disease
-  // throws ember-red dust" — the same rule applies to the supernova reveal).
+  // Bottom-decile-of-papers-per-death membership (DIRECTION section 4: the
+  // dust tints by the revealed disease's papers-per-death color on the
+  // Attention Map scale, so a supernova reveal on an overlooked disease
+  // throws ember-red dust).
   const ember = useMemo(() => igniteWeights(diseases).ember, [diseases]);
 
   // Fix (review): the tint string (neglectColor(ppd(...)) or the category

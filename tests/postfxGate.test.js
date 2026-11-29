@@ -4,7 +4,7 @@ import { bloomWanted, dofWanted, createBloomLatch, BLOOM_HOLD, makeRestable, WAR
 // ─── Bloom and depth of field rest when they have nothing to show ───────────
 // Bloom (threshold 1.0) only has pixels to spread in a few moments: the film's
 // ignition, the supernova, a story hero, a selection, the connections mode,
-// the roulette and the spotlight. Depth of field only has something to show
+// and the spotlight. Depth of field only has something to show
 // while its bokeh is above zero. Outside those moments both effects stay in
 // the pass (no recompile) but skip their own rendering.
 
@@ -14,7 +14,6 @@ const quiet = () => ({
   storyActive: null,
   selectedNode: null,
   activeMode: null,
-  roulettePhase: 'idle',
   spotlightActive: false,
   overtureActive: false,
   _overtureSkip: false,
@@ -49,7 +48,6 @@ describe('bloomWanted', () => {
     ['a running story', { storyActive: 'mismatch' }],
     ['a selection', { selectedNode: { index: 3, disease: {} } }],
     ['the connections mode', { activeMode: 'connections' }],
-    ['a roulette phase', { roulettePhase: 'spinup' }],
     ['the spotlight', { spotlightActive: true }],
   ];
   for (const [name, patch] of cases) {

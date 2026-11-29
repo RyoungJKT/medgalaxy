@@ -27,7 +27,7 @@ const TREND = { 1: '#22c55e', '-1': '#ef4444', 0: '#94a3b8' };
 //   in a wide, short window (a phone on its side) at the foot's left, no
 //   wider than PHONE_SIDE_W, clear of the sphere in the middle;
 //   near the top instead while something else has the foot of the screen
-//   (the Time Machine's rail, or the Spotlight's or the Roulette's caption):
+//   (the Time Machine's rail, or the Spotlight's caption):
 //   under the header and under the Time Machine's own button, which ends
 //   100 px down.
 export const PHONE_MAX_W = 420;
@@ -89,7 +89,6 @@ export default function Tooltip() {
   const storyActive = useStore(s => s.storyActive);
   const tmPhase = useStore(s => s.tmPhase);
   const spotlightActive = useStore(s => s.spotlightActive);
-  const roulettePhase = useStore(s => s.roulettePhase);
 
   const mob = isMob();
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
@@ -130,7 +129,7 @@ export default function Tooltip() {
   if (selectedNode && mob) {
     const selDisease = selectedNode.disease;
     const selConnCount = connCounts.get(selectedNode.index) || 0;
-    const footBusy = (tmPhase ?? 'idle') !== 'idle' || !!spotlightActive || (roulettePhase ?? 'idle') !== 'idle';
+    const footBusy = (tmPhase ?? 'idle') !== 'idle' || !!spotlightActive;
 
     return (
       <TooltipBox

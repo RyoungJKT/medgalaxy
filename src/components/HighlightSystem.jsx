@@ -46,10 +46,6 @@ export default function HighlightSystem() {
   const storyView = useStore(s => s.storyView);
   const tmPhase = useStore(s => s.tmPhase);
   const shaderMode = useStore(s => s.shaderMode);
-  const roulettePhase = useStore(s => s.roulettePhase);
-  const rouletteWinner = useStore(s => s.rouletteWinner);
-  const rouletteEligible = useStore(s => s.rouletteEligible);
-  const rouletteRingNodes = useStore(s => s.rouletteRingNodes);
   const supernovaPhase = useStore(s => s.supernovaPhase);
   const supernovaTargetIdx = useStore(s => s.supernovaTargetIdx);
   const supernovaRevealedLinks = useStore(s => s.supernovaRevealedLinks);
@@ -62,7 +58,7 @@ export default function HighlightSystem() {
 
   // Ignite weights only matter on LOW tier (the only place this component
   // drives them), and only need recomputing when the disease list itself
-  // changes — same caching shape RouletteDust/SupernovaDust use for the same
+  // changes — same caching shape SupernovaDust uses for the same
   // function.
   const igniteArr = useMemo(
     () => (TIER === 'LOW' ? igniteWeights(diseases).ignite : null),
@@ -125,9 +121,6 @@ export default function HighlightSystem() {
         ? new Set(supernovaRevealedLinks)
         : null;
 
-      const rouletteActive = roulettePhase !== 'idle';
-      const ringSet = rouletteActive ? new Set(rouletteRingNodes) : null;
-
       // Each sphere's highlight factor, published for the rings and
       // particles (sceneRefs.nodeDim, read through the node frame).
       if (!sceneRefs.nodeDim || sceneRefs.nodeDim.length !== diseases.length) {
@@ -170,22 +163,6 @@ export default function HighlightSystem() {
               _color.multiplyScalar(0.08);
             }
           }
-        } else if (rouletteActive) {
-          // Roulette overrides all other highlight logic
-          if (!ringSet.has(i)) {
-            _color.multiplyScalar(0.02); // aggressively dim non-ring nodes
-            // Shrink non-ring nodes to near-invisible
-            iMesh.getMatrixAt(i, _m4);
-            _m4.decompose(_p, _q, _s);
-            _s.set(0.001, 0.001, 0.001);
-            _m4.compose(_p, _q, _s);
-            iMesh.setMatrixAt(i, _m4);
-          } else if (i === rouletteWinner && roulettePhase === 'reveal') {
-            _color.multiplyScalar(1.6); // strong hero brightness, category color preserved
-          } else {
-            // Ring non-winner: slightly dim to make winner stand out more
-            _color.multiplyScalar(0.55);
-          }
         } else if (tmFocusIdx >= 0) {
           // Time Machine finale: one disease keeps its full color and the other
           // 152 fall to 40 percent. Showing nothing happening is the closing
@@ -226,20 +203,7 @@ export default function HighlightSystem() {
         iMesh.setColorAt(i, _color);
 
         // Shrink filtered-out nodes to near-invisible size
-        // (roulette non-ring shrinking handled above in the roulette block)
-        if (rouletteActive && ringSet.has(i)) {
-          // Ensure ring nodes have proper scale (restore if previously shrunk)
-          iMesh.getMatrixAt(i, _m4);
-          _m4.decompose(_p, _q, _s);
-          const r = nR(d.papers);
-          if (_s.x < 0.01) {
-            _s.set(r, r, r);
-            _m4.compose(_p, _q, _s);
-            iMesh.setMatrixAt(i, _m4);
-          }
-        } else if (rouletteActive) {
-          // Non-ring nodes already shrunk above — skip normal size logic
-        } else if (!neg && !catVis) {
+        if (!neg && !catVis) {
           iMesh.getMatrixAt(i, _m4);
           _m4.decompose(_p, _q, _s);
           _s.set(0.001, 0.001, 0.001);
@@ -288,8 +252,6 @@ export default function HighlightSystem() {
             } else {
               v = 0; // hide edges during prefocus/charge/burst
             }
-          } else if (rouletteActive) {
-            v = 0; // Hide all edges during roulette
           } else if (connMode && connFocusIdx >= 0 && sv && tv) {
             // Hub focused — only show edges connected to the focused node
             const isFocused = e.si === connFocusIdx || e.ti === connFocusIdx;
@@ -329,10 +291,6 @@ export default function HighlightSystem() {
     // A switch between Plasma and Pulse remounts the sphere mesh in its full
     // category colours; repaint so the spheres and sceneRefs.nodeDim agree.
     shaderMode,
-    roulettePhase,
-    rouletteWinner,
-    rouletteEligible,
-    rouletteRingNodes,
     supernovaPhase,
     supernovaTargetIdx,
     supernovaRevealedLinks,

@@ -39,8 +39,6 @@ import { useMinute } from './minuteStore';
 import AdaptiveDpr from './components/AdaptiveDpr';
 import SceneReady from './components/SceneReady';
 import GravityLens from './components/GravityLens';
-import GalaxyRoulette from './components/GalaxyRoulette';
-import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
 import StoryNearCam from './components/StoryNearCam';
 import StoryLift from './components/StoryLift';
@@ -64,7 +62,7 @@ export default function App() {
     // Only left click
     if (e.button !== 0) return;
     const s = useStore.getState();
-    // The film, the roulette or a story owns the camera.
+    // The film or a story owns the camera.
     if (pickBlocked(s, useMinute.getState(), sceneRefs.cine)) return;
     if (s.activeMode === 'connections') {
       s.setConnFocusIdx(-1);
@@ -123,12 +121,6 @@ export default function App() {
       // Cancel supernova
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') {
         s.cancelSupernova();
-        return;
-      }
-      // Cancel roulette (highest priority)
-      if (s.roulettePhase !== 'idle') {
-        if (!s.selectedNode) s.deselect(); // only deselect if no winner selected yet
-        s.stopRoulette();
         return;
       }
       // Exit connections hub view — reset everything at once
@@ -247,8 +239,6 @@ export default function App() {
           <RouteLine />
           <WaveFront />
           <HeroMark />
-          <GalaxyRoulette />
-          <RouletteDust />
           <SupernovaReveal />
           <StoryNearCam />
           <StoryLift />

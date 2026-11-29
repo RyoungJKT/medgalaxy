@@ -25,7 +25,6 @@ export function bloomWanted(s, fx) {
     !!s.storyActive ||
     !!s.selectedNode ||
     s.activeMode === 'connections' ||
-    s.roulettePhase !== 'idle' ||
     !!s.spotlightActive
   );
 }

@@ -1861,8 +1861,8 @@ export function createMinuteEngine(env = {}) {
     stopStore();
   }
 
-  // Something else took the scene (the tour, a story, the roulette, a pick or
-  // a sphere click): everything at rest at once, the camera theirs.
+  // Something else took the scene (the tour, a story, a pick or a sphere
+  // click): everything at rest at once, the camera theirs.
   function claim(why) {
     // Pressed this frame and not begun yet: still hand the story row back.
     if (r.mode === 'idle') { stopStore(); return; }
@@ -2629,7 +2629,7 @@ export default function MinuteStory({ camDist }) {
         cic: typeof window.cancelIdleCallback === 'function' ? (id) => window.cancelIdleCallback(id) : null,
       },
     });
-    const REST_KEYS = ['uiRevealed', 'overtureActive', 'tmPhase', 'storyActive', 'roulettePhase', 'supernovaPhase',
+    const REST_KEYS = ['uiRevealed', 'overtureActive', 'tmPhase', 'storyActive', 'supernovaPhase',
       'selectedNode', 'spotlightActive', 'activeMode'];
     const unsubWarm = useStore.subscribe((s, p) => {
       if (s.diseases !== p.diseases || s.catPos !== p.catPos || s.curPos !== p.curPos || s.layoutMode !== p.layoutMode) {
