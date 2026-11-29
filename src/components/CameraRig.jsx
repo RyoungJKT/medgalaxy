@@ -508,8 +508,8 @@ export default function CameraRig({ camDist }) {
   // for a wheel. A press that never moves (a plain click, which during the
   // film is a skip) leaves the pull-back and its handover running.
   // The opening story's fade up (introFadeUp) takes no hand: a wheel or a
-  // drag in the dark the title leaves is ignored, and a press still armed
-  // takes the hand on its next move once the fade up is over.
+  // drag in the dark the title leaves is ignored (onStart does not arm a
+  // press that starts there either).
   const takeHand = () => {
     if (introFadeUp(useMinute.getState(), sceneRefs.cine)) return;
     press.current.armed = false;
@@ -542,7 +542,10 @@ export default function CameraRig({ camDist }) {
     drag.current.active = true;
     drag.current.quiet = 0;
     idleFrames.current = 0;
-    if (handStartsAt(press.current.wheelAt, performance.now())) takeHand();
+    // A press or a wheel that starts in the opening story's fade up is never
+    // a hand, however long it lasts (introFadeUp).
+    if (introFadeUp(useMinute.getState(), sceneRefs.cine)) press.current.armed = false;
+    else if (handStartsAt(press.current.wheelAt, performance.now())) takeHand();
     else press.current.armed = true;
     breathe.current.killed = true;
     breathe.current.applied.set(0, 0, 0);

@@ -67,6 +67,8 @@ describe('the fade up of the opening story', () => {
   it('the camera rig asks it before a wheel or a drag takes the hand', () => {
     const rig = read('src/components/CameraRig.jsx').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(rig).toMatch(/const takeHand = \(\) => \{\s*if \(introFadeUp\(useMinute\.getState\(\), sceneRefs\.cine\)\) return;/);
+    // A press that starts in the fade up is not armed, so its later moves are not a hand either.
+    expect(rig).toMatch(/if \(introFadeUp\(useMinute\.getState\(\), sceneRefs\.cine\)\) press\.current\.armed = false;\s*else if \(handStartsAt\(/);
   });
 });
 
