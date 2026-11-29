@@ -34,6 +34,7 @@ import ArrivalShock from './components/cine/ArrivalShock';
 import OrbitRings from './components/cine/OrbitRings';
 import RouteLine from './components/cine/RouteLine';
 import WaveFront from './components/cine/WaveFront';
+import HeroMark from './components/cine/HeroMark';
 import { useMinute } from './minuteStore';
 import AdaptiveDpr from './components/AdaptiveDpr';
 import SceneReady from './components/SceneReady';
@@ -245,6 +246,7 @@ export default function App() {
           <OrbitRings />
           <RouteLine />
           <WaveFront />
+          <HeroMark />
           <GalaxyRoulette />
           <RouletteDust />
           <SupernovaReveal />

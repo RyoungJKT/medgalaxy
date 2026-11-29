@@ -4,7 +4,7 @@ import { sceneRefs } from '../../sceneRefs';
 import { isMob } from '../../utils/helpers';
 import { barHeight } from '../../utils/cineHud';
 
-// "Fly to the edge v2": two dark bars that slide in from the top and bottom
+// "Fly to the edge v2" and the opening story built on it (kind 'intro'): two dark bars that slide in from the top and bottom
 // edges of the frame by sceneRefs.cine.bars (0 out of the frame, 1 all the
 // way in). Over the canvas, under the caption, the counter block and the
 // skip control (their order in HtmlOverlay.jsx: the bars before the caption,
@@ -26,6 +26,8 @@ const Z = 45;
 const BAR = 'rgb(3, 4, 9)';
 
 const atRest = (c) => !c.on && c.bars === 0 && c.hud === 0;
+// The stories that draw these layers: v2 and the opening built on it.
+const cineKind = (k) => k === 'edge2' || k === 'intro';
 
 /**
  * Whether a v2 story's layer should be in the page: true while one plays,
@@ -33,7 +35,7 @@ const atRest = (c) => !c.on && c.bars === 0 && c.hud === 0;
  * the channels are at rest). Shared by CineBars and CineHud.
  */
 export function useCineLive() {
-  const playing = useMinute((s) => s.active && s.kind === 'edge2');
+  const playing = useMinute((s) => s.active && cineKind(s.kind));
   const [linger, setLinger] = useState(false);
   const [was, setWas] = useState(playing);
   if (was !== playing) {
@@ -57,7 +59,7 @@ export function useCineLoop(mounted, draw, settle) {
       const cine = sceneRefs.cine;
       draw(cine);
       const s = useMinute.getState();
-      if (!(s.active && s.kind === 'edge2') && atRest(cine)) {
+      if (!(s.active && cineKind(s.kind)) && atRest(cine)) {
         raf = 0;
         settle();
         return;

@@ -7,7 +7,7 @@
 // engine's cues fire once, every channel a function of one clock. Effect
 // components only read the channels (sceneRefs.cine) and the per play data
 // (sceneRefs.cineData).
-import { edgeRanking } from './edgeStory';
+import { edgeRanking, edgeStops, ordinal } from './edgeStory';
 import { paced, PROLOGUE } from './minuteStory';
 import { plainName, plainSource } from '../content/plainWords';
 import { fmtFull, fmtWord } from './captions';
@@ -58,7 +58,38 @@ export const EDGE2_WORDS = {
   noSphere: PROLOGUE.noSphere,
 };
 
+// The opening story (kind 'intro'): v2's flight as what a first-time visitor
+// sees after the title page, with three stops (v2's inner half stop left
+// out) and four additions: what a sphere is and where its size comes from,
+// before the flight; where the deaths come from, at the look back; one named
+// fact on the opening film's hero, with a ring around its sphere (mark); a
+// hand over line. It opens on a fade up from the dark the title leaves (dip).
+export const INTRO = {
+  DIP_UP: 0.9,         // the fade up from the dark sheet at the start
+  LINE0: 0.6,          // the first caption line, once the picture is up
+  MARK_IN: 0.4,        // the hero's ring draws in over this long
+  MARK_OUT: 0.4,       // and goes over this long before its caption ends
+  ONLY_FROM: 11,       // a hero ranked this far out or further is "only" that
+  LOOK_TURN_DEG: 44,   // the look back's turn (it holds longer than v2's)
+  LOOK_PUSH: 0.18,
+};
+
+export const INTRO_WORDS = {
+  what1: 'Each sphere is a disease.',
+  what2: 'Its size is its research papers on PubMed.',
+  whatData: 'PubMed is the public index of medical research.',
+  deathsData: 'Deaths: World Health Organization and other worldwide health studies.',
+  explore: 'Click any sphere to explore.',
+  exploreTouch: 'Tap any sphere to explore.',
+};
+
+// The opening's stops: v2's without the inner half's.
+export function introStops(diseases) {
+  return edgeStops(diseases).filter((s) => s.role !== 'inner');
+}
+
 const noStop = (text) => String(text).replace(/\.+$/, '');
+const validIndex = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
 
 /**
  * The whole play: its captions in order and the times of its shots, in the
@@ -68,13 +99,29 @@ const noStop = (text) => String(text).replace(/\.+$/, '');
  * stops say how many people each kills, the edge says it is the least
  * studied, the look back says what the sizes now show and what distance
  * means. The last caption stays up while the flight home begins.
+ * `opts.intro` ({ hero, touch }): the opening's form. It opens on what a
+ * sphere is (`what`), the flight starts once that is read, the look back's
+ * small line says where the deaths come from (no swap), the hero's named
+ * fact follows it (left out when `hero` is not a disease index), the
+ * distance caption carries why some spheres are gone, and a hand over line
+ * (`touch`: the touch screen's words) ends it. `T` gains dip1, hero0, hero1
+ * and heroI (0, 0, 0 and -1 for v2).
  */
-export function edge2Timeline(diseases, stops) {
+export function edge2Timeline(diseases, stops, opts = {}) {
   const E = EDGE2;
+  const intro = opts.intro || null;
   const total = diseases.length;
   const captions = [];
   const T = { open1: E.OPEN, seats: [], outs: [], legs: [], look0: 0, lookSeat: 0 };
-  const first = paced('centre', E.LINE0, 0, [EDGE2_WORDS.centre, EDGE2_WORDS.edge], null);
+  let first;
+  if (intro) {
+    const what = paced('what', INTRO.LINE0, 0, [INTRO_WORDS.what1, INTRO_WORDS.what2], INTRO_WORDS.whatData, null, { dataFrom: 1 });
+    captions.push(what);
+    first = paced('centre', what.end + E.GAP, 0, [EDGE2_WORDS.centre, EDGE2_WORDS.edge], null);
+    T.open1 = first.t + (E.OPEN - E.LINE0);
+  } else {
+    first = paced('centre', E.LINE0, 0, [EDGE2_WORDS.centre, EDGE2_WORDS.edge], null);
+  }
   captions.push(first);
   let t = 0;
   stops.forEach((s, k) => {
@@ -82,8 +129,8 @@ export function edge2Timeline(diseases, stops) {
     let seat;
     let c = null;
     if (k === 0) {
-      T.legs.push(E.OPEN);
-      seat = E.OPEN + E.TRAVEL_IN;
+      T.legs.push(T.open1);
+      seat = T.open1 + E.TRAVEL_IN;
     } else {
       T.legs.push(t);
       seat = t + E.LEG;
@@ -101,12 +148,28 @@ export function edge2Timeline(diseases, stops) {
     t = Math.max(seat + E.HOLD_MIN, c.end + E.GAP);
     T.outs.push(t);
   });
-  if (!stops.length) t = Math.max(E.OPEN, first.end + E.GAP);
+  if (!stops.length) t = Math.max(T.open1, first.end + E.GAP);
   T.look0 = t;
   T.lookSeat = t + E.LOOK_TRAVEL;
-  const deaths = paced('deaths', T.lookSeat, 0, [EDGE2_WORDS.deaths], EDGE2_WORDS.deathsData, EDGE2_WORDS.noSphere);
+  const deaths = intro
+    ? paced('deaths', T.lookSeat, 0, [EDGE2_WORDS.deaths], INTRO_WORDS.deathsData, null)
+    : paced('deaths', T.lookSeat, 0, [EDGE2_WORDS.deaths], EDGE2_WORDS.deathsData, EDGE2_WORDS.noSphere);
   captions.push(deaths);
-  const distance = paced('distance', deaths.end + E.GAP, 0, [EDGE2_WORDS.distance], null);
+  T.dip1 = intro ? INTRO.DIP_UP : 0;
+  T.hero0 = 0; T.hero1 = 0; T.heroI = -1;
+  let prev = deaths;
+  if (intro && validIndex(intro.hero, total)) {
+    const d = diseases[intro.hero];
+    const rank = edgeRanking(diseases).indexOf(intro.hero) + 1;
+    const hero = paced('hero', deaths.end + E.GAP, 0, [
+      `${plainName(d)} kills ${fmtWord(d.mortality)} people a year.`,
+      `It is ${rank >= INTRO.ONLY_FROM ? 'only ' : ''}the ${ordinal(rank)} most studied of ${fmtFull(total)}.`,
+    ], `${noStop(plainSource(d))}.`);
+    captions.push(hero);
+    T.hero0 = hero.t; T.hero1 = hero.end; T.heroI = intro.hero;
+    prev = hero;
+  }
+  const distance = paced('distance', prev.end + E.GAP, 0, [EDGE2_WORDS.distance], intro ? EDGE2_WORDS.noSphere : null);
   captions.push(distance);
   T.morph0 = deaths.t + E.MORPH_AFTER;
   T.morph1 = T.morph0 + E.MORPH_DUR;
@@ -115,6 +178,11 @@ export function edge2Timeline(diseases, stops) {
   T.unmorph1 = T.pull0 + E.UNMORPH1;
   T.pull1 = T.pull0 + E.PULL;
   T.end = Math.max(T.pull1 + E.TAIL, distance.end + E.GAP);
+  if (intro) {
+    const explore = paced('explore', distance.end + E.GAP, 0, [intro.touch ? INTRO_WORDS.exploreTouch : INTRO_WORDS.explore], null);
+    captions.push(explore);
+    T.end = Math.max(T.pull1 + E.TAIL, explore.end + E.GAP);
+  }
   T.acts = [0, ...T.legs, T.look0, T.pull0];
   return { captions, T };
 }
@@ -151,6 +219,7 @@ export function edge2Fx(t, o = {}, T, base = 0, reduced = false) {
 export const CINE_REST = Object.freeze({
   on: false, t: 0, warp: 0, roll: 0, fovAdd: 0, push: 0, bars: 0, hud: 0,
   rank: 1, papers: 0, land: 0, rings: 0, ringRank: 0, shockI: -1, shockK: 0, route: 0, wave: -1,
+  dip: 0, markI: -1, mark: 0,
 });
 
 // Every field but `on` to its rest value.
@@ -158,6 +227,7 @@ export function restInto(out) {
   out.t = 0; out.warp = 0; out.roll = 0; out.fovAdd = 0; out.push = 0; out.bars = 0; out.hud = 0;
   out.rank = 1; out.papers = 0; out.land = 0; out.rings = 0; out.ringRank = 0;
   out.shockI = -1; out.shockK = 0; out.route = 0; out.wave = -1;
+  out.dip = 0; out.markI = -1; out.mark = 0;
   return out;
 }
 
@@ -199,7 +269,13 @@ function rankAt(t, T, stops, reduced) {
  * counter steps instead of spinning.
  */
 export function edge2Cine(t, out, T, data, reduced = false) {
-  if (!T || !data || !(t > 0) || t >= T.end) return restInto(out);
+  if (!T || !data || !(t > 0) || t >= T.end) {
+    restInto(out);
+    // The opening's first frame (its press) is already dark: the fade up
+    // starts from the sheet, never from one bright frame.
+    if (T && data && t === 0 && T.dip1 > 0) out.dip = 1;
+    return out;
+  }
   const E = EDGE2;
   const stops = data.stops;
   const m = stops.length;
@@ -265,17 +341,31 @@ export function edge2Cine(t, out, T, data, reduced = false) {
   // The size wave.
   if (reduced || t < T.morph0 || t >= T.unmorph0) out.wave = -1;
   else out.wave = lramp(t, T.morph0, T.morph1);
+
+  // The opening's fade up from dark, and the ring around its hero while the
+  // named fact is up (reduced motion: 0.3 s linear fades).
+  out.dip = T.dip1 > 0 ? 1 - sramp(t, 0, T.dip1) : 0;
+  const h0 = T.hero0 || 0, h1 = T.hero1 || 0;
+  if (h1 > h0) {
+    out.markI = T.heroI;
+    out.mark = reduced
+      ? lramp(t, h0, h0 + DISSOLVE) * (1 - lramp(t, h1 - DISSOLVE, h1))
+      : sramp(t, h0, h0 + INTRO.MARK_IN) * (1 - sramp(t, h1 - INTRO.MARK_OUT, h1));
+  } else {
+    out.markI = -1; out.mark = 0;
+  }
   return out;
 }
 
 /**
  * What does not change during a play: { stops, n, rankOrder, ringRanks,
- * ringTimes, T, papersByRank }. `rankOrder[k]` is the disease index at rank
+ * ringTimes, T, papersByRank, hero }. `rankOrder[k]` is the disease index at rank
  * k + 1; `ringRanks` every stop's rank and every 10th rank, sorted, once each
  * (none past the last stop's rank, which the counter never reaches);
  * `ringTimes[k]` the story time the counter first reaches `ringRanks[k]`;
  * `papersByRank[k]` the research papers of the disease at rank k + 1.
- * `reduced`: the counter steps at each seat, so do the ring times.
+ * `reduced`: the counter steps at each seat, so do the ring times. `hero`:
+ * the opening's named disease (T.heroI), -1 for v2.
  */
 export function edge2Data(diseases, stops, T, reduced = false) {
   const order = edgeRanking(diseases);
@@ -302,7 +392,7 @@ export function edge2Data(diseases, stops, T, reduced = false) {
     }
     return T.seats[stops.length - 1];
   });
-  return { stops: stops.map((s) => ({ ...s })), n, rankOrder, ringRanks, ringTimes, T, papersByRank };
+  return { stops: stops.map((s) => ({ ...s })), n, rankOrder, ringRanks, ringTimes, T, papersByRank, hero: T.heroI ?? -1 };
 }
 
 /**
@@ -336,6 +426,7 @@ export function edge2Release(from, out, k, base, data) {
   const ri = Math.round(out.rank) - 1;
   out.papers = data && ri >= 0 && ri < data.papersByRank.length ? data.papersByRank[ri] : from.papers * keep;
   out.wave = from.wave < 0 ? -1 : from.wave + ((base > 0 ? 1 : 0) - from.wave) * k;
+  out.dip = from.dip * keep; out.mark = from.mark * keep; out.markI = from.markI;
   return out;
 }
 

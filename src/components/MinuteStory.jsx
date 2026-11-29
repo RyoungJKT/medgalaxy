@@ -11,8 +11,8 @@ import {
   flashAt, sparkAt, litAt, minuteFx, minuteCaptions, minuteCues,
   MINUTE_ACTS, clockAt, tallyAt, exampleOrder, exampleEvents, minuteLabelPlan, labelIndexAt,
 } from '../utils/minuteStory';
-import { edgeStops, edgeTimeline, edgeCues, edgeFx, edgeLabelPlan } from '../utils/edgeStory';
-import { EDGE2, edge2Timeline, edge2Fx, edge2Cine, edge2Data, edge2Release, settleCine } from '../utils/edgeStory2';
+import { edgeStops, edgeTimeline, edgeCues, edgeFx, edgeLabelPlan, filmHero } from '../utils/edgeStory';
+import { EDGE2, INTRO, introStops, edge2Timeline, edge2Fx, edge2Cine, edge2Data, edge2Release, settleCine } from '../utils/edgeStory2';
 import { plainName } from '../content/plainWords';
 import {
   heroSeat, heroSeatSteps, travelPath, travelPathSteps, screenBox, FOV_DEG, HERO_FRAC, HERO_FRAC_PORTRAIT, HERO_Y, HERO_Y_PORTRAIT, CLEAR_MIN,
@@ -510,6 +510,19 @@ export function captionStates(captions) {
 // id, so a caption added to the look back is held too.
 export function lookCaptions(captions, T) {
   return (captions || []).filter((c) => c.t >= T.lookSeat && c.t < T.pull0);
+}
+
+// A label plan (edgeLabelPlan's shape) with disease `i` pinned from `t0` to
+// the act after: a new act at t0, the one in force there plus `i`. Built
+// once per play; nothing when no names are up at t0.
+export function pinFrom(plan, t0, i) {
+  let k = 0;
+  for (let j = 1; j < plan.times.length; j++) if (t0 >= plan.times[j]) k = j;
+  const act = plan.acts[k];
+  if (!act || act.pinned.includes(i)) return plan;
+  plan.acts.splice(k + 1, 0, { ...act, pinned: [...act.pinned, i] });
+  plan.times.splice(k + 1, 0, t0);
+  return plan;
 }
 
 // The minute's wide band (the clock above it), for a frame and the captions
@@ -1256,7 +1269,7 @@ function ensureLen(a, n) {
 }
 
 // ─── The engine ──────────────────────────────────────────────────────────────
-// Plays the story useMinute.kind names ('minute', 'edge' or 'edge2') with that story's
+// Plays the story useMinute.kind names ('minute', 'edge', 'edge2' or 'intro') with that story's
 // script. No React in here, so the tests can run it on a fake clock. `env`:
 //   camDist, reduced (prefers-reduced-motion), low (the phone tier), shape()
 //   -> { portrait, aspect, width?, height?, mob? } (the window's shape and size now),
@@ -1445,29 +1458,35 @@ export function createMinuteEngine(env = {}) {
   // written) and the bank and wider view (applyCineCamera, on the camera after
   // it is aimed). Its look back keeps the counter block clear as "One minute"
   // keeps its clock (`clock` in the plan's build).
+  // v2's setup, shared with the opening (kind 'intro'): `stops` and the
+  // timeline's options are the script's own, so are the look back's turn and
+  // push in.
+  function cineSetup(ctx, stops, opts, lookTurnDeg, lookPush) {
+    const { diseases, field, from, fromTarget, turn0, portrait, aspect, frame, rest, seek } = ctx;
+    const { captions, T } = edge2Timeline(diseases, stops, opts);
+    r.sched = { n: diseases.length, stops, captions, labels: diseases.map((d) => plainName(d)) };
+    r.cues = edgeCues(captions, T.end);
+    r.T = { END: T.end, PULL1: T.pull1, TRAVEL0: T.open1, acts: T.acts, edge: T };
+    r.names = edgeLabelPlan(stops, T, diseases);
+    const look = lookCaptions(captions, T);
+    r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait, clock: true, lookTurnDeg, lookPush };
+    r.planGen = edgePlanSteps({ ...r.build, portrait, aspect });
+    r.plan = r.planGen.next().value;
+    r.planStage = 1;
+    r.planUnit = 0;
+    settleCine();
+    sceneRefs.cineData = edge2Data(diseases, stops, T, reduced());
+    sceneRefs.cine.on = true;
+    holdCineCamera();
+    if (seek) edgeScript.advance(0, true);
+    else r.justBegun = true;
+    return T;
+  }
   const edge2Script = {
     ...edgeScript,
     kind: 'edge2',
     setup(ctx) {
-      const { diseases, field, from, fromTarget, turn0, portrait, aspect, frame, rest, seek } = ctx;
-      const stops = edgeStops(diseases);
-      const { captions, T } = edge2Timeline(diseases, stops);
-      r.sched = { n: diseases.length, stops, captions, labels: diseases.map((d) => plainName(d)) };
-      r.cues = edgeCues(captions, T.end);
-      r.T = { END: T.end, PULL1: T.pull1, TRAVEL0: T.open1, acts: T.acts, edge: T };
-      r.names = edgeLabelPlan(stops, T, diseases);
-      const look = lookCaptions(captions, T);
-      r.build = { from, fromTarget, turn0, field, stops, T, rest, camDist: camDist(), seatOf, seatSteps, frame, captions: look, portrait, clock: true, lookTurnDeg: EDGE2.LOOK_TURN_DEG, lookPush: EDGE2.LOOK_PUSH };
-      r.planGen = edgePlanSteps({ ...r.build, portrait, aspect });
-      r.plan = r.planGen.next().value;
-      r.planStage = 1;
-      r.planUnit = 0;
-      settleCine();
-      sceneRefs.cineData = edge2Data(diseases, stops, T, reduced());
-      sceneRefs.cine.on = true;
-      holdCineCamera();
-      if (seek) edge2Script.advance(0, true);
-      else r.justBegun = true;
+      cineSetup(ctx, edgeStops(ctx.diseases), undefined, EDGE2.LOOK_TURN_DEG, EDGE2.LOOK_PUSH);
     },
     fx: (t, o, base, red) => edge2Fx(t, o, r.T.edge, base, red),
     channels: (t) => {
@@ -1484,8 +1503,31 @@ export function createMinuteEngine(env = {}) {
     },
     camera: (p) => applyCineCamera(p),
   };
-  const SCRIPTS = { minute: minuteScript, edge: edgeScript, edge2: edge2Script };
-  const isEdge = (S) => S === edgeScript || S === edge2Script;
+  // The opening story: v2 with three stops and the opening's captions
+  // (edge2Timeline's `intro`), its hero the opening film's, its last line in
+  // a touch screen's words on the phone layout. Its fade up (cine.dip) joins
+  // the dark sheet the reduced motion dips draw (writeDip).
+  const introScript = {
+    ...edge2Script,
+    kind: 'intro',
+    setup(ctx) {
+      const { diseases } = ctx;
+      const hero = filmHero(diseases);
+      const T = cineSetup(ctx, introStops(diseases), { intro: { hero, touch: !!shapeNow.mob } }, INTRO.LOOK_TURN_DEG, INTRO.LOOK_PUSH);
+      // The hero's name is pinned from its caption to the flight home: v2's
+      // names pin only the stops, and the hero is not one.
+      if (T.heroI >= 0) pinFrom(r.names, T.hero0, T.heroI);
+    },
+  };
+  const SCRIPTS = { minute: minuteScript, edge: edgeScript, edge2: edge2Script, intro: introScript };
+  const isEdge = (S) => S === edgeScript || S === edge2Script || S === introScript;
+
+  // The dark sheet (sceneRefs.filmDip): the engine's own reduced motion dip
+  // `own`, and for the opening the larger of that and its fade up.
+  function writeDip(own) {
+    if (!sceneRefs.filmDip) return;
+    sceneRefs.filmDip.a = r.kind === 'intro' && sceneRefs.cine.on ? Math.max(own, sceneRefs.cine.dip) : own;
+  }
 
   // The minute's plan, finished in stages after a press (see setup).
   function stepPlan() {
@@ -1844,7 +1886,11 @@ export function createMinuteEngine(env = {}) {
   }
 
   function stepRelease(clock) {
+    r.ownDip = 0;
     stepReleaseInner(clock);
+    // The opening's fade up eases out with the channels (at rest: 0 from the
+    // settle on, or the reduced motion dip alone).
+    if (r.kind === 'intro' && sceneRefs.cine.on) writeDip(r.ownDip);
     // v2's bank and wider view ride the glide home out with the channels.
     if (sceneRefs.cine.on) applyCineCamera(r.pose);
   }
@@ -1909,7 +1955,8 @@ export function createMinuteEngine(env = {}) {
       // A dip in place of the glide: the camera is placed at home on the
       // frame the sheet is opaque.
       const c = REDUCED_DIP;
-      if (sceneRefs.filmDip) sceneRefs.filmDip.a = dipOne(tau, c);
+      r.ownDip = dipOne(tau, c);
+      if (sceneRefs.filmDip) sceneRefs.filmDip.a = r.ownDip;
       if (!rel.placed && tau >= c) {
         rel.placed = true;
         setPose(r.pose, seatPos(camDist(), SEAT.rest), [0, 0, 0]);
@@ -2204,7 +2251,7 @@ export function createMinuteEngine(env = {}) {
         a = Math.max(a, dipOne(clock - b.c0, REDUCED_DIP));
         if (clock - b.c0 > 2 * REDUCED_DIP) r.blend = null;
       }
-      if (sceneRefs.filmDip) sceneRefs.filmDip.a = a;
+      writeDip(a);
       copyPose(r.pose, r.tmp);
       writePose(r.pose);
     } else if (r.paused != null || t < RT.PULL1 || prevT < RT.PULL1) {
@@ -2230,6 +2277,8 @@ export function createMinuteEngine(env = {}) {
       copyPose(r.pose, r.tmp);
       writePose(r.pose);
     }
+    // The opening's fade up (reduced motion: with the dips, written above).
+    if (!reduced() && r.kind === 'intro') writeDip(0);
     // v2's bank and wider view, once the camera is aimed this frame.
     if (S.camera) S.camera(r.pose);
     trackVelocity(clock);
@@ -2467,6 +2516,7 @@ export default function MinuteStory({ camDist }) {
     //   await window.__minute.seek(33)  → hold the story clock at 33 s
     //   await window.__minute.seek(20, 12, 'edge') → the same in "To the edge"
     //   await window.__minute.seek(20, 12, 'edge2') → the same in its v2
+    //   await window.__minute.seek(20, 12, 'intro') → the same in the opening
     //   window.__minute.resume()        → let it play on from there
     const waitFrames = (n) => new Promise((res) => {
       let k = n;

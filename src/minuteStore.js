@@ -1,4 +1,5 @@
-// The cinematic stories ("One minute", "To the edge" and its v2): the small
+// The cinematic stories ("One minute", "To the edge", its v2 and the opening
+// built on v2, kind 'intro'): the small
 // store the visitor's buttons, the caption and the clock read, and the engine
 // writes.
 // The numbers and the schedules live in src/utils/minuteStory.js,
@@ -10,7 +11,7 @@ import useStore from './store';
 
 const REST = {
   active: false,
-  kind: null,                  // 'minute' | 'edge' | 'edge2' while active
+  kind: null,                  // 'minute' | 'edge' | 'edge2' | 'intro' while active
   caption: null,               // { lines: string[], data?: string }
   clock: 0,                    // whole seconds 0..60, shown as m:ss
   act: 0,
@@ -38,7 +39,7 @@ export const useMinute = create((set, get) => ({
   tally: { ...REST.tally },
 
   start: (kind = 'minute') => {
-    if (kind !== 'minute' && kind !== 'edge' && kind !== 'edge2') return false;
+    if (kind !== 'minute' && kind !== 'edge' && kind !== 'edge2' && kind !== 'intro') return false;
     if (get().active) return false;
     const main = useStore.getState();
     if (minuteBlocked(main)) return false;

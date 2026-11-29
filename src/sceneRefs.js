@@ -195,16 +195,20 @@ export const sceneRefs = {
   // store calls it (endStory) before anything else takes the scene, and on a
   // pick or a view mode press during a story.
   storyEnd: null,
-  // "Fly to the edge v2" (src/utils/edgeStory2.js): its effect channels,
-  // written every frame of a v2 play by the minute engine (edge2Cine) and only
-  // read by the effect components. These values are CINE_REST, the rest every
-  // exit leaves; `on` is true from a play's begin until all is back at rest.
+  // "Fly to the edge v2" (src/utils/edgeStory2.js) and the opening story
+  // built on it (kind 'intro'): their effect channels, written every frame of
+  // a play by the minute engine (edge2Cine) and only read by the effect
+  // components. These values are CINE_REST, the rest every exit leaves; `on`
+  // is true from a play's begin until all is back at rest. The opening's own:
+  // `dip` its fade up from dark, `markI` and `mark` the ring around its hero
+  // (v2 leaves all three at rest).
   cine: {
     on: false, t: 0, warp: 0, roll: 0, fovAdd: 0, push: 0, bars: 0, hud: 0,
     rank: 1, papers: 0, land: 0, rings: 0, ringRank: 0, shockI: -1, shockK: 0, route: 0, wave: -1,
+    dip: 0, markI: -1, mark: 0,
   },
-  // What does not change during a v2 play (edge2Data): { stops, n, rankOrder,
-  // ringRanks, ringTimes, T, papersByRank }. null at rest.
+  // What does not change during a v2 or opening play (edge2Data): { stops, n,
+  // rankOrder, ringRanks, ringTimes, T, papersByRank, hero }. null at rest.
   cineData: null,
 };
 

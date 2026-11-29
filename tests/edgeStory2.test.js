@@ -36,7 +36,9 @@ describe('the v2 clock', () => {
 
   it("has every field version 1's has, finite and in order", () => {
     const v1 = edgeTimeline(diseases, stops).T;
-    expect(Object.keys(T).sort()).toEqual(Object.keys(v1).sort());
+    // Plus the opening's own four (dip1, hero0, hero1, heroI), at rest for v2.
+    const own = ['dip1', 'hero0', 'hero1', 'heroI'];
+    expect(Object.keys(T).filter((k) => !own.includes(k)).sort()).toEqual(Object.keys(v1).sort());
     for (const [k, v] of Object.entries(T)) {
       for (const x of [].concat(v)) expect(Number.isFinite(x), k).toBe(true);
     }
