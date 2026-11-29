@@ -873,38 +873,82 @@ export function filmClockAt(stampMs, clock) {
 // The most of the film a late first frame skips to keep the click's time.
 export const FILM_CATCHUP = 1.0;
 
-// One frame of the opening story's seam (src/utils/opening.js): the sheet
-// rises, then the film is settled and the story started in the same tick;
-// the story's end, or a start that fails, brings home.
-function storyOn() {
-  const m = useMinute.getState();
-  return !!m.active && m.kind === OPENING_STORY;
+// ── The opening story's seam (src/utils/opening.js) ──
+// What the seam reads and writes, passed in so a test can drive it: the
+// stores' getters, the scene's refs and the camera's distance unit.
+//   env = { getStore, getMinute, refs, camDist }
+export function newOpeningRef() {
+  return {
+    op: OPENING_IDLE,
+    // The one frame event the seam is fed, reused so the frame loop does not
+    // allocate.
+    opEv: { type: 'frame', now: 0, storyActive: false, landed: true },
+    pendingSeek: null,
+    reduced: false,
+  };
 }
 
-function stepOpening(r, now) {
-  const ev = r.opEv;
-  ev.now = now;
-  ev.storyActive = storyOn();
-  r.op = openingStep(r.op, ev);
+// Home's resting pose, the one a returning visitor's camera takes on load
+// (CameraRig.jsx) and a story's flight home ends on: the rest seat about the
+// origin, aimed at it. cameraPose kills any camera tween (the fly-in's drift)
+// and the breathing offset; the controls' centre goes to the origin and their
+// turn to the resting rate, as after the film. The spheres still in flight
+// (a click that cut the fly-in short) are held under the dark until they land
+// (`landed` below); their intro sizes are set whole here.
+function placeHomeSeat(refs, camDist) {
+  const p = seatPos(camDist, SEAT.rest);
+  if (refs.cameraPose) refs.cameraPose(p[0], p[1], p[2], 0, 0, 0);
+  else if (refs.camera) { refs.camera.position.set(p[0], p[1], p[2]); refs.camera.lookAt(0, 0, 0); }
+  const ctl = refs.controls;
+  if (ctl) {
+    ctl.target.set(0, 0, 0);
+    ctl.autoRotateSpeed = REST_ROTATE_SPEED;
+  }
+  if (refs.introScales) refs.introScales.fill(1);
+}
+
+// One frame of the seam, called where the film would build its timeline.
+// Returns true while the seam owns the frame (from the click on, for good):
+// then nothing else in the film's frame runs, so nothing else writes the
+// sheet. The sheet rises; in the dark the camera goes to home's seat, the film
+// is settled and the story started, in the same tick; the story's end, or a
+// start that fails, brings home.
+export function openingFrame(r, now, env) {
+  if (r.op.phase === 'idle') {
+    const store = env.getStore();
+    if (!(store.overtureActive && store.filmStarted && store.introPhase >= 5) || r.pendingSeek != null) return false;
+    r.op = openingStep(r.op, { type: 'click', now, reduced: !!r.reduced });
+    if (r.b0) r.b0.length = 0;
+  } else if (r.op.phase !== 'done') {
+    const ev = r.opEv;
+    const m = env.getMinute();
+    const asm = env.refs.assembly;
+    ev.now = now;
+    ev.storyActive = !!m.active && m.kind === OPENING_STORY;
+    ev.landed = !(asm && asm.active);
+    r.op = openingStep(r.op, ev);
+  } else return true;
+
+  const refs = env.refs;
   if (r.op.settle) {
-    useStore.getState().settleForOpeningStory();
-    sceneRefs.filmDip.a = 1;
+    refs.filmDip.a = 1;
+    placeHomeSeat(refs, env.camDist);
+    env.getStore().settleForOpeningStory();
   }
   if (r.op.start) {
-    const ok = useMinute.getState().start(OPENING_STORY) === true;
-    r.op = openingStep(r.op, { type: 'started', ok });
+    const m = env.getMinute();
+    const ok = m.start(OPENING_STORY) === true;
+    const m2 = env.getMinute();
+    r.op = openingStep(r.op, { type: 'started', ok, active: ok && !!m2.active && m2.kind === OPENING_STORY });
   }
-  if (r.op.fallback) {
-    useStore.getState().finishOverture();
-    sceneRefs.filmDip.a = 0;
-    return;
-  }
-  if (r.op.finish) {
-    useStore.getState().finishOverture();
-    return;
+  if (r.op.fallback || r.op.finish) {
+    env.getStore().finishOverture();
+    if (r.op.fallback || r.op.clear) refs.filmDip.a = 0;
+    return true;
   }
   const dip = openingDip(r.op, now);
-  if (dip != null) sceneRefs.filmDip.a = dip;
+  if (dip != null) refs.filmDip.a = dip;
+  return true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -937,12 +981,14 @@ export default function OvertureSequence({ camDist }) {
     fx: { desat: 1, ignite: 0, ember: 0, glow: 0, morph: 0, pulse: 0 },
     pose: mkPose(),
     ctx: { camDist },
-    // The opening story's seam (src/utils/opening.js): its state, and the one
-    // frame event it is fed, reused so the frame loop does not allocate.
+    // The opening story's seam (openingFrame): its state and frame event.
     op: OPENING_IDLE,
-    opEv: { type: 'frame', now: 0, storyActive: false },
+    opEv: newOpeningRef().opEv,
   });
   ref.current.ctx.camDist = camDist;
+  // What the seam reads and writes (openingFrame).
+  const opEnv = useRef({ getStore: useStore.getState, getMinute: useMinute.getState, refs: sceneRefs, camDist });
+  opEnv.current.camDist = camDist;
 
   // Beat 0 grade: the fly-in is near-monochrome from the first painted frame.
   useEffect(() => {
@@ -1091,18 +1137,7 @@ export default function OvertureSequence({ camDist }) {
     // It owns the sheet from the click until the story is active, then the
     // story's engine does; nothing below writes the sheet once it has begun.
     // A harness seek of the film (window.__overture.seek) still plays the film.
-    if (OPENING === 'story' && !r.tl) {
-      const op = r.op;
-      if (op.phase === 'idle' && store.overtureActive && store.filmStarted && store.introPhase >= 5 &&
-          r.pendingSeek == null) {
-        r.op = openingStep(op, { type: 'click', now: clock * 1000 });
-        r.b0.length = 0;
-      }
-      if (r.op.phase !== 'idle') {
-        if (r.op.phase !== 'done') stepOpening(r, clock * 1000);
-        return;
-      }
-    }
+    if (OPENING === 'story' && !r.tl && openingFrame(r, clock * 1000, opEnv.current)) return;
 
     // A dip interrupted by the finish keeps falling.
     if (!r.tl && r.dipFall) sceneRefs.filmDip.a = dipFallAt(r, clock);

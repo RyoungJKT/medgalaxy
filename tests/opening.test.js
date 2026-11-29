@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { readFlags } from '../src/utils/urlFlags';
 import {
   OPENING_DEFAULT, OPENING_STORY, OPENING, openingKind, openingStep, openingDip,
-  OPENING_IDLE, DIP_DOWN_MS, START_WAIT_MS,
+  OPENING_IDLE, DIP_DOWN_MS, START_WAIT_MS, LAND_WAIT_MS,
 } from '../src/utils/opening';
 
 const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
@@ -125,6 +125,78 @@ describe('openingStep', () => {
     expect(again(s).finish).toBe(false);
   });
 
+  it('a story seen active at its start and gone by the next frame finishes at once, clearing the sheet', () => {
+    let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    s = openingStep(s, { type: 'frame', now: 250, storyActive: false });
+    s = openingStep(s, { type: 'started', ok: true, active: true });
+    expect(s.phase).toBe('starting');
+    s = openingStep(s, { type: 'frame', now: 266, storyActive: false });
+    expect(s.phase).toBe('done');
+    expect(s.finish).toBe(true);
+    expect(s.clear).toBe(true);
+    expect(s.fallback).toBe(false);
+  });
+
+  it('a story never seen active keeps the 1.5 s wait, then falls back', () => {
+    let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    s = openingStep(s, { type: 'frame', now: 250, storyActive: false });
+    s = openingStep(s, { type: 'started', ok: true, active: false });
+    const r = frames(s, 266, 1740, false);
+    expect(r.s.phase).toBe('starting');
+    expect(r.asks.finish + r.asks.fallback).toBe(0);
+    const e = frames(r.s, 1756, 1800, false);
+    expect(e.s.phase).toBe('done');
+    expect(e.asks.fallback).toBe(1);
+  });
+
+  it('the end of a playing story finishes without clearing (the engine owns the sheet then)', () => {
+    let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    s = openingStep(s, { type: 'frame', now: 250, storyActive: false });
+    s = openingStep(s, { type: 'frame', now: 266, storyActive: true });
+    s = openingStep(s, { type: 'frame', now: 282, storyActive: false });
+    expect(s.finish).toBe(true);
+    expect(s.clear).toBe(false);
+  });
+
+  it('a story active then inactive never leaves the sheet held at 1', () => {
+    for (const seq of [[true, false], [true, true, false], [false, true, false]]) {
+      let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+      s = openingStep(s, { type: 'frame', now: 250, storyActive: false });
+      s = openingStep(s, { type: 'started', ok: true, active: seq[0] });
+      let now = 250;
+      for (const a of seq.slice(1)) { now += 16; s = openingStep(s, { type: 'frame', now, storyActive: a }); }
+      expect(s.phase).toBe('done');
+      expect(openingDip(s, now)).toBe(null);
+    }
+  });
+
+  it('reduced motion: the click goes straight to starting, the sheet at 1 for that tick', () => {
+    const s = openingStep(OPENING_IDLE, { type: 'click', now: 500, reduced: true });
+    expect(s.phase).toBe('starting');
+    expect(s.settle).toBe(true);
+    expect(s.start).toBe(true);
+    expect(openingDip(s, 500)).toBe(1);
+  });
+
+  it('the dark holds while the fly-in is still landing, up to LAND_WAIT_MS', () => {
+    expect(LAND_WAIT_MS).toBe(1000);
+    let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    let r = frames(s, 16, 480, false);
+    // frames() feeds no `landed`: read as landed.
+    expect(r.s.phase).toBe('starting');
+    s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    for (let now = 16; now <= 480; now += 16) s = openingStep(s, { type: 'frame', now, storyActive: false, landed: false });
+    expect(s.phase).toBe('darkening');
+    expect(openingDip(s, 480)).toBe(1);
+    s = openingStep(s, { type: 'frame', now: 496, storyActive: false, landed: true });
+    expect(s.phase).toBe('starting');
+    s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    for (let now = 16; now < 1000; now += 16) s = openingStep(s, { type: 'frame', now, storyActive: false, landed: false });
+    expect(s.phase).toBe('darkening');
+    s = openingStep(s, { type: 'frame', now: 1000, storyActive: false, landed: false });
+    expect(s.phase).toBe('starting');
+  });
+
   it('is pure: the state passed in is not changed', () => {
     const s0 = Object.freeze({ ...OPENING_IDLE });
     const s1 = Object.freeze(openingStep(s0, { type: 'click', now: 0 }));
@@ -194,6 +266,123 @@ describe('the store hands over to the story', () => {
     } finally {
       if (hadWindow) globalThis.window = prev; else delete globalThis.window;
     }
+  });
+});
+
+// The seam's wiring in OvertureSequence.jsx, driven frame by frame with the
+// real store and a stand-in for the story store and the scene's refs.
+describe('the seam in OvertureSequence (openingFrame)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.doUnmock('../src/utils/filmSeen');
+  });
+
+  async function rig({ startReturns = true, becomesActive = true } = {}) {
+    const write = vi.fn(() => true);
+    const useStore = await loadStore(write);
+    const os = await import('../src/components/OvertureSequence.jsx');
+    const g = () => useStore.getState();
+    g().markSceneReady();
+    g().startOverture();
+    g().startFilm();
+    const minute = { active: false, kind: null };
+    minute.start = vi.fn((kind) => {
+      if (!startReturns) return false;
+      if (becomesActive) { minute.active = true; minute.kind = kind; }
+      return true;
+    });
+    const refs = {
+      filmDip: { a: 0 },
+      assembly: null,
+      introScales: new Float32Array([0.3, 1, 0.6]),
+      cameraPose: vi.fn(),
+      controls: { target: { set: vi.fn() }, autoRotateSpeed: 2 },
+    };
+    const env = { getStore: g, getMinute: () => minute, refs, camDist: 1000 };
+    const r = os.newOpeningRef();
+    const run = (from, to) => { for (let now = from; now <= to; now += 16) os.openingFrame(r, now, env); };
+    return { os, g, minute, refs, env, r, run, write };
+  }
+
+  it('(a) a start that returns false: the sheet 0, home whole, finishOverture once', async () => {
+    const t = await rig({ startReturns: false });
+    t.run(0, 600);
+    expect(t.minute.start).toHaveBeenCalledTimes(1);
+    expect(t.minute.start).toHaveBeenCalledWith('intro');
+    expect(t.refs.filmDip.a).toBe(0);
+    expect(t.g().uiRevealed).toBe(true);
+    expect(t.g().hintsShown).toBe(true);
+    expect(t.g().overtureDone).toBe(true);
+    expect(t.write).toHaveBeenCalledTimes(1);
+    t.run(616, 3000);
+    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.refs.filmDip.a).toBe(0);
+  });
+
+  it('(b) a start that returns true but no story ever active: the same after START_WAIT_MS', async () => {
+    const t = await rig({ becomesActive: false });
+    t.run(0, 1700);
+    expect(t.refs.filmDip.a).toBe(1);
+    expect(t.g().uiRevealed).toBe(false);
+    expect(t.write).not.toHaveBeenCalled();
+    t.run(1716, 1900);
+    expect(t.refs.filmDip.a).toBe(0);
+    expect(t.g().uiRevealed).toBe(true);
+    expect(t.g().hintsShown).toBe(true);
+    expect(t.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('(c) success: the camera at home seat in the dark, the sheet left to the story, one finish at its end', async () => {
+    const t = await rig();
+    t.run(0, 240);
+    expect(t.refs.filmDip.a).toBeGreaterThan(0.85);
+    expect(t.refs.cameraPose).not.toHaveBeenCalled();
+    t.run(256, 256);
+    // The settle: home's resting seat, the spheres whole, the dark full.
+    expect(t.refs.filmDip.a).toBe(1);
+    expect(t.refs.cameraPose).toHaveBeenCalledTimes(1);
+    const p = t.os.seatPos(1000, t.os.SEAT.rest);
+    expect(t.refs.cameraPose).toHaveBeenCalledWith(p[0], p[1], p[2], 0, 0, 0);
+    expect(t.refs.controls.target.set).toHaveBeenCalledWith(0, 0, 0);
+    expect(t.refs.controls.autoRotateSpeed).toBe(t.os.REST_ROTATE_SPEED);
+    expect([...t.refs.introScales]).toEqual([1, 1, 1]);
+    expect(t.g().overtureActive).toBe(false);
+    expect(t.minute.start).toHaveBeenCalledTimes(1);
+    // The story's engine writes the sheet from here; the seam never does.
+    t.refs.filmDip.a = 0.42;
+    t.run(272, 20000);
+    expect(t.refs.filmDip.a).toBe(0.42);
+    expect(t.write).not.toHaveBeenCalled();
+    expect(t.g().uiRevealed).toBe(false);
+    t.minute.active = false;
+    t.run(20016, 21000);
+    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.g().uiRevealed).toBe(true);
+    expect(t.g().hintsShown).toBe(true);
+    expect(t.refs.filmDip.a).toBe(0.42);
+    expect(t.refs.cameraPose).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the dark while the fly-in still lands, then settles', async () => {
+    const t = await rig();
+    t.refs.assembly = { active: true };
+    t.run(0, 700);
+    expect(t.minute.start).not.toHaveBeenCalled();
+    expect(t.refs.filmDip.a).toBe(1);
+    t.refs.assembly.active = false;
+    t.run(716, 716);
+    expect(t.minute.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing before the click, and leaves a harness seek to the film', async () => {
+    const t = await rig();
+    t.g().settleForOpeningStory();
+    expect(t.os.openingFrame(t.r, 0, t.env)).toBe(false);
+    expect(t.r.op.phase).toBe('idle');
+    const u = await rig();
+    u.r.pendingSeek = 3;
+    expect(u.os.openingFrame(u.r, 0, u.env)).toBe(false);
+    expect(u.r.op.phase).toBe('idle');
   });
 });
 
