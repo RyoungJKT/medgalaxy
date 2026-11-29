@@ -24,6 +24,21 @@ describe('the gate steps', () => {
     expect(NAMES[NAMES.length - 1]).toBe('build');
   });
 
+  it('runs the opening story and v2 at both sizes', () => {
+    expect(BROWSER.find((b) => b[0] === 'opening-desktop')).toEqual(['opening-desktop', 'tools/verify-opening.mjs']);
+    expect(BROWSER.find((b) => b[0] === 'opening-mobile')).toEqual(['opening-mobile', 'tools/verify-opening.mjs', '--mobile']);
+    expect(BROWSER.find((b) => b[0] === 'edge2-desktop')).toEqual(['edge2-desktop', 'tools/verify-edge2.mjs']);
+    expect(BROWSER.find((b) => b[0] === 'edge2-mobile')).toEqual(['edge2-mobile', 'tools/verify-edge2.mjs', '--mobile']);
+  });
+
+  it('every tool it runs that clicks the title for the film opens the page with opening=film', () => {
+    const code = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const scripts = [...new Set(BROWSER.map((b) => b[1]))].filter((f) => f !== 'tools/verify-opening.mjs');
+    const film = scripts.filter((f) => /data-title-root|z-index: 200/.test(code(f)));
+    expect(film.length).toBeGreaterThan(10);
+    for (const f of film) expect(code(f), f).toMatch(/withFilm\(/);
+  });
+
   it('reads its options and refuses bad ones', () => {
     expect(parseGateArgs([]).stepMinutes).toBe(DEFAULT_STEP_MINUTES);
     expect(parseGateArgs(['--step-timeout', '0.5']).stepMinutes).toBe(0.5);

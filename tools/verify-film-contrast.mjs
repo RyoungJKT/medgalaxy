@@ -33,6 +33,7 @@ import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { FILM } from '../src/utils/filmTimeline.js';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
@@ -207,7 +208,7 @@ console.log(`verify-film-contrast (${DEV}) on ${BASE}`);
   try {
     const [page] = await browser.pages();
     await page.setViewport(VIEW);
-    const u = new URL(BASE); u.searchParams.set('film', '1');
+    const u = new URL(withFilm(BASE)); u.searchParams.set('film', '1');
     await page.goto(u.href, { waitUntil: 'networkidle2', timeout: 60000 });
     await page.waitForFunction('window._store !== undefined', { timeout: 30000 });
     await fonts(page);
@@ -237,7 +238,7 @@ console.log(`verify-film-contrast (${DEV}) on ${BASE}`);
   try {
     const [page] = await browser.pages();
     await page.setViewport(VIEW);
-    const u = new URL(BASE); u.searchParams.set('film', '1');
+    const u = new URL(withFilm(BASE)); u.searchParams.set('film', '1');
     await page.goto(u.href, { waitUntil: 'networkidle2', timeout: 60000 });
     await page.waitForFunction('window._store !== undefined && window.__overture !== undefined', { timeout: 30000 });
     await fonts(page);

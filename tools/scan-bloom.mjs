@@ -50,11 +50,14 @@
 // tour or rest has no sample, 3 when the page navigated
 // again after its first load.
 import puppeteer from 'puppeteer-core';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const args = process.argv.slice(2);
 const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null; };
-const base = get('--url') || process.env.MG_URL;
+// The film: behind ?opening=film since the opening story became the default.
+const base0 = get('--url') || process.env.MG_URL;
+const base = base0 ? withFilm(base0) : base0;
 const restSec = Number(get('--rest') || 10);
 const always = args.includes('--always');
 if (!base) { console.error('scan-bloom: no address. Pass --url U or run it through tools/with-server.mjs (sets MG_URL).'); process.exit(2); }

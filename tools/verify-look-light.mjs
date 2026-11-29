@@ -58,6 +58,7 @@
 // Exit 0 when every check run passes, 4 when any fails, 1 on an error.
 import puppeteer from 'puppeteer-core';
 import { FILM, PULSE } from '../src/utils/filmTimeline.js';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const VIEW = { width: 1440, height: 900, deviceScaleFactor: 2 };
@@ -70,9 +71,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Film time for (a): inside the hold (FILM.TRAVEL1 to FILM.PULL0), on the peak
 // of the first pulse, when the ignited sphere is at its brightest.
 const FILM_T = FILM.EVERY + PULSE.rise;
-const target = (() => { const u = new URL(base); u.searchParams.set('level', '0'); u.searchParams.set('light', '1'); return u.href; })();
+const target = (() => { const u = new URL(withFilm(base)); u.searchParams.set('level', '0'); u.searchParams.set('light', '1'); return u.href; })();
 // The same page without light=1, for the check that the centre light is off by default.
-const targetDefault = (() => { const u = new URL(base); u.searchParams.set('level', '0'); return u.href; })();
+const targetDefault = (() => { const u = new URL(withFilm(base)); u.searchParams.set('level', '0'); return u.href; })();
 
 // Installed in the page once the composer exists. Wraps the composer's
 // RenderPass so each job runs inside the frame, right after (or around) the

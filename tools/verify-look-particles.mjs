@@ -46,6 +46,7 @@
 // navigated again after its first load.
 import puppeteer from 'puppeteer-core';
 import { FILM } from '../src/utils/filmTimeline.js';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const base = process.env.MG_URL;
@@ -279,7 +280,7 @@ async function open({ query = 'level=0', dpr = 2, mobile = false, reduced = fals
   await page.evaluateOnNewDocument(PRELUDE);
   let navs = 0;
   page.on('framenavigated', (fr) => { if (fr === page.mainFrame()) navs++; });
-  const u = new URL(base);
+  const u = new URL(withFilm(base));
   for (const [k, v] of new URLSearchParams(query)) u.searchParams.set(k, v);
   await page.goto(u.href, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined && window.__scene !== undefined', { timeout: 20000 });

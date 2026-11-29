@@ -26,9 +26,11 @@
 import puppeteer from 'puppeteer-core';
 import { FILM } from '../src/utils/filmTimeline.js';
 import { writeFileSync, mkdirSync } from 'node:fs';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = process.env.MG_URL || 'http://localhost:5280';
+// The film: behind ?opening=film since the opening story became the default.
+const URL = withFilm(process.env.MG_URL || 'http://localhost:5280');
 const OUT = 'docs/verify';
 const argv = process.argv.slice(2);
 const mobile = argv.includes('--mobile');

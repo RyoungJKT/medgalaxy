@@ -46,6 +46,7 @@ import puppeteer from 'puppeteer-core';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { FILM } from '../src/utils/filmTimeline.js';
+import { withFilm } from './lib/opening-film.mjs';
 
 // ASM lives in a module Node cannot import as is (extensionless imports), so
 // ASM.total is read from its source text; a failed read stops the run.
@@ -59,7 +60,8 @@ const ASM_TOTAL = (() => {
 const TAIL = 4;
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const BASE = process.env.MG_URL || 'http://localhost:5280';
+// The film: behind ?opening=film since the opening story became the default.
+const BASE = withFilm(process.env.MG_URL || 'http://localhost:5280');
 const URL = (() => { const u = new globalThis.URL(BASE); u.searchParams.set('film', '1'); return u.href; })();
 const args = process.argv.slice(2);
 const flag = (f, d) => { const i = args.indexOf(f); return i >= 0 ? Number(args[i + 1]) : d; };

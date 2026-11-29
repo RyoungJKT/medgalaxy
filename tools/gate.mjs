@@ -62,7 +62,14 @@ export const BROWSER = [
   ['minute-720', 'tools/verify-minute.mjs', '--size', '1280x720', '--only', 'names'],
   ['edge-desktop', 'tools/verify-edge.mjs'],
   ['edge-mobile', 'tools/verify-edge.mjs', '--mobile'],
+  ['edge2-desktop', 'tools/verify-edge2.mjs'],
+  ['edge2-mobile', 'tools/verify-edge2.mjs', '--mobile'],
+  // The opening story (what the title click plays by default).
+  ['opening-desktop', 'tools/verify-opening.mjs'],
+  ['opening-mobile', 'tools/verify-opening.mjs', '--mobile'],
   ['stories', 'tools/verify-stories.mjs'],
+  // The film steps, and every tool below that starts the film through the
+  // title, open the page with ?opening=film (tools/lib/opening-film.mjs).
   ['film-desktop', 'tools/verify-film.mjs'],
   ['film-mobile', 'tools/verify-film.mjs', '--mobile'],
   ['contrast-desktop', 'tools/verify-film-contrast.mjs'],

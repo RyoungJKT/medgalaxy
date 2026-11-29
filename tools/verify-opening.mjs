@@ -69,6 +69,23 @@
 //      play's length, whether the caption and counter blocks stay inside the
 //      frame, and the share of the frame's width the map fills at the look
 //      back
+//   m  a second press in the dark: a double click on the title (two clicks
+//      DBL_MS apart at the frame's centre, the second a double click) or, on
+//      the phone, two taps TAP_MS apart: 2 s after the second, the story is
+//      still playing, no disease is selected and the seen key is not written
+//   n  a press before the scene is ready (?hold=1, and a click sent as soon
+//      as the title takes one under 4 times CPU throttling): from the press
+//      to the story's first frame the sheet as painted (the sheet element's
+//      own opacity) never goes under DARK_MIN
+//   o  reduced motion, first visit: from the first animation frame with the
+//      canvas on the page to the story's first frame, the sheet as painted
+//      never goes under DARK_MIN
+//   p  a drag on the map at story time 0.5 s (in the fade up: ignored, the
+//      story still playing 0.3 s later), then again at 1.5 s: it ends at home
+//      as d; and in a separate run "skip intro" pressed at story time 1 s:
+//      it ends at home as d
+//   q  in the late click's play no story clock ([data-mg-story-clock],
+//      src/components/ui/StoryClock.jsx) is on screen at any sampled frame
 import puppeteer from 'puppeteer-core';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -76,7 +93,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
 const usage = 'usage: node tools/verify-opening.mjs [--mobile] [--only a,b,...]';
-const ALL = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+const ALL = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q'];
 let ONLY = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
@@ -111,6 +128,10 @@ const LINE_TOL = 0.15;       // b: a line may be short of its reading time by th
 const BANK_REST = 0.05;      // d, h: degrees of drawn bank at most
 const FOV_EPS = 1e-3;        // d, h: the drawn view at rest
 const END_SLACK = 3;         // d: the story ends within T.end + this
+const DBL_MS = 250;          // m: the two clicks of a double click
+const TAP_MS = 400;          // m: the two taps on the phone
+const AFTER_MS = 2000;       // m: judged this long after the second press
+const DARK_MIN = 0.95;       // n, o: the sheet as painted never under this
 const ORDER = ['what', 'centre', 'outer', 'edge', 'deaths', 'hero', 'distance', 'explore'];
 
 let pass = 0, fail = 0;
@@ -243,6 +264,8 @@ async function installHelpers() {
     const op = opOf(el);
     return { on: op >= 0.5 && inView(b), vis: op >= 0.5 && b.r - b.l > 0 && b.b - b.t > 0, box: b };
   };
+  // The story clock (StoryClock.jsx), on screen at opacity 0.5 or more.
+  window.__opClock = () => { const el = document.querySelector('[data-mg-story-clock]'); return !!el && opOf(el) >= 0.5 && inView(boxOf(el)); };
   window.__opBars = () => [...document.querySelectorAll('[data-mg-cine-bar]')].filter((el) => opOf(el) > 0.05 && inView(boxOf(el))).length;
   const seen = (el) => { const b = boxOf(el); return opOf(el) > 0.5 && inView(b); };
   let header = null;
@@ -316,6 +339,7 @@ async function installHelpers() {
           chrome: ch, bank: d.bank, fov: d.fov,
           markDrawn: inHero ? window.__opMark() : null, heroLabel: inHero ? window.__opLabel(window.__op.hero) : null,
           streak: window.__opStreak(), title: !!document.querySelector('[data-title-root]'),
+          clock: window.__opClock(),
         });
       }
       if (run.startAt != null && run.endAt == null && !active) run.endAt = now;
@@ -373,7 +397,36 @@ function earlySampler() {
   requestAnimationFrame(tick);
 }
 
-async function openPage({ seen = false, query = '', reduced = false, view = VIEW, throttle = 0, waitUntil = 'networkidle2', early = false } = {}) {
+// The sheet as painted (n, o), put in before the page's scripts run: on every
+// animation frame from the first with a canvas on the page, the sheet
+// element's own opacity (0 when hidden or not yet there), until the story's
+// first frame (sceneRefs.cine.on) and a little after. Also the first press.
+function darkSampler() {
+  const out = window.__opDark = { s: [], pressAt: null, firstAt: null, onAt: null };
+  window.addEventListener('pointerdown', () => { if (out.pressAt == null) out.pressAt = performance.now(); }, true);
+  const tick = (now) => {
+    if (document.querySelector('canvas')) {
+      if (out.firstAt == null) out.firstAt = now;
+      const el = document.querySelector('[data-mg-film-dip]');
+      let a = 0;
+      if (el) { const cs = getComputedStyle(el); a = cs.visibility === 'hidden' || cs.display === 'none' ? 0 : Number(cs.opacity); }
+      const sc = window.__scene;
+      const on = !!(sc && sc.cine && sc.cine.on);
+      if (on && out.onAt == null) out.onAt = now;
+      out.s.push({ at: now, a, on });
+    }
+    if (out.onAt == null || now - out.onAt < 200) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+// The least sheet painted from `from` to the story's first frame.
+function darkOver(D, from) {
+  const win = D.s.filter((x) => x.at >= from && (D.onAt == null || x.at <= D.onAt));
+  const least = win.reduce((m, x) => (x.a < m.a ? x : m), { a: Infinity, at: null });
+  return { n: win.length, least: least.a === Infinity ? null : least.a, at: least.at == null ? null : (least.at - from) / 1000, toStory: D.onAt == null ? null : (D.onAt - from) / 1000 };
+}
+
+async function openPage({ seen = false, query = '', reduced = false, view = VIEW, throttle = 0, waitUntil = 'networkidle2', early = false, dark = false } = {}) {
   const br = await puppeteer.launch({
     executablePath: CHROME, headless: 'new', protocolTimeout: 600000,
     args: [`--window-size=${view.width},${view.height}`, '--use-gl=angle'],
@@ -392,6 +445,7 @@ async function openPage({ seen = false, query = '', reduced = false, view = VIEW
     window.addEventListener('click', () => { if (window.__opClickAt == null) window.__opClickAt = performance.now(); }, true);
   });
   if (early) await page.evaluateOnNewDocument(earlySampler);
+  if (dark) await page.evaluateOnNewDocument(darkSampler);
   if (throttle > 1) {
     const cdp = await page.createCDPSession();
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
@@ -751,7 +805,7 @@ const results = {};
 try {
   console.log(`verify-opening ${MOBILE ? 'phone 390x844' : '1440x900'}; rest view ${FOV_REST} deg; home seat ${CAM_DIST}`);
   let late = null;
-  if (['a', 'b', 'c', 'd', 'j'].some(want)) {
+  if (['a', 'b', 'c', 'd', 'j', 'q'].some(want)) {
     late = await firstVisitLate();
     const { r, ve, end } = late;
     const T = ve.T;
@@ -834,6 +888,12 @@ try {
       for (const st of outStops) { const p = L.pts[st.i]; bad.push(`at the look back's end ${ve.names[st.i]} at ${Math.round(p.x)},${Math.round(p.y)}${p.front ? '' : ' behind'}`); }
       check('j', 'caption and counter blocks inside the frame on every frame they are up; the three stops in frame at the look back\'s end', !bad.length,
         `${bad.join('; ') || 'ok'}; caption up on ${fr.capOn} frames, counter on ${fr.hudOn}; at ${f2(late.lookT)} s stops at ${ve.stops.map((st) => `${Math.round(L.pts[st.i].x)},${Math.round(L.pts[st.i].y)}`).join(' / ')} in ${L.W}x${L.H}`);
+    }
+    if (want('q')) {
+      const inPlay = S.filter((s) => s.at >= r.clickAt);
+      const shown = inPlay.filter((s) => s.clock);
+      check('q', 'no story clock on screen at any sampled frame of the opening', inPlay.length > 0 && !shown.length,
+        `${inPlay.length ? '' : 'no frame sampled; '}${shown.length ? `the clock on ${shown.length} frames, first ${f2((shown[0].at - r.clickAt) / 1000)} s after the click` : 'never on screen'} over ${inPlay.length} frames from the click to home`);
     }
     await late.page.browser().close().catch(() => {});
   }
@@ -1026,6 +1086,145 @@ try {
       `start ${ok}; touch words ${ve.touch}; play ${f2(r.startAt != null && r.endAt != null ? (r.endAt - r.startAt) / 1000 : null)} s (T.end ${f2(T.end)}); caption block ${fr.capOut.length ? `outside on ${fr.capOut.length} of ${fr.capOn} frames, first at ${f2(fr.capOut[0].t)} s ${JSON.stringify(fr.capOut[0].cap.box)}` : `inside on all ${fr.capOn} frames`}; counter block ${fr.hudOut.length ? `outside on ${fr.hudOut.length} of ${fr.hudOn} frames, first at ${f2(fr.hudOut[0].t)} s ${JSON.stringify(fr.hudOut[0].hud.box)}` : `inside on all ${fr.hudOn} frames`}; at the look back's end the map fills ${share == null ? '-' : `${(share * 100).toFixed(1)} percent`} of the width (${xs.length} deaths spheres), stops in frame ${stopsIn} of ${ve.stops.length}`);
     await page.browser().close().catch(() => {});
   }
+  if (want('m')) {
+    const page = await openPage();
+    await page.waitForSelector('[data-title-root]', { timeout: 60000 });
+    await install(page);
+    await landed(page, 800);
+    const cx = Math.round(VIEW.width / 2), cy = Math.round(VIEW.height / 2);
+    const bad = [];
+    let how;
+    if (MOBILE) {
+      how = `two taps ${TAP_MS} ms apart at ${cx},${cy}`;
+      await page.touchscreen.tap(cx, cy);
+      await wait(TAP_MS);
+      await page.touchscreen.tap(cx, cy);
+    } else {
+      how = `a double click (two clicks ${DBL_MS} ms apart) at ${cx},${cy}`;
+      await page.mouse.move(cx, cy);
+      await page.mouse.down({ clickCount: 1 }); await page.mouse.up({ clickCount: 1 });
+      await wait(DBL_MS);
+      await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 });
+    }
+    const at2 = await page.evaluate(() => ({ t: window.__scene.cine.on ? window.__scene.cine.t : null, sheet: window.__scene.filmDip.a, active: window.__opMinute.getState().active }));
+    await wait(AFTER_MS);
+    const s = await page.evaluate((k) => {
+      let key = null;
+      try { key = localStorage.getItem(k); } catch (e) { key = 'blocked'; }
+      const mm = window.__opMinute.getState(), st = window._store.getState();
+      return { active: !!mm.active, kind: mm.kind, mode: window.__minute.state().mode, t: window.__scene.cine.on ? window.__scene.cine.t : null, selected: st.selectedNode == null ? null : st.selectedNode.index ?? st.selectedNode, key };
+    }, SEEN_KEY);
+    if (!(s.active && s.kind === 'intro')) bad.push(`the story ${s.active ? `kind ${s.kind}` : 'not playing'}`);
+    if (s.mode !== 'run') bad.push(`the engine in ${s.mode}`);
+    if (s.selected != null) bad.push(`disease ${JSON.stringify(s.selected)} selected`);
+    if (s.key != null) bad.push(`the seen key written (${JSON.stringify(s.key)})`);
+    check('m', 'a second press in the dark: the story still playing 2 s later, nothing selected, the seen key not written', !bad.length,
+      `${bad.join('; ') || 'ok'}; ${how}; at the second press story ${at2.active ? `t ${f2(at2.t)} s` : 'not yet active'}, sheet ${f2(at2.sheet)}; ${AFTER_MS / 1000} s later story t ${f2(s.t)} s, mode ${s.mode}, key ${JSON.stringify(s.key)}`);
+    await key(page, 'Escape');
+    await page.browser().close().catch(() => {});
+  }
+
+  if (want('n')) {
+    const out = [];
+    for (const how of ['hold', 'throttle']) {
+      const page = await openPage(how === 'hold' ? { query: '?hold=1', dark: true } : { throttle: 4, waitUntil: 'domcontentloaded', dark: true });
+      const bad = [];
+      let note = '';
+      try {
+        await page.waitForSelector('[data-title-root]', { timeout: 90000 });
+        if (how === 'hold') await wait(1500);
+        const pre = await page.evaluate(() => { const s = window._store ? window._store.getState() : null; return s ? { ready: !!s.sceneReady, intro: !!s.introStarted } : { ready: false, intro: false }; });
+        await clickTitle(page);
+        await page.waitForFunction('window.__opDark && window.__opDark.onAt != null', { timeout: 60000, polling: 50 });
+        const D = await page.evaluate(() => window.__opDark);
+        const k = darkOver(D, D.pressAt);
+        await install(page);
+        const st = await page.evaluate(() => ({ active: window.__opMinute.getState().active, kind: window.__opMinute.getState().kind }));
+        if (D.pressAt == null) bad.push('no press seen');
+        if (k.least == null || k.least < DARK_MIN) bad.push(`the sheet ${f3(k.least)} at ${f3(k.at)} s after the press`);
+        if (!(st.active && st.kind === 'intro')) bad.push('the story not playing after');
+        if (how === 'throttle' && pre.ready) bad.push('the scene was already ready at the press (the press came too late to test)');
+        note = `scene ready at the press ${pre.ready}, fly-in begun ${pre.intro}; ${k.n} frames to the story's first (${f3(k.toStory)} s); least sheet ${f3(k.least)}`;
+      } catch (e) { bad.push(`threw ${e.message.split('\n')[0]}`); }
+      out.push({ how, bad, note });
+      await page.browser().close().catch(() => {});
+    }
+    check('n', `a press before the scene is ready (?hold=1; 4x CPU throttling, the click as soon as the title takes one): the sheet never under ${DARK_MIN} from the press to the story's first frame`, out.every((x) => !x.bad.length),
+      out.map((x) => `${x.how}: ${x.bad.length ? `FAIL ${x.bad.join(', ')}` : 'ok'} (${x.note})`).join(' | '));
+  }
+
+  if (want('o')) {
+    const page = await openPage({ reduced: true, waitUntil: 'domcontentloaded', dark: true });
+    const bad = [];
+    let note = '';
+    try {
+      await page.waitForFunction('window.__opDark && window.__opDark.onAt != null', { timeout: 90000, polling: 50 });
+      const D = await page.evaluate(() => window.__opDark);
+      const k = darkOver(D, D.firstAt);
+      if (k.least == null || k.least < DARK_MIN) bad.push(`the sheet ${f3(k.least)} at ${f3(k.at)} s after the first frame`);
+      note = `${k.n} frames from the first with a canvas to the story's first (${f3(k.toStory)} s); least sheet ${f3(k.least)}`;
+    } catch (e) { bad.push(`threw ${e.message.split('\n')[0]}`); }
+    check('o', `reduced motion, first visit: the sheet never under ${DARK_MIN} from the first frame to the story's first`, !bad.length, `${bad.join('; ') || 'ok'}; ${note}`);
+    await page.browser().close().catch(() => {});
+  }
+
+  if (want('p')) {
+    const out = [];
+    // A drag of 160 px over 12 moves from the frame's centre: the mouse, or
+    // on the phone one finger.
+    const drag = async (page) => {
+      const x0 = Math.round(VIEW.width / 2), y0 = Math.round(VIEW.height / 2);
+      if (MOBILE) {
+        const cdp = await page.createCDPSession();
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
+        for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (160 * i) / 12, y: y0 }] }); await wait(16); }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach().catch(() => {});
+      } else {
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        for (let i = 1; i <= 12; i++) { await page.mouse.move(x0 + (160 * i) / 12, y0); await wait(16); }
+        await page.mouse.up();
+      }
+    };
+    for (const how of ['drag at 0.5 s, again at 1.5 s', 'skip intro at 1 s']) {
+      const page = await openPage();
+      await page.waitForSelector('[data-title-root]', { timeout: 60000 });
+      await install(page);
+      await landed(page, 800);
+      await clickTitle(page);
+      const bad = [];
+      let note = '';
+      try {
+        await page.waitForFunction('window.__opMinute.getState().active && window.__opMinute.getState().kind === "intro"', { timeout: 5000, polling: 16 });
+        if (how.startsWith('drag')) {
+          await page.waitForFunction('window.__scene.cine.on && window.__scene.cine.t >= 0.5', { timeout: 10000, polling: 16 });
+          const a1 = await page.evaluate(() => ({ t: window.__scene.cine.t, dip: window.__scene.cine.dip }));
+          await drag(page);
+          await wait(300);
+          const mid = await page.evaluate(() => ({ active: window.__opMinute.getState().active, mode: window.__minute.state().mode, t: window.__scene.cine.on ? window.__scene.cine.t : null }));
+          if (!(mid.active && mid.mode === 'run')) bad.push(`the drag in the fade up ended the story (active ${mid.active}, mode ${mid.mode})`);
+          await page.waitForFunction('window.__scene.cine.on && window.__scene.cine.t >= 1.5', { timeout: 10000, polling: 16 });
+          const a2 = await page.evaluate(() => ({ t: window.__scene.cine.t, dip: window.__scene.cine.dip }));
+          await drag(page);
+          note = `first drag at ${f2(a1.t)} s (dip ${f2(a1.dip)}), still playing 0.3 s later (mode ${mid.mode}, t ${f2(mid.t)} s); second at ${f2(a2.t)} s (dip ${f2(a2.dip)})`;
+        } else {
+          await page.waitForFunction('window.__scene.cine.on && window.__scene.cine.t >= 1', { timeout: 10000, polling: 16 });
+          const t = await page.evaluate(() => window.__scene.cine.t);
+          await page.click('[data-mg-skip]');
+          note = `pressed at ${f2(t)} s`;
+        }
+        const end = await endState(page);
+        bad.push(...end.bad);
+        note += `; ${end.note}`;
+      } catch (e) { bad.push(`threw ${e.message.split('\n')[0]}`); }
+      out.push({ how, bad, note });
+      await page.browser().close().catch(() => {});
+    }
+    check('p', 'a drag in the fade up is ignored and one after it ends at home as d; "skip intro" at 1 s ends at home as d', out.every((x) => !x.bad.length),
+      out.map((x) => `${x.how}: ${x.bad.length ? `FAIL ${x.bad.join(', ')}` : 'ok'} (${x.note})`).join(' | '));
+  }
+
   if (pageErrors.length) check('-', 'no page errors over the whole run', false, pageErrors.slice(0, 3).join(' | '));
 } catch (e) {
   console.error(`verify-opening: ${e.stack || e.message}`);

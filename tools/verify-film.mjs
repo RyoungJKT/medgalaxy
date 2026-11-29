@@ -69,6 +69,7 @@ import { inflateSync } from 'node:zlib';
 import { FILM, FILM_SKIP, PULSE, everyLine, FILM_HERO_ID } from '../src/utils/filmTimeline.js';
 import { HERO_BAND, FOV_DEG } from '../src/utils/filmCamera.js';
 import { fmtWord } from '../src/utils/captions.js';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
@@ -318,7 +319,8 @@ async function openPage({ seen = false, throwStorage = false, reduced = false, q
   await page.setViewport(view);
   if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.evaluateOnNewDocument(RECORDER, { seen, seenKey: SEEN_KEY, throwStorage, skipAt, marker });
-  const u = new URL(BASE);
+  // The film: behind ?opening=film since the opening story became the default.
+  const u = new URL(withFilm(BASE));
   if (query) for (const [k, v] of new URLSearchParams(query)) u.searchParams.set(k, v);
   await page.goto(u.href, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined && window.__scene && window.__scene.camera', { timeout: 30000 });

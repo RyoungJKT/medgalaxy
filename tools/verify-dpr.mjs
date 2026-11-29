@@ -66,9 +66,11 @@
 // Run through the server wrapper:
 //   node tools/with-server.mjs --port 5283 -- tools/verify-dpr.mjs [--headed] [--fps]
 import puppeteer from 'puppeteer-core';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = process.env.MG_URL || 'http://localhost:5280';
+// The film: behind ?opening=film since the opening story became the default.
+const URL = withFilm(process.env.MG_URL || 'http://localhost:5280');
 const args = process.argv.slice(2);
 const headed = args.includes('--headed');
 const doFps = args.includes('--fps');

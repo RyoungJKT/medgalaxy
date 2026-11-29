@@ -58,6 +58,7 @@
 import puppeteer from 'puppeteer-core';
 import { FILM } from '../src/utils/filmTimeline.js';
 import { mkdirSync } from 'node:fs';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
@@ -121,7 +122,7 @@ async function openSession({ mobile = false, dpr = 2 } = {}) {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewport(VIEW);
   await page.evaluateOnNewDocument(COUNTER);
-  const u = new URL(BASE);
+  const u = new URL(withFilm(BASE));
   u.searchParams.set('level', '0');
   await page.goto(u.href, { waitUntil: 'networkidle2', timeout: 60000 });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });

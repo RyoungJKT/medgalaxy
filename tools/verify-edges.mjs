@@ -13,9 +13,11 @@
 // Prints one PASS or FAIL line per check and exits 1 on any failure.
 import puppeteer from 'puppeteer-core';
 import { FILM } from '../src/utils/filmTimeline.js';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = process.env.MG_URL || 'http://localhost:5280';
+// The film: behind ?opening=film since the opening story became the default.
+const URL = withFilm(process.env.MG_URL || 'http://localhost:5280');
 const REST_WITHIN_MS = 1000;
 const HOLD_MS = 2000;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
