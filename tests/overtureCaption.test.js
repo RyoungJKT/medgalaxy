@@ -413,6 +413,108 @@ describe('OvertureCaption line change', () => {
   });
 });
 
+// A caption that arrives while the block is fading out (the stories space two
+// captions by 0.2 s, shorter than the exit fade) is a fresh entrance: the old
+// caption's lines are not copied back to fade out a second time.
+const { lineChange } = await import('../src/components/ui/OvertureCaption.jsx');
+
+describe('lineChange', () => {
+  it('plays the line-change motion only for a change of lines on a block visible at the previous commit', () => {
+    const A = 'a', AB = 'a\nb', B = 'b';
+    // [prevKey, linesKey, visible, wasVisible, play]
+    const table = [
+      [null, A, true, false, false],     // the first caption: an entrance
+      [A, A, true, true, false],         // same lines
+      [A, AB, true, true, true],         // a second line arrives, no gap
+      [AB, B, true, true, true],         // a line replaced, no gap
+      [A, A, false, true, false],        // the exit begins
+      [A, B, true, false, false],        // a caption during the exit fade
+      ['', B, true, false, false],       // a caption after the block was gone
+      [A, B, false, false, false],       // not visible at all
+    ];
+    for (const [p, k, v, w, play] of table) expect(lineChange(p, k, v, w), JSON.stringify([p, k, v, w])).toBe(play);
+  });
+});
+
+describe('OvertureCaption caption during the exit fade', () => {
+  const root = (m) => ({ children: m.container.children, type: 'root' });
+  const leavingOf = (m) => find(root(m), (n) => n.props && n.props['data-mg-overture-leaving'] !== undefined);
+  const shadeOf = (m) => find(root(m), (n) => n.props && n.props['data-mg-overture-shade'] !== undefined)[0];
+  const textNode = (m, text) => find(root(m), (n) => n.type === 'div' && n.children.length === 1 && n.children[0].text === text)[0];
+
+  it('caption A, then none, then caption B before the exit timer: no copy of A, no slide, the shade eases back', () => {
+    vi.useFakeTimers();
+    try {
+      mockState = { overtureActive: false, overtureCaption: null };
+      useMinute.setState({ active: true, caption: { lines: [M1], data: 'the old small line' } });
+      const m = mountMeasured(React.createElement(OvertureCaption));
+      expect(textNode(m, nb(M1))).toBeTruthy();
+      useMinute.setState({ caption: null });
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      expect(shadeOf(m).props.style.opacity).toBe(0);
+      vi.advanceTimersByTime(200);           // E.GAP: shorter than the exit fade
+      useMinute.setState({ caption: { lines: [M2], data: 'the new small line' } });
+      m.render(React.createElement(OvertureCaption, { tick: 2 }));
+      expect(leavingOf(m)).toEqual([]);
+      expect(textNode(m, nb(M1))).toBeUndefined();
+      expect(textNode(m, nb(M2))).toBeTruthy();
+      // The shade comes back up from where its fade stands, not in one frame.
+      const shade = shadeOf(m);
+      expect(shade.props.style.opacity).toBe(1);
+      expect(shade.props.style.transition).toContain(`opacity ${DUR.ui}ms`);
+      // and the new line does not slide from the old line's place
+      const wrap = textNode(m, nb(M2)).parent;
+      expect(wrap.log).toEqual([]);
+      vi.advanceTimersByTime(DUR.ui + 50);
+      expect(leavingOf(m)).toEqual([]);
+      expect(textNode(m, nb(M2))).toBeTruthy();
+    } finally {
+      useMinute.setState({ active: false, caption: null });
+      vi.useRealTimers();
+    }
+  });
+
+  it('a second line after such an entrance still slides the first up, as with no gap', () => {
+    vi.useFakeTimers();
+    try {
+      mockState = { overtureActive: false, overtureCaption: null };
+      useMinute.setState({ active: true, caption: { lines: [HERO] } });
+      const m = mountMeasured(React.createElement(OvertureCaption));
+      useMinute.setState({ caption: null });
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      vi.advanceTimersByTime(200);
+      useMinute.setState({ caption: { lines: [M1] } });
+      m.render(React.createElement(OvertureCaption, { tick: 2 }));
+      const wrap = textNode(m, nb(M1)).parent;
+      useMinute.setState({ caption: { lines: [M1, M2] } });
+      m.render(React.createElement(OvertureCaption, { tick: 3 }));
+      expect(wrap.log).toEqual(['translateY(30px)', '']);
+      expect(leavingOf(m)).toEqual([]);
+    } finally {
+      useMinute.setState({ active: false, caption: null });
+      vi.useRealTimers();
+    }
+  });
+
+  it('a line replaced with no gap still leaves as a copy at the old place', () => {
+    vi.useFakeTimers();
+    try {
+      mockState = { overtureActive: false, overtureCaption: null };
+      useMinute.setState({ active: true, caption: { lines: [M1] } });
+      const m = mountMeasured(React.createElement(OvertureCaption));
+      useMinute.setState({ caption: { lines: [M2] } });
+      m.render(React.createElement(OvertureCaption, { tick: 1 }));
+      const out = leavingOf(m);
+      expect(out.length).toBe(1);
+      expect(texts({ children: out, type: 'root' })).toEqual([nb(M1)]);
+      expect(out[0].children[0].props.style.animation).toContain(`overtureLineOut ${DUR.ui}ms`);
+    } finally {
+      useMinute.setState({ active: false, caption: null });
+      vi.useRealTimers();
+    }
+  });
+});
+
 // The minute's clock and tally (mounted by the story's own task).
 const { default: StoryClock, formatClock } = await import('../src/components/ui/StoryClock.jsx');
 const { EMBER_RED } = await import('../src/utils/igniteColor.js');

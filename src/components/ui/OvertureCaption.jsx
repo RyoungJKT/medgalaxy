@@ -68,6 +68,16 @@ export function joinNumberUnit(text) {
   return typeof text === 'string' ? text.replace(/(^|[^\w])(\d[\d,.]*) +(?=[A-Za-z])/g, '$1$2\u00a0') : text;
 }
 
+// Whether a change of lines plays as motion (a line that stays slides to its
+// new place, a line that goes fades out as a copy at its old one). Only on a
+// block that was visible at the previous commit and still is: a caption that
+// arrives while the block fades out (the stories space two captions by less
+// than the exit fade) or after it has gone is a fresh entrance, its lines
+// fade in and no line of the caption before it comes back. Pure.
+export function lineChange(prevKey, linesKey, visible, wasVisible) {
+  return prevKey !== null && prevKey !== linesKey && !!visible && !!wasVisible;
+}
+
 export default function OvertureCaption() {
   const overtureActive = useStore((s) => s.overtureActive ?? false);
   const overtureCaption = useStore((s) => s.overtureCaption ?? null);
@@ -115,6 +125,7 @@ export default function OvertureCaption() {
   const lineEls = useRef(new Map());   // text -> the line's slide wrapper
   const prevRef = useRef(new Map());   // text -> { top, bottom, lead } after the last commit
   const prevKeyRef = useRef(null);
+  const wasVisibleRef = useRef(false); // the block visible at the previous commit
   const [leaving, setLeaving] = useState([]);
   const leaveTimer = useRef(null);
   const leaveId = useRef(0);
@@ -136,8 +147,15 @@ export default function OvertureCaption() {
 
   useIsoLayoutEffect(() => {
     const prevKey = prevKeyRef.current;
+    const wasVisible = wasVisibleRef.current;
     prevKeyRef.current = linesKey;
-    if (prevKey === null || prevKey === linesKey || !visible) { record(); return; }
+    wasVisibleRef.current = visible;
+    if (!lineChange(prevKey, linesKey, visible, wasVisible)) {
+      // A fresh entrance: no copy of an earlier line still waiting to fade.
+      if (visible && !wasVisible && leaving.length) { clearTimeout(leaveTimer.current); setLeaving([]); }
+      record();
+      return;
+    }
     const prev = prevRef.current;
     let shift = 0;
     lines.forEach((text) => {
@@ -178,7 +196,10 @@ export default function OvertureCaption() {
 
   return (
     <>
-      {/* The shade: no edge, clear at its top, fading in and out with the caption. */}
+      {/* The shade: no edge, clear at its top, fading in and out with the caption.
+        Its opacity always eases, so a caption that arrives during the exit
+        fade brings it back up from where it stands; its first entrance is
+        the overtureShadeIn keyframes. */}
       <div
         data-mg-overture-shade=""
         aria-hidden="true"
@@ -188,7 +209,7 @@ export default function OvertureCaption() {
           zIndex: 45, pointerEvents: 'none',
           background: SHADE,
           opacity: visible ? 1 : 0,
-          transition: fade,
+          transition: `opacity ${EXIT_MS}ms ease`,
         }}
       />
       <div
