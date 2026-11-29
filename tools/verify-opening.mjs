@@ -26,11 +26,11 @@
 //      the story's start, and no home chrome (header, home band, hint chips)
 //      is visible from the click to the story's end. Done twice: a late click
 //      (the fly-in landed) and an early one (as soon as the fly-in is in
-//      flight); for the early one, no frame between the click and the dark
-//      (the sheet under 0.5) shows the spheres or the camera jump (the
-//      spheres' drawn screen positions, frame to frame: a frame whose move
-//      stands out from the frames on both sides; the speed of the fly-in's
-//      force-land under the rising sheet is printed); both open the story with the camera at the
+//      flight); for the early one, no cut is seen and the spheres only land
+//      (jumpOf below: the camera's steps under the sheet and its placement
+//      at home's seat in the dark; each sphere's path toward its landing
+//      place against the forced landing's own ease; the landing's speed
+//      reported as accepted); both open the story with the camera at the
 //      same distance from the origin (home's resting seat: CAM_DIST)
 //   b  captions: in the late click's play, the captions come in the order
 //      what, centre, outer, edge, deaths, hero, distance, explore, each the
@@ -51,8 +51,10 @@
 //      with film=1): the title, a click, the story; the address has no
 //      film=1 once it plays
 //   h  reduced motion, first visit: no title, the story starts by itself;
-//      warp, roll, fovAdd and push 0, the streaks not drawn, no drawn bank or
-//      wider view on every sampled frame; it ends as d
+//      sampled from its first frame (a sampler put in before the page's
+//      scripts run): warp, roll, fovAdd and push 0, the streak object found
+//      and not drawn, the camera read and no bank or wider view on every
+//      frame; it ends as d
 //   i  ?opening=film, first visit: after the click the film plays
 //      (overtureActive true, the story not active) and ends at home
 //   j  in the late click's play, the caption block and the counter block lie
@@ -134,6 +136,8 @@ async function installHelpers() {
   const pw = await import('/src/content/plainWords.js');
   const hp = await import('/src/utils/helpers.js');
   const ls = await import('/src/utils/lookState.js');
+  const mo = await import('/src/utils/motion.js');
+  const asmMod = await import('/src/utils/assembly.js');
   const D = window._store.getState().diseases;
   const n = D.length;
   const stops = es2.introStops(D);
@@ -148,11 +152,13 @@ async function installHelpers() {
     lines: captions.flatMap((c) => c.lines.map((l) => ({ id: c.id, line: norm(l), read: tm.readMs(l) / 1000 }))),
     names: D.map((d) => pw.plainName(d)),
     deathSphere: D.map((d) => ls.hasSphere(ls.ringGroup(d))),
+    // The forced landing's ease (AssemblyFlight: arrival((now - start) / ASM.skip)), sampled.
+    ease: { skip: asmMod.ASM.skip, curve: Array.from({ length: 2001 }, (_, i) => mo.arrival(i / 2000)) },
   };
 
   // The camera as drawn, and the spheres' screen positions, captured as the
   // renderer draws the spheres (their mesh's onBeforeRender).
-  const cap = window.__opCap = { n: 0, up: [0, 1, 0], fwd: [0, 0, -1], fov: null, jumps: [], jumpOn: false, prev: null, cam: null };
+  const cap = window.__opCap = { n: 0, up: [0, 1, 0], fwd: [0, 0, -1], fov: null, jumps: [], jumpOn: false };
   const W_UP = [0, 1, 0];
   const bankOf = (up, fwd) => {
     const d = W_UP[0] * fwd[0] + W_UP[1] * fwd[1] + W_UP[2] * fwd[2];
@@ -166,7 +172,7 @@ async function installHelpers() {
     const mesh = window.__scene.instancedMesh;
     if (!mesh || mesh.__opcap) return !!mesh;
     const prev = mesh.onBeforeRender;
-    let v = null, m = null;
+    let m = null;
     mesh.onBeforeRender = function (renderer, scene, camera, ...rest) {
       if (camera === window.__scene.camera) {
         const e = camera.matrixWorld.elements;
@@ -176,27 +182,30 @@ async function installHelpers() {
         cap.fov = camera.fov;
         cap.n++;
         if (cap.jumpOn) {
-          if (!v) { v = camera.position.clone(); m = camera.matrixWorld.clone(); }
+          // The frame as drawn: every sphere's world position (its instance
+          // matrix under the mesh's), the camera's view-projection, its
+          // place, and the sheet.
+          if (!m) m = camera.matrixWorld.clone();
           const k = Math.min(this.count || n, n);
-          const pts = new Float32Array(k * 2);
+          const pos = new Array(k * 3);
+          const me = this.matrixWorld.elements;
           for (let i = 0; i < k; i++) {
             this.getMatrixAt(i, m);
-            v.setFromMatrixPosition(m).applyMatrix4(this.matrixWorld).project(camera);
-            pts[i * 2] = (v.x * 0.5 + 0.5) * innerWidth;
-            pts[i * 2 + 1] = (-v.y * 0.5 + 0.5) * innerHeight;
+            const e2 = m.elements, x = e2[12], y = e2[13], z = e2[14];
+            pos[i * 3] = me[0] * x + me[4] * y + me[8] * z + me[12];
+            pos[i * 3 + 1] = me[1] * x + me[5] * y + me[9] * z + me[13];
+            pos[i * 3 + 2] = me[2] * x + me[6] * y + me[10] * z + me[14];
           }
-          const cp = [camera.position.x, camera.position.y, camera.position.z];
-          if (cap.prev && cap.prev.length === pts.length) {
-            const dd = [];
-            for (let i = 0; i < k; i++) dd.push(Math.hypot(pts[i * 2] - cap.prev[i * 2], pts[i * 2 + 1] - cap.prev[i * 2 + 1]));
-            dd.sort((a, b) => a - b);
-            cap.jumps.push({
-              at: performance.now(), sheet: window.__scene.filmDip.a,
-              p90: dd[Math.floor(0.9 * (dd.length - 1))], max: dd[dd.length - 1],
-              cam: Math.hypot(cp[0] - cap.cam[0], cp[1] - cap.cam[1], cp[2] - cap.cam[2]),
-            });
-          }
-          cap.prev = pts; cap.cam = cp;
+          const vp = m.copy(camera.projectionMatrix).multiply(camera.matrixWorldInverse).elements.slice();
+          const asm = window.__scene.assembly;
+          // `at`: the frame's own time (document.timeline.currentTime is the
+          // rAF timestamp the whole frame shares, the clock the fly-in runs
+          // on), not the moment this mesh happens to be drawn within it.
+          const ft = document.timeline && document.timeline.currentTime;
+          cap.jumps.push({
+            at: Number.isFinite(ft) ? ft : performance.now(), sheet: window.__scene.filmDip.a, pos, vp, W: innerWidth, H: innerHeight,
+            cam: [camera.position.x, camera.position.y, camera.position.z], asm: !!(asm && asm.active),
+          });
         }
       }
       if (prev) return prev.call(this, renderer, scene, camera, ...rest);
@@ -221,15 +230,18 @@ async function installHelpers() {
   const inView = (b) => b.r - b.l > 0 && b.b - b.t > 0 && b.r > 0 && b.l < innerWidth && b.b > 0 && b.t < innerHeight;
   window.__opCaption = () => {
     const el = document.querySelector('[data-mg-overture-caption]');
-    if (!el) return { on: false, text: '', box: null };
+    if (!el) return { on: false, vis: false, text: '', box: null };
     const b = boxOf(el);
-    return { on: opOf(el) >= 0.5 && inView(b), text: norm(el.textContent), box: b };
+    const op = opOf(el);
+    // vis: opacity 0.5 or more and a box with an area, on screen or not (j).
+    return { on: op >= 0.5 && inView(b), vis: op >= 0.5 && b.r - b.l > 0 && b.b - b.t > 0, text: norm(el.textContent), box: b };
   };
   window.__opHud = () => {
     const el = document.querySelector('[data-mg-cine-hud]');
-    if (!el) return { on: false, box: null };
+    if (!el) return { on: false, vis: false, box: null };
     const b = boxOf(el);
-    return { on: opOf(el) >= 0.5 && inView(b), box: b };
+    const op = opOf(el);
+    return { on: op >= 0.5 && inView(b), vis: op >= 0.5 && b.r - b.l > 0 && b.b - b.t > 0, box: b };
   };
   window.__opBars = () => [...document.querySelectorAll('[data-mg-cine-bar]')].filter((el) => opOf(el) > 0.05 && inView(boxOf(el))).length;
   const seen = (el) => { const b = boxOf(el); return opOf(el) > 0.5 && inView(b); };
@@ -300,7 +312,7 @@ async function installHelpers() {
         run.samples.push({
           at: now, sheet: window.__scene.filmDip.a, active, kind: mm.kind, on: !!c.on, t: c.on ? c.t : null,
           warp: c.warp, roll: c.roll, fovAdd: c.fovAdd, push: c.push, mark: c.mark, markI: c.markI, dip: c.dip,
-          cap: { on: cp.on, text: cp.text, box: cp.on ? cp.box : null }, hud: { on: hud.on, box: hud.on ? hud.box : null },
+          cap: { on: cp.on, vis: cp.vis, text: cp.text, box: cp.vis ? cp.box : null }, hud: { on: hud.on, vis: hud.vis, box: hud.vis ? hud.box : null },
           chrome: ch, bank: d.bank, fov: d.fov,
           markDrawn: inHero ? window.__opMark() : null, heroLabel: inHero ? window.__opLabel(window.__op.hero) : null,
           streak: window.__opStreak(), title: !!document.querySelector('[data-title-root]'),
@@ -321,7 +333,47 @@ async function installHelpers() {
 
 // A browser of its own. `seen`: the key set before load. `query`: added to
 // the address. `throttle`: CPU throttling rate.
-async function openPage({ seen = false, query = '', reduced = false, view = VIEW, throttle = 0, waitUntil = 'networkidle2' } = {}) {
+// Reduced motion's sampler (h), put in before the page's scripts run, so the
+// story is sampled from its first frame: the channels, the camera as last
+// drawn (its matrix and view, null when there is none) and the streak object
+// (null when not found).
+function earlySampler() {
+  const W_UP = [0, 1, 0];
+  const out = window.__opEarly = { samples: [], title: false, start: null, end: null };
+  let streak = null;
+  const tick = () => {
+    if (document.querySelector('[data-title-root]')) out.title = true;
+    const sc = window.__scene;
+    const c = sc && sc.cine;
+    if (c && c.on) {
+      if (out.start == null) out.start = performance.now();
+      const cam = sc.camera;
+      let bank = null, fov = null;
+      if (cam) {
+        const e = cam.matrixWorld.elements;
+        const ul = Math.hypot(e[4], e[5], e[6]), fl = Math.hypot(e[8], e[9], e[10]);
+        const up = [e[4] / ul, e[5] / ul, e[6] / ul], fwd = [-e[8] / fl, -e[9] / fl, -e[10] / fl];
+        const d = W_UP[1] * fwd[1];
+        const u = [-d * fwd[0], 1 - d * fwd[1], -d * fwd[2]];
+        const uu = Math.hypot(u[0], u[1], u[2]);
+        bank = uu > 1e-6 ? Math.acos(Math.max(-1, Math.min(1, (up[0] * u[0] + up[1] * u[1] + up[2] * u[2]) / uu))) * 180 / Math.PI : null;
+        fov = cam.fov;
+      }
+      if (!streak) {
+        let root = sc.instancedMesh;
+        while (root && root.parent) root = root.parent;
+        streak = root ? root.getObjectByName('cine-warp-streaks') || null : null;
+      }
+      let drawn = null;
+      if (streak) { drawn = true; for (let e = streak; e; e = e.parent) if (!e.visible) { drawn = false; break; } }
+      out.samples.push({ t: c.t, warp: c.warp, roll: c.roll, fovAdd: c.fovAdd, push: c.push, bank, fov, streak: drawn, sheet: sc.filmDip.a });
+    } else if (out.start != null && out.end == null) out.end = performance.now();
+    if (out.end == null) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+async function openPage({ seen = false, query = '', reduced = false, view = VIEW, throttle = 0, waitUntil = 'networkidle2', early = false } = {}) {
   const br = await puppeteer.launch({
     executablePath: CHROME, headless: 'new', protocolTimeout: 600000,
     args: [`--window-size=${view.width},${view.height}`, '--use-gl=angle'],
@@ -339,6 +391,7 @@ async function openPage({ seen = false, query = '', reduced = false, view = VIEW
     window.__opClickAt = null;
     window.addEventListener('click', () => { if (window.__opClickAt == null) window.__opClickAt = performance.now(); }, true);
   });
+  if (early) await page.evaluateOnNewDocument(earlySampler);
   if (throttle > 1) {
     const cdp = await page.createCDPSession();
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
@@ -495,7 +548,7 @@ async function firstVisitEarly() {
   // As soon as the fly-in is in flight, with a few frames of its motion to compare against.
   await page.waitForFunction('window._store.getState().introStarted && window._store.getState().introPhase >= 1', { timeout: 60000, polling: 16 });
   await page.evaluate(() => { window.__opCap.jumpOn = true; });
-  await wait(400);
+  await wait(650);
   const pre = await page.evaluate(() => ({ introPhase: window._store.getState().introPhase, renders: window.__opCap.jumps.length }));
   await page.evaluate(() => window.__opStart({ until: 2.5 }));
   await clickTitle(page);
@@ -504,48 +557,127 @@ async function firstVisitEarly() {
   r.clickAt = await page.evaluate(() => window.__opClickAt);
   const jumps = await page.evaluate(() => { window.__opCap.jumpOn = false; return window.__opCap.jumps; });
   await key(page, 'Escape');
-  return { page, r, jumps, pre };
+  const ease = await page.evaluate(() => window.__op.ease);
+  return { page, r, jumps, pre, ease };
 }
 
-// The frames between the click and the dark: from the click to the first
-// frame the sheet stands at 0.5 or more (the fade up after the story's start
-// is reported apart, as `fade`).
-function jumpOf(jumps, clickAt) {
-  const before = jumps.filter((j) => j.at < clickAt).slice(-20);
-  const darkAt = (jumps.find((j) => j.at >= clickAt && j.sheet >= 0.5) || { at: Infinity }).at;
-  const after = jumps.filter((j) => j.at >= clickAt && j.at < darkAt && j.sheet < 0.5);
-  const fade = jumps.filter((j) => j.at > darkAt && j.sheet < 0.5);
-  const fadeWorst = fade.reduce((m, j) => (j.p90 > m.p90 ? j : m), { p90: 0, sheet: null, at: 0 });
-  const base = before.reduce((m, j) => Math.max(m, j.p90), 0);
-  const baseCam = before.reduce((m, j) => Math.max(m, j.cam), 0);
-  // A jump is a frame whose move stands out from the frames on both sides of
-  // it (a cut in position), not a steady speed-up: the click force-lands a
-  // fly-in in flight over 0.5 s on its own arrival curve (src/utils/assembly.js
-  // ASM.skip), a continuous move, measured and printed (`speed`).
-  const seqJ = jumps.filter((j) => j.at >= (before.length ? before[before.length - 1].at : clickAt) && j.at <= darkAt + 40);
-  // Compared as speeds (px per ms), so a long frame (a hitch) that carries a
-  // steady move further reads as the hitch it is, not as a jump.
-  const v = (k) => seqJ[k].p90 / Math.max(1, seqJ[k].at - (k > 0 ? seqJ[k - 1].at : seqJ[k].at - 16.7));
-  let spike = null;
-  for (let k = 1; k + 1 < seqJ.length; k++) {
-    const j = seqJ[k];
-    if (j.at < clickAt || j.at >= darkAt) continue;
-    const side = Math.max(v(k - 1), v(k + 1));
-    if (v(k) > 2 * side + 1.2 && (!spike || v(k) > spike.v)) spike = { ...j, v: v(k), dt: j.at - seqJ[k - 1].at };
-  }
-  let hitch = 0;
-  for (let k = 1; k < seqJ.length; k++) if (seqJ[k].at >= clickAt && seqJ[k].at < darkAt) hitch = Math.max(hitch, seqJ[k].at - seqJ[k - 1].at);
-  const limitCam = 2 * baseCam + 5;
-  const worst = after.reduce((m, j) => (j.p90 > m.p90 ? j : m), { p90: 0, cam: 0, max: 0 });
-  const worstCam = after.reduce((m, j) => Math.max(m, j.cam), 0);
+// The early click, as the controller ruled: the rush of the spheres after
+// the click is accepted behaviour. It is the fly-in's own forced landing
+// (forceLand in src/utils/assembly.js, over ASM.skip = 0.5 s, eased by
+// arrival() in src/utils/motion.js: the same move the film path plays in full
+// view when the title is clicked early). What the dark must hide is the cut:
+// the camera placed at home's seat, and the settle. So:
+//   (i)  no cut is seen: on every frame with the sheet under 0.99 the
+//        camera's step is at most its largest step in the 0.5 s before the
+//        click plus CAM_STEP_TOL, and the camera's placement at home's seat
+//        (the frame its distance from the origin becomes CAM_DIST) is on a
+//        frame with the sheet at 0.99 or more;
+//   (ii) the spheres only land, never teleport: from the click to the
+//        placement, on every frame with the sheet under 0.99, each sphere's
+//        screen distance to the place it ends at (its position on the
+//        placement's own frame, the landing done) never grows by more
+//        than MONO_PX, and each frame it covers no more of the world distance
+//        it had left at the click (the first frame drawn after it, the forced
+//        landing's own start) than the ease allows for that frame's length
+//        (the steepest step of arrival() over that length), times EASE_SLACK;
+//   (iii) reported, not judged ("accepted: the fly-in's forced landing"): the
+//        peak ratio of the spheres' screen speed (90th percentile, px per ms)
+//        after the click to their fastest before it, and the sheet then.
+const SHEET_DARK = 0.99;
+const CAM_STEP_TOL = 0.5;   // world units, on top of the fly-in's own largest step
+const MONO_PX = 1;
+const EASE_SLACK = 1.5;
+function jumpOf(jumps, clickAt, ease) {
+  const F = [...jumps].sort((a, b) => a.at - b.at);
   const bad = [];
-  if (before.length < 3) bad.push(`only ${before.length} frames of the fly-in measured before the click`);
-  if (!after.length) bad.push('no frame drawn between the click and the dark');
-  if (spike) bad.push(`the spheres jumped ${f2(spike.p90)} px in one ${f2(spike.dt)} ms frame (90th percentile, ${f2(spike.v)} px/ms) under a sheet of ${f2(spike.sheet)}, against the frames on either side`);
-  if (worstCam > limitCam) bad.push(`the camera moved ${f2(worstCam)} in one frame against ${f2(baseCam)} before the click`);
-  if (process.env.OPENING_DUMP) writeFileSync(process.env.OPENING_DUMP, JSON.stringify({ clickAt, darkAt, jumps: jumps.map((j) => ({ ...j, ms: j.at - clickAt })) }, null, 1));
-  const speed = after.map((j) => { const k = seqJ.indexOf(j); return `${f2(j.sheet)}:${Math.round(j.p90)}px/${k > 0 ? Math.round(j.at - seqJ[k - 1].at) : '-'}ms`; }).join(' ');
-  return { bad, note: `${after.length} frames between the click and the dark, ${spike ? "a jump" : "no jump"} (sheet:move/frame time ${speed}; longest frame ${f2(hitch)} ms); spheres at most ${f2(worst.p90)} px a frame (90th pct; before the click ${f2(base)}), camera at most ${f2(worstCam)} a frame (before ${f2(baseCam)}); in the fade up (${fade.length} frames under a sheet of 0.5) at most ${f2(fadeWorst.p90)} px a frame${fade.length ? ` (sheet ${f2(fadeWorst.sheet)}, ${f2((fadeWorst.at - clickAt) / 1000)} s after the click)` : ''}` };
+  const dist3 = (a, i, b, j) => Math.hypot(a[i] - b[j], a[i + 1] - b[j + 1], a[i + 2] - b[j + 2]);
+  const camStep = (k) => (k > 0 ? dist3(F[k].cam, 0, F[k - 1].cam, 0) : 0);
+  const scr = (fr, p, o) => {
+    const e = fr.vp, x = p[o], y = p[o + 1], z = p[o + 2];
+    const w = e[3] * x + e[7] * y + e[11] * z + e[15];
+    if (!(w > 1e-6)) return null;
+    return [((e[0] * x + e[4] * y + e[8] * z + e[12]) / w * 0.5 + 0.5) * fr.W, (-(e[1] * x + e[5] * y + e[9] * z + e[13]) / w * 0.5 + 0.5) * fr.H];
+  };
+  const k0 = F.findIndex((f) => f.at >= clickAt);
+  if (k0 < 1) return { bad: ['no frame drawn on both sides of the click'], note: '' };
+  // (i) the camera.
+  const preK = [];
+  for (let k = 1; k < k0; k++) if (F[k].at >= clickAt - 500) preK.push(k);
+  if (preK.length < 3) bad.push(`only ${preK.length} frames measured in the 0.5 s before the click`);
+  const preCam = preK.reduce((m, k) => Math.max(m, camStep(k)), 0);
+  const camD = (k) => Math.hypot(F[k].cam[0], F[k].cam[1], F[k].cam[2]);
+  let kp = -1;
+  for (let k = k0; k < F.length; k++) if (Math.abs(camD(k) - CAM_DIST) < CAM_TOL && Math.abs(camD(k - 1) - CAM_DIST) >= CAM_TOL) { kp = k; break; }
+  if (kp < 0) bad.push(`no frame placed the camera at home's seat (${CAM_DIST}) after the click`);
+  else if (!(F[kp].sheet >= SHEET_DARK)) bad.push(`the camera placed at home's seat on a frame with the sheet at ${f3(F[kp].sheet)}`);
+  let camWorst = { step: 0, sheet: null, k: -1 };
+  for (let k = k0; k < F.length; k++) {
+    if (!(F[k].sheet < SHEET_DARK)) continue;
+    const st = camStep(k);
+    if (st > camWorst.step) camWorst = { step: st, sheet: F[k].sheet, k };
+  }
+  if (camWorst.step > preCam + CAM_STEP_TOL) bad.push(`the camera stepped ${f2(camWorst.step)} in one frame under a sheet of ${f3(camWorst.sheet)} (its largest step before the click ${f2(preCam)}, tolerance ${CAM_STEP_TOL})`);
+  // (ii) the spheres, from the click to the placement.
+  // The place each sphere ends at: where it is drawn on the placement's own
+  // frame (the seam places the camera on the frame the landing finishes,
+  // after the fly-in's frame has written the landed seats).
+  const kEnd = kp > 0 ? kp : F.length - 1;
+  const endF = F[kEnd], refF = F[k0];
+  const n = Math.min(refF.pos.length, endF.pos.length) / 3;
+  if (endF.asm) bad.push('the fly-in still in flight on the frame the camera was placed');
+  // The steepest step the ease allows over dt ms.
+  const C = ease.curve, N = C.length - 1;
+  const at = (x) => { const c = Math.max(0, Math.min(1, x)) * N; const i = Math.floor(c); return i >= N ? C[N] : C[i] + (C[i + 1] - C[i]) * (c - i); };
+  const maxStep = (dtMs) => { const dx = dtMs / (ease.skip * 1000); let m = 0; for (let i = 0; i <= 400; i++) { const x = i / 400; m = Math.max(m, at(x + dx) - at(x)); } return m; };
+  let monoWorst = { grow: 0, i: -1, k: -1 }, fracWorst = { ratio: 0, i: -1, k: -1, cov: 0, allow: 0 }, judged = 0, moving = 0;
+  const dRef = [];
+  for (let i = 0; i < n; i++) dRef.push(dist3(refF.pos, i * 3, endF.pos, i * 3));
+  for (let i = 0; i < n; i++) {
+    const a0 = scr(refF, refF.pos, i * 3), b0 = scr(refF, endF.pos, i * 3);
+    if (a0 && b0 && Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) >= 2 && dRef[i] > 1e-3) moving++;
+  }
+  for (let k = k0 + 1; k <= kEnd; k++) {
+    const f = F[k], g = F[k - 1];
+    if (!(f.sheet < SHEET_DARK)) continue;
+    judged++;
+    const allow = EASE_SLACK * maxStep(f.at - g.at);
+    for (let i = 0; i < n; i++) {
+      const o = i * 3;
+      const pa = scr(f, f.pos, o), pe = scr(f, endF.pos, o), qa = scr(g, g.pos, o), qe = scr(g, endF.pos, o);
+      if (pa && pe && qa && qe) {
+        const grow = Math.hypot(pa[0] - pe[0], pa[1] - pe[1]) - Math.hypot(qa[0] - qe[0], qa[1] - qe[1]);
+        if (grow > monoWorst.grow) monoWorst = { grow, i, k };
+      }
+      if (dRef[i] > 1e-3) {
+        const cov = (dist3(g.pos, o, endF.pos, o) - dist3(f.pos, o, endF.pos, o)) / dRef[i];
+        const ratio = cov / Math.max(allow, 1e-9);
+        if (ratio > fracWorst.ratio) fracWorst = { ratio, i, k, cov, allow };
+      }
+    }
+  }
+  if (!judged) bad.push('no frame under the sheet between the click and the placement');
+  if (monoWorst.grow > MONO_PX) bad.push(`sphere ${monoWorst.i} moved ${f2(monoWorst.grow)} px away from where it lands, under a sheet of ${f3(F[monoWorst.k].sheet)}`);
+  if (fracWorst.ratio > 1) bad.push(`sphere ${fracWorst.i} covered ${f3(fracWorst.cov)} of its distance in one ${f2(F[fracWorst.k].at - F[fracWorst.k - 1].at)} ms frame, the ease allows ${f3(fracWorst.allow / EASE_SLACK)} (times ${EASE_SLACK}: ${f3(fracWorst.allow)}), under a sheet of ${f3(F[fracWorst.k].sheet)}`);
+  // (iii) the forced landing's speed, reported.
+  const p90speed = (k) => {
+    const f = F[k], g = F[k - 1], dt = Math.max(1, f.at - g.at), v = [];
+    for (let i = 0; i < n; i++) { const a = scr(f, f.pos, i * 3), b = scr(g, g.pos, i * 3); if (a && b) v.push(Math.hypot(a[0] - b[0], a[1] - b[1]) / dt); }
+    v.sort((x, y) => x - y);
+    return v.length ? v[Math.floor(0.9 * (v.length - 1))] : 0;
+  };
+  const vPre = preK.reduce((m, k) => Math.max(m, p90speed(k)), 0);
+  let peak = { v: 0, sheet: null };
+  for (let k = k0 + 1; k <= kEnd; k++) { if (!(F[k].sheet < SHEET_DARK)) continue; const v = p90speed(k); if (v > peak.v) peak = { v, sheet: F[k].sheet }; }
+  if (process.env.OPENING_DUMP) writeFileSync(process.env.OPENING_DUMP, JSON.stringify({ clickAt, kp, k0, frames: F.map((f) => ({ ms: f.at - clickAt, sheet: f.sheet, cam: f.cam, asm: f.asm })) }, null, 1));
+  const numbers = {
+    i: { preCam, camWorst: camWorst.step, camWorstSheet: camWorst.sheet, placeSheet: kp >= 0 ? F[kp].sheet : null, placeMs: kp >= 0 ? F[kp].at - clickAt : null },
+    ii: { judged, moving, n, monoGrow: monoWorst.grow, fracRatio: fracWorst.ratio, fracCov: fracWorst.cov, fracAllow: fracWorst.allow },
+    iii: { ratio: vPre > 0 ? peak.v / vPre : null, sheet: peak.sheet, vPre, vPeak: peak.v },
+  };
+  const note = `(i) camera: largest step before the click ${f2(preCam)}, under the sheet after it ${f2(camWorst.step)} (sheet ${f3(camWorst.sheet)}); placed at home's seat ${f2(numbers.i.placeMs)} ms after the click under a sheet of ${f3(numbers.i.placeSheet)}`
+    + `; (ii) spheres over ${judged} frames under the sheet (${moving} of ${n} still landing at the click): grew at most ${f2(monoWorst.grow)} px away from their landing place; largest step ${f3(fracWorst.ratio)} of what the ease allows times ${EASE_SLACK}`
+    + `; (iii) accepted: the fly-in's forced landing: speed up to ${f2(numbers.iii.ratio)} times its pace before the click (${f3(vPre)} to ${f3(peak.v)} px/ms), the sheet then ${f3(peak.sheet)}`;
+  return { bad, note, numbers };
 }
 
 function capOrder(S, ve) {
@@ -583,9 +715,11 @@ function readingOf(S, ve) {
 
 function insideFrame(S, W, H) {
   const out = (b) => b && (b.l < -0.5 || b.t < -0.5 || b.r > W + 0.5 || b.b > H + 0.5);
-  const capOut = S.filter((s) => s.cap.on && out(s.cap.box));
-  const hudOut = S.filter((s) => s.hud.on && out(s.hud.box));
-  return { capOut, hudOut, capOn: S.filter((s) => s.cap.on).length, hudOn: S.filter((s) => s.hud.on).length };
+  // Judged whenever the block is at opacity 0.5 or more, so a block wholly
+  // off screen is caught (its `on` needs part of it on screen).
+  const capOut = S.filter((s) => s.cap.vis && out(s.cap.box));
+  const hudOut = S.filter((s) => s.hud.vis && out(s.hud.box));
+  return { capOut, hudOut, capOn: S.filter((s) => s.cap.vis).length, hudOn: S.filter((s) => s.hud.vis).length };
 }
 
 // ── k: frames on a cold load ──
@@ -627,11 +761,11 @@ try {
       const early = await firstVisitEarly();
       const sl = seamOf(r, 'late');
       const se = seamOf(early.r, 'early');
-      const jm = jumpOf(early.jumps, early.r.clickAt);
+      const jm = jumpOf(early.jumps, early.r.clickAt, early.ease);
       const bad = [...(late.titleUp ? [] : ['no title on the first visit']), ...sl.bad, ...se.bad, ...jm.bad];
       if (!(early.pre.introPhase < 5)) bad.push(`the early click came after the fly-in landed (introPhase ${early.pre.introPhase})`);
       if (sl.d != null && se.d != null && Math.abs(sl.d - se.d) > CAM_TOL) bad.push(`first-frame camera late ${f2(sl.d)}, early ${f2(se.d)}`);
-      check('a', 'first visit: title up; after a click the sheet at 1, the story (kind intro) active and the sheet back to 0 in time, no home chrome; an early click shows no jump and opens on the same seat', !bad.length,
+      check('a', 'first visit: title up; after a click the sheet at 1, the story (kind intro) active and the sheet back to 0 in time, no home chrome; an early click shows no cut (camera) and no teleport (spheres) and opens on the same seat', !bad.length,
         `${bad.join('; ') || 'ok'}; ${sl.note}; ${se.note} (introPhase ${early.pre.introPhase} at the click); ${jm.note}`);
       await early.page.browser().close().catch(() => {});
     }
@@ -801,34 +935,37 @@ try {
   }
 
   if (want('h')) {
-    const page = await openPage({ reduced: true, waitUntil: 'domcontentloaded' });
-    let title = false;
-    const t0 = Date.now();
-    while (Date.now() - t0 < 1500) { if (await page.evaluate(() => !!document.querySelector('[data-title-root]'))) title = true; await wait(50); }
+    const page = await openPage({ reduced: true, waitUntil: 'domcontentloaded', early: true });
     await install(page);
-    if (await page.evaluate(() => !!document.querySelector('[data-title-root]'))) title = true;
     const T = page.__T;
-    await page.evaluate(() => window.__opStart({ until: 'home', startGuardMs: 20000 }));
-    await runDone(page, (T.end + 60) * 1000);
-    const r = await getRun(page);
-    const S = r.samples.filter((s) => s.active);
+    await page.waitForFunction('window.__opEarly && window.__opEarly.end != null', { timeout: (T.end + 60) * 1000, polling: 250 }).catch(() => {});
+    const E = await page.evaluate(() => window.__opEarly);
+    const S = E.samples;
     const bad = [];
-    if (title) bad.push('the title came up');
-    if (r.startAt == null) bad.push('the story never started by itself');
+    if (E.title) bad.push('the title came up');
+    if (E.start == null) bad.push('the story never started by itself');
+    if (E.end == null) bad.push('the story did not end');
+    const firstT = S.length ? S[0].t : null;
+    if (!(firstT != null && firstT <= 0.1)) bad.push(`the first sampled frame is at ${f2(firstT)} s, not the story's first`);
     const moved = S.filter((s) => ['warp', 'roll', 'fovAdd', 'push'].some((k) => !(Math.abs(s[k] || 0) < 1e-12)));
     if (moved.length) bad.push(`${moved.length} frames move, first at ${f2(moved[0].t)} s: warp ${moved[0].warp} roll ${moved[0].roll} fovAdd ${moved[0].fovAdd} push ${moved[0].push}`);
+    const noStreak = S.filter((s) => s.streak == null).length;
+    if (noStreak) bad.push(`the streak object (cine-warp-streaks) not found on ${noStreak} frames`);
     const streaks = S.filter((s) => s.streak === true).length;
     if (streaks) bad.push(`the streaks drawn on ${streaks} frames`);
+    const noCam = S.filter((s) => !Number.isFinite(s.bank) || !Number.isFinite(s.fov)).length;
+    if (noCam) bad.push(`the camera not read (bank or view missing) on ${noCam} frames`);
     const maxBank = S.reduce((m, s) => Math.max(m, Number.isFinite(s.bank) ? s.bank : 0), 0);
     const maxFov = S.reduce((m, s) => Math.max(m, Number.isFinite(s.fov) ? Math.abs(s.fov - FOV_REST) : 0), 0);
     if (!(maxBank < BANK_REST)) bad.push(`drawn bank up to ${f3(maxBank)} deg`);
     if (!(maxFov < FOV_EPS)) bad.push(`drawn view off rest by up to ${f3(maxFov)} deg`);
     const maxSheet = S.reduce((m, s) => Math.max(m, s.sheet), 0);
     const firstSheet = S.length ? S[0].sheet : null;
+    const darkTo = (S.find((s) => s.sheet < 0.5) || { t: null }).t;
     const end = await endState(page);
     bad.push(...end.bad);
-    check('h', 'reduced motion: no title, the story by itself, no warp, roll, wider view, push, streaks or drawn bank, ends as d', !bad.length,
-      `${bad.join('; ') || 'ok'}; ${S.length} frames sampled from ${f2(S.length ? S[0].t : null)} s; length ${f2(r.startAt != null && r.endAt != null ? (r.endAt - r.startAt) / 1000 : null)} s (sampled); sheet at the first sample ${f2(firstSheet)}, at most ${f2(maxSheet)} (its own dissolves); ${end.note}`);
+    check('h', 'reduced motion: no title, the story by itself, sampled from its first frame: no warp, roll, wider view, push, streaks or drawn bank, ends as d', !bad.length,
+      `${bad.join('; ') || 'ok'}; ${S.length} frames sampled from ${f3(firstT)} s; length ${f2(E.start != null && E.end != null ? (E.end - E.start) / 1000 : null)} s; sheet at the first frame ${f2(firstSheet)} (under 0.5 from ${f2(darkTo)} s), at most ${f2(maxSheet)} (its own dissolves); drawn bank at most ${f3(maxBank)} deg, view off rest at most ${f3(maxFov)} deg; ${end.note}`);
     await page.browser().close().catch(() => {});
   }
 
