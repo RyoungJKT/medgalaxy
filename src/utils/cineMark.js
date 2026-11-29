@@ -13,10 +13,11 @@
 export const MARK = Object.freeze({ SCALE: 1.6, FLOOR: 30, DRAW: 1, FADE: 0.45, WIDTH: 0.035 });
 
 // Additive, like the other map graphics (src/utils/cineMap.js): this colour
-// at MARK_ALPHA, added to the route line and a resting orbit ring on the same
-// pixel, stays under 1.0 in every channel (the bloom threshold, PostFX.jsx).
+// at MARK_ALPHA, added to the route line and one settled orbit ring on the
+// same pixel, stays at 0.95 or under in every channel (the bloom threshold is
+// 1.0, PostFX.jsx).
 export const MARK_COLOR = '#f1f5f9';
-export const MARK_ALPHA = 0.5;
+export const MARK_ALPHA = 0.46;
 
 const clamp01 = (x) => (x > 0 ? (x < 1 ? x : 1) : 0); // NaN reads as 0
 const smooth01 = (x) => { const u = clamp01(x); return u * u * (3 - 2 * u); };

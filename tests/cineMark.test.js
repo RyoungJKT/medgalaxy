@@ -4,7 +4,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { MARK, MARK_COLOR, MARK_ALPHA, markRadius, markDrawn, markAlpha } from '../src/utils/cineMark';
-import { CINE_COLOR, CINE_ALPHA, hexRgb } from '../src/utils/cineMap';
+import { CINE_COLOR, CINE_ALPHA, RING_GLOW, hexRgb, waveFrontAlpha, waveBand } from '../src/utils/cineMap';
+import useStore from '../src/store';
+import { filmHero } from '../src/utils/edgeStory';
+import { introStops, edge2Timeline, edge2Data } from '../src/utils/edgeStory2';
 
 const MS = Array.from({ length: 101 }, (_, k) => k / 100);
 
@@ -63,16 +66,49 @@ describe('markRadius', () => {
   });
 });
 
+// The opening's own timeline and data, built as tests/introStory.test.js does.
+const diseases = useStore.getState().diseases;
+const stops = introStops(diseases);
+const { T } = edge2Timeline(diseases, stops, { intro: { hero: filmHero(diseases), touch: false } });
+const data = edge2Data(diseases, stops, T);
+
 describe('colour', () => {
-  it('added to the route line and a resting orbit ring stays under the bloom threshold in every channel', () => {
+  // What can lie under the mark on one pixel while it is drawn: the route
+  // line and, we assume, one settled orbit ring (rings are thin and spaced,
+  // so two never share a pixel with the mark). The wave's front line and its
+  // band, and an orbit ring still flashing, are shown below to be gone by
+  // then, so they are not in the sum.
+  it('added to the route line and one settled orbit ring stays at 0.95 or under in every channel', () => {
     const ring = hexRgb(MARK_COLOR);
     const route = hexRgb(CINE_COLOR.route);
     const rest = hexRgb(CINE_COLOR.ringRest);
+    const flash = hexRgb(CINE_COLOR.ringFlash);
+    const g = RING_GLOW.rest; // a settled ring's glow, as OrbitRings colours it
+    let worst = 0;
     for (let k = 0; k < 3; k++) {
-      const sum = ring[k] * MARK_ALPHA + route[k] * CINE_ALPHA.route + rest[k] * CINE_ALPHA.ringRest;
-      expect(sum).toBeLessThan(1);
+      const settled = rest[k] * CINE_ALPHA.ringRest + (flash[k] * CINE_ALPHA.ringFlash - rest[k] * CINE_ALPHA.ringRest) * g;
+      const sum = ring[k] * MARK_ALPHA + route[k] * CINE_ALPHA.route + settled;
+      expect(sum).toBeLessThanOrEqual(0.95);
+      worst = Math.max(worst, sum);
     }
+    expect(worst).toBeGreaterThan(0.9); // the budget is used, not wasted
     expect(MARK_ALPHA).toBeGreaterThan(0.2);
+  });
+
+  it('meets no wave front or band: the hero caption starts after the size wave ends, and both draw nothing at wave 1', () => {
+    expect(T.hero1).toBeGreaterThan(T.hero0);
+    expect(T.hero0).toBeGreaterThanOrEqual(T.morph1);
+    expect(waveFrontAlpha(1)).toBe(0);
+    expect(waveBand(1).alpha).toBe(0);
+  });
+
+  it('meets no orbit ring still flashing: the last ring settles before the hero caption starts', () => {
+    // A ring flashes from the moment the counter crosses it (data.ringTimes)
+    // for RING_GLOW.settle seconds, then holds its settled glow.
+    expect(data.ringTimes.length).toBeGreaterThan(0);
+    let last = -Infinity;
+    for (const t of data.ringTimes) if (t > last) last = t;
+    expect(last + RING_GLOW.settle).toBeLessThan(T.hero0);
   });
 });
 
@@ -111,5 +147,6 @@ describe('HeroMark.jsx source', () => {
     expect(body).not.toMatch(/(=|\(|,|:|\?|return)\s*\{/);
     expect(body).not.toMatch(/=>/);
     expect(body).not.toMatch(/\bfunction\b/);
+    expect(body).not.toMatch(/\.(map|filter|slice|concat)\(/);
   });
 });
