@@ -1,16 +1,26 @@
 // tools/record-story.mjs
 // Records one self-playing experience at normal speed, as a returning visitor
 // (home at once): 2 s of home, the start, the whole run, and 3 s after it
-// ends. Writes an H.264 mp4 (yuv420p, 30 fps).
+// ends. Writes an H.264 mp4 (yuv420p, 30 fps). `opening` instead records a
+// first visit as the visitor sees it: 2 s of the title page (the fly-in
+// landed), the click, the dark, the whole opening story, and 3 s of home.
 //
-//   node tools/with-server.mjs --port 5328 -- tools/record-story.mjs --story <minute|edge|edge2|tour|ID> --out <mp4>
+//   node tools/with-server.mjs --port 5328 -- tools/record-story.mjs --story <minute|edge|edge2|intro|opening|tour|ID> --out <mp4>
 //     [--mobile] [--reduced-motion]
 //
 //   minute   "Play one minute" on the home band; ends when useMinute.active
 //            goes back to false
 //   edge     "Fly to the edge" on the home band (the button
 //            [data-mg-start="edge"]); ends the same way
-//   edge2    "Fly to the edge v2" ([data-mg-start="edge2"]); ends the same way
+//   edge2    "Fly to the edge v2", started through window.__minute (home has
+//            no button for it: a seek to 0 with its kind, then resume); ends
+//            the same way
+//   intro    the opening story (kind 'intro') from home, through
+//            useMinute.start('intro'); ends the same way
+//   opening  a first visit (no seen key): the title page, a click on it
+//            ([data-title-root]), the opening story; ends the same way, the
+//            3 s after it being home. Under --reduced-motion there is no
+//            title: the story starts by itself (the recording starts at load)
 //   tour     the Time Machine's tour, started through the store (the page
 //            has no button for it); ends when tmPhase is back to 'idle' and
 //            the tour's exit has finished
@@ -37,7 +47,8 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const FFMPEG = existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg';
 const FFPROBE = existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe';
 const STORIES = ['researched', 'killers', 'forgotten', 'silent', 'richpoor', 'mismatch'];
-const usage = `usage: node tools/record-story.mjs --story <minute|edge|edge2|tour|${STORIES.join('|')}> --out <mp4> [--mobile] [--reduced-motion]`;
+const usage = `usage: node tools/record-story.mjs --story <minute|edge|edge2|intro|opening|tour|${STORIES.join('|')}> --out <mp4> [--mobile] [--reduced-motion]`;
+const MINUTE_KINDS = ['minute', 'edge', 'edge2', 'intro', 'opening'];
 const args = process.argv.slice(2);
 const VALUE = new Set(['--out', '--story']);
 const FLAG = new Set(['--mobile', '--reduced-motion']);
@@ -49,7 +60,7 @@ const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : nu
 const outArg = get('--out');
 const story = get('--story');
 if (!outArg || !/\.mp4$/i.test(outArg) || !story) { console.error(usage); process.exit(2); }
-if (story !== 'minute' && story !== 'edge' && story !== 'edge2' && story !== 'tour' && !STORIES.includes(story)) { console.error(`unknown story: ${story}\n${usage}`); process.exit(2); }
+if (!MINUTE_KINDS.includes(story) && story !== 'tour' && !STORIES.includes(story)) { console.error(`unknown story: ${story}\n${usage}`); process.exit(2); }
 const mobile = args.includes('--mobile');
 const reduced = args.includes('--reduced-motion');
 const BASE = process.env.MG_URL;
@@ -78,15 +89,24 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewport(VIEW);
   if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-  await page.evaluateOnNewDocument((k) => { try { localStorage.setItem(k, '1'); } catch (e) { /* blocked */ } }, SEEN_KEY);
+  const opening = story === 'opening';
+  if (!opening) await page.evaluateOnNewDocument((k) => { try { localStorage.setItem(k, '1'); } catch (e) { /* blocked */ } }, SEEN_KEY);
   await page.goto(BASE, { waitUntil: 'networkidle2', timeout: 60000 });
-  await page.waitForFunction('window._store !== undefined && window._store.getState().overtureDone', { timeout: 60000, polling: 50 });
+  if (opening) {
+    // The title up and the fly-in landed (reduced motion: no title, the story
+    // may already be playing; the recording starts at once).
+    await page.waitForFunction('window._store !== undefined && window._store.getState().sceneReady', { timeout: 60000, polling: 50 });
+    if (!reduced) {
+      await page.waitForSelector('[data-title-root]', { timeout: 30000 });
+      await page.waitForFunction('window._store.getState().introPhase >= 5', { timeout: 60000, polling: 50 });
+    }
+  } else await page.waitForFunction('window._store !== undefined && window._store.getState().overtureDone', { timeout: 60000, polling: 50 });
   await page.evaluate(async () => {
     await Promise.all([400, 500, 600, 700].map((w) => document.fonts.load(`${w} 16px "IBM Plex Mono"`)));
     await document.fonts.ready;
   });
   // Home settled: nothing but the ambient motion owns the camera and the band is up.
-  await page.waitForFunction(`(() => {
+  if (!opening) await page.waitForFunction(`(() => {
     const sc = window.__scene;
     const p = sc.camera.position, t = sc.controls ? sc.controls.target : { x: 0, y: 0, z: 0 };
     const r = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
@@ -94,7 +114,7 @@ try {
     window.__recCamPrev = r;
     return prev != null && sc.cameraOwner === 'ambient' && Math.abs(r - prev) < 0.5;
   })()`, { timeout: 30000, polling: 250 });
-  await wait(600);
+  await wait(opening ? 0 : 600);
 
   // Start and end stamps on the page clock.
   await page.evaluate(async (story) => {
@@ -105,7 +125,8 @@ try {
       const r = window.__rec;
       const s = window._store.getState();
       let on;
-      if (story === 'minute' || story === 'edge' || story === 'edge2') on = !!window.__recMinute.getState().active && window.__recMinute.getState().kind === story;
+      if (story === 'opening') on = !!window.__recMinute.getState().active && window.__recMinute.getState().kind === 'intro';
+      else if (story === 'minute' || story === 'edge' || story === 'edge2' || story === 'intro') on = !!window.__recMinute.getState().active && window.__recMinute.getState().kind === story;
       else if (story === 'tour') on = s.tmPhase !== 'idle' || !!(window.__scene.tm && (window.__scene.tm.active || window.__scene.tm.exit));
       else on = s.storyActive === story || !s.storyVisible;
       if (on && !r.seen) { r.seen = true; if (r.startAt == null) r.startAt = performance.now(); }
@@ -130,10 +151,18 @@ try {
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, everyNthFrame: 1,
     maxWidth: VIEW.width * VIEW.deviceScaleFactor, maxHeight: VIEW.height * VIEW.deviceScaleFactor });
   const wall0 = Date.now();
-  await wait(2000);
+  if (!(opening && reduced)) await wait(2000);
 
   // The start, the way a visitor starts it.
-  if (story === 'edge' || story === 'edge2') {
+  if (opening) {
+    if (!reduced) await page.click('[data-title-root]');
+  } else if (story === 'edge2') {
+    const ok = await page.evaluate(() => window.__minute.seek(0, 1, 'edge2').then((x) => { if (x) window.__minute.resume(); return x; }));
+    if (!ok) throw new Error('window.__minute.seek(0, 1, "edge2") returned false');
+  } else if (story === 'intro') {
+    const ok = await page.evaluate(() => window.__recMinute.getState().start('intro'));
+    if (!ok) throw new Error("useMinute.start('intro') returned false");
+  } else if (story === 'edge') {
     const ok = await page.evaluate((k) => {
       const b = document.querySelector(`[data-mg-start="${k}"]`);
       if (!b) return false;

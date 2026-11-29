@@ -19,14 +19,16 @@
 // failed, 2 on a usage error.
 //
 // Checks (letters for --only):
-//   a  home: the three primary buttons of the home band, minute, edge, edge2 in
-//      that order, on screen inside the frame, none clipped (its content fits
-//      its box) and no two overlapping
-//   b  play: the v2 button ([data-mg-start="edge2"]) starts kind 'edge2'; one
-//      whole play at real speed ends at home (the story inactive, the home band
-//      back) within T.end + 3 s of the press, kind 'edge2' all through, with no
-//      page error and no console error; the engine's times equal edge2Timeline
-//      recomputed here
+//   a  home: the two primary buttons of the home band, minute and edge in
+//      that order (none for edge2: home has no v2 button), on screen inside
+//      the frame, none clipped (its content fits its box) and no two
+//      overlapping
+//   b  play: v2 started through window.__minute (seek to 0 with kind 'edge2',
+//      then resume: home has no button for it) plays kind 'edge2'; one whole
+//      play at real speed ends at home (the story inactive, the home band
+//      back) within T.end + 3 s of the start, kind 'edge2' all through, with
+//      no page error and no console error; the engine's times equal
+//      edge2Timeline recomputed here
 //   c  seats: held at three moments of each stop's hold, the subject is the
 //      stop, its sphere is in front and its centre in the frame, its name
 //      (plainName) is visible beside it, and neither the sphere's disc nor the
@@ -345,8 +347,9 @@ async function key(page, k) {
 async function pressButton(page, start) {
   return page.evaluate((k) => { const b = document.querySelector(`[data-mg-start="${k}"]`); if (!b) return false; b.click(); return true; }, start);
 }
+// v2 has no home button: it starts through window.__minute, held at t = 0.
 async function startV2(page) {
-  if (!(await pressButton(page, 'edge2'))) return false;
+  if (!(await page.evaluate(() => window.__minute.seek(0, 2, 'edge2')))) return false;
   await page.waitForFunction('window.__v2Minute.getState().active && window.__v2Minute.getState().kind === "edge2"', { timeout: 5000, polling: 16 });
   return true;
 }
@@ -363,7 +366,10 @@ const framesDone = (page, n = 3) => page.evaluate((k) => new Promise((res) => { 
 // the story is over and the home band is back (or at the guard).
 async function playWhole(page, start, guardS) {
   const t0 = Date.now();
-  if (!(await pressButton(page, start))) return { pressed: false };
+  // v2 through window.__minute (seek to 0, then play on); the others by their button.
+  if (start === 'edge2') {
+    if (!(await page.evaluate(() => window.__minute.seek(0, 1, 'edge2').then((ok) => { if (ok) window.__minute.resume(); return ok; })))) return { pressed: false };
+  } else if (!(await pressButton(page, start))) return { pressed: false };
   const r = await page.evaluate((guardS) => new Promise((res) => {
     const out = { samples: [], dts: [], startAt: null, endAt: null, homeAt: null };
     const t00 = performance.now();
@@ -381,7 +387,7 @@ async function playWhole(page, start, guardS) {
       }
       if (out.endAt != null && out.homeAt == null) {
         const hb = window.__v2homeBand();
-        if (hb.shown === 3) out.homeAt = now;
+        if (hb.shown === 2) out.homeAt = now;
       }
       const stuck = out.startAt == null ? now - t00 > 10000 : now - out.startAt > guardS * 1000;
       if (out.homeAt != null || stuck) { out.pressToStart = out.startAt == null ? null : out.startAt - t00; res(out); return; }
@@ -397,7 +403,7 @@ async function playWhole(page, start, guardS) {
 // ── a: home ──
 async function homeCheck(page) {
   await settleHome(page);
-  await page.waitForFunction('document.querySelectorAll(".home-band-primary[data-mg-start]").length >= 3', { timeout: 10000, polling: 100 }).catch(() => {});
+  await page.waitForFunction('document.querySelectorAll(".home-band-primary[data-mg-start]").length >= 2', { timeout: 10000, polling: 100 }).catch(() => {});
   await wait(1200);
   const r = await page.evaluate(() => {
     const els = [...document.querySelectorAll('.home-band-primary[data-mg-start]')];
@@ -412,7 +418,8 @@ async function homeCheck(page) {
   });
   const bad = [];
   const ks = r.buttons.map((b) => b.k);
-  if (ks.join(',') !== 'minute,edge,edge2') bad.push(`buttons [${ks.join(', ')}], not [minute, edge, edge2]`);
+  if (ks.join(',') !== 'minute,edge') bad.push(`buttons [${ks.join(', ')}], not [minute, edge]`);
+  if (await page.evaluate(() => !!document.querySelector('[data-mg-start="edge2"]'))) bad.push('a [data-mg-start="edge2"] button is on home');
   for (const b of r.buttons) {
     if (b.op < 0.5 || b.box.r - b.box.l <= 0) { bad.push(`${b.k} not visible (opacity ${f2(b.op)})`); continue; }
     if (b.box.l < 0 || b.box.t < 0 || b.box.r > r.W || b.box.b > r.H) bad.push(`${b.k} outside the ${r.W}x${r.H} frame ${JSON.stringify(b.box)}`);
@@ -425,7 +432,7 @@ async function homeCheck(page) {
   for (let x = 0; x < r.buttons.length; x++) for (let y = x + 1; y < r.buttons.length; y++) {
     if (meets(r.buttons[x].box, r.buttons[y].box)) bad.push(`${r.buttons[x].k} overlaps ${r.buttons[y].k}`);
   }
-  check('a', 'home: three primary buttons minute, edge, edge2, in frame, none clipped or overlapping', !bad.length,
+  check('a', 'home: two primary buttons minute, edge (none for edge2), in frame, none clipped or overlapping', !bad.length,
     bad.join('; ') || r.buttons.map((b) => `${b.k} "${b.text}" ${Math.round(b.box.r - b.box.l)}x${Math.round(b.box.b - b.box.t)} at ${Math.round(b.box.l)},${Math.round(b.box.t)}`).join('; '));
 }
 
@@ -436,7 +443,7 @@ async function v2Play(page) {
   const T = ve.T;
   await settleHome(page);
   const r = await playWhole(page, 'edge2', T.end + 30);
-  if (!r.pressed) { check('b', 'play: the v2 button is on home', false, '[data-mg-start="edge2"] not found'); return null; }
+  if (!r.pressed) { check('b', 'play: v2 started through window.__minute', false, 'window.__minute.seek(0, 1, "edge2") returned false'); return null; }
   if (r.startAt == null) { check('b', 'play: the story started after the press', false, 'useMinute.active never went true within 10 s'); return null; }
   const S = r.samples;
   const kindBad = S.find((s) => s.kind !== 'edge2' || (s.sk != null && s.sk !== 'edge2'));
@@ -455,7 +462,7 @@ async function v2Play(page) {
   const pressToHome = r.homeAt == null ? null : (r.homeAt - r.startAt + r.pressToStart) / 1000;
   const errs = errors.filter((e) => e.at >= r.wall0 && e.at <= r.wall1);
   const okB = r.homeAt != null && pressToHome <= T.end + END_SLACK && !kindBad && !tBad.length && !errs.length;
-  check('b', `play: the v2 button starts kind edge2; a whole play ends at home within T.end + ${END_SLACK} s, no page or console error`, okB,
+  check('b', `play: started through window.__minute, kind edge2; a whole play ends at home within T.end + ${END_SLACK} s, no page or console error`, okB,
     `press to home ${f2(pressToHome)} s (T.end ${f2(T.end)}); story ${r.endAt == null ? 'never ended' : `${f2((r.endAt - r.startAt) / 1000)} s`}; ${S.length} frames; ${kindBad ? `kind ${kindBad.kind}/${kindBad.sk} at ${f2(kindBad.t)} s` : 'kind edge2 throughout'}; times ${tBad.length ? tBad.slice(0, 3).join(', ') : 'equal edge2Timeline'}; ${errs.length ? `${errs.length} errors: ${errs.slice(0, 2).map((e) => `${e.kind} ${e.text}`).join(' | ')}` : 'no errors'}`);
 
   // d: the reading rule on screen.
@@ -568,7 +575,7 @@ async function bankCheck(page) {
 async function seatsCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
-  if (!(await startV2(page))) { check('c', 'seats: the v2 button is on home', false); return; }
+  if (!(await startV2(page))) { check('c', 'seats: v2 started through window.__minute', false); return; }
   const bad = [];
   const notes = [];
   for (let k = 0; k < ve.stops.length; k++) {
@@ -697,7 +704,7 @@ const drawnBy = (x) => x.signal >= Math.max(300, 0.0005 * x.total);
 async function streaksCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
-  if (!(await startV2(page))) { check('g', 'streaks: the v2 button is on home', false); return; }
+  if (!(await startV2(page))) { check('g', 'streaks: v2 started through window.__minute', false); return; }
   const k = Math.min(1, ve.stops.length - 1);
   const flightT = +((T.legs[k] + T.seats[k]) / 2).toFixed(2);
   const seatT = +(T.seats[k] + 0.3).toFixed(2);
@@ -751,7 +758,7 @@ async function streaksCheck(page) {
 async function radiiCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
-  if (!(await startV2(page))) { check('h', 'radii: the v2 button is on home', false); return; }
+  if (!(await startV2(page))) { check('h', 'radii: v2 started through window.__minute', false); return; }
   const tWave = T.morph1 + 0.3;
   await seek(page, tWave, 14);
   const radii = () => page.evaluate(() => { const f = window.__scene.nodeRadius; return f ? window.__v2.rDeaths.map((x, i) => f(i)) : null; });
@@ -791,7 +798,7 @@ async function radiiCheck(page) {
 async function lookCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
-  if (!(await startV2(page))) { check('n', 'the look back: the v2 button is on home', false); return; }
+  if (!(await startV2(page))) { check('n', 'the look back: v2 started through window.__minute', false); return; }
   const t = +(T.pull0 - 0.05).toFixed(3);
   await seek(page, t, 14);
   await wait(300);
@@ -854,7 +861,7 @@ function restBad(s, fov0, { band = true } = {}) {
   if (!(s.bank < BANK_REST)) bad.push(`bank ${f2(s.bank)} deg`);
   if (s.bars) bad.push(`${s.bars} bars on screen`);
   if (s.hud) bad.push('the counter block on screen');
-  if (band && s.band !== 3) bad.push(`${s.band} home band buttons on screen`);
+  if (band && s.band !== 2) bad.push(`${s.band} home band buttons on screen`);
   return bad;
 }
 async function restAfter(page) {
@@ -871,7 +878,7 @@ async function exitsCheck(page) {
   const out = [];
   const run = async (name, fn) => {
     await settleHome(page);
-    if (!(await startV2(page))) { out.push({ name, bad: ['the v2 button is not on home'] }); return; }
+    if (!(await startV2(page))) { out.push({ name, bad: ['v2 did not start through window.__minute'] }); return; }
     let note = '', bad = [];
     try { ({ note = '', bad = [] } = (await fn()) || {}); } catch (e) { bad.push(`threw ${e.message}`); }
     out.push({ name, note, bad });
@@ -883,6 +890,8 @@ async function exitsCheck(page) {
     return { bad: restBad(s, fov0), note: `bank ${s.bank.toFixed(3)}` };
   });
   await run('Space through every act', async () => {
+    // startV2 holds the clock at 0: play on, as from a press.
+    await page.evaluate(() => window.__minute.resume());
     await wait(300);
     const bad = [];
     const t = await page.evaluate(() => window.__minute.state().t || 0);
@@ -943,7 +952,7 @@ async function exitsCheck(page) {
     bad.push(...restBad(s1, fov0, { band: false }));
     await page.evaluate(() => window._store.getState().deselect());
     const s2 = await restAfter(page);
-    if (s2.band !== 3) bad.push(`after closing the card ${s2.band} home band buttons on screen`);
+    if (s2.band !== 2) bad.push(`after closing the card ${s2.band} home band buttons on screen`);
     return { bad, note: picked == null ? '' : `selected ${ve.names[picked]}` };
   });
   const badAll = out.filter((x) => x.bad.length);
@@ -955,7 +964,7 @@ async function exitsCheck(page) {
 async function resizeCheck(page) {
   const ve = page.__ve, T = ve.T;
   await settleHome(page);
-  if (!(await startV2(page))) { check('j', 'resize: the v2 button is on home', false); return; }
+  if (!(await startV2(page))) { check('j', 'resize: v2 started through window.__minute', false); return; }
   const k = Math.min(1, ve.stops.length - 1);
   await seek(page, +((T.seats[k] + T.outs[k]) / 2).toFixed(2), 8);
   await page.setViewport(RESIZED);
@@ -990,7 +999,7 @@ async function reducedCheck() {
   const page = await openHome({ reduced: true });
   const T = page.__ve.T;
   const r = await playWhole(page, 'edge2', T.end + 30);
-  if (!r.pressed || r.startAt == null) { check('k', 'reduced: the v2 play started', false, r.pressed ? 'never started' : 'no button'); return; }
+  if (!r.pressed || r.startAt == null) { check('k', 'reduced: the v2 play started', false, r.pressed ? 'never started' : 'window.__minute.seek returned false'); return; }
   const S = r.samples;
   const moved = S.filter((s) => ['warp', 'roll', 'fovAdd', 'push'].some((k) => !(Math.abs(s.cine[k] || 0) < 1e-12)));
   const maxBank = S.reduce((m, s) => Math.max(m, Number.isFinite(s.drawn.bank) ? s.drawn.bank : 0), 0);
