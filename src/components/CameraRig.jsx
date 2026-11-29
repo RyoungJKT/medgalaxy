@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import useStore from '../store';
 import { sceneRefs } from '../sceneRefs';
+import { useMinute } from '../minuteStore';
+import { introFadeUp } from '../utils/pickGate';
 import { TIER } from '../utils/tiers';
 import { ASM, assemblySeat } from '../utils/assembly';
 import { cameraBreathe, breatheResumeGain } from '../utils/motion';
@@ -505,7 +507,11 @@ export default function CameraRig({ camDist }) {
   // The hand has the camera: on the first pointer move of a press, or at once
   // for a wheel. A press that never moves (a plain click, which during the
   // film is a skip) leaves the pull-back and its handover running.
+  // The opening story's fade up (introFadeUp) takes no hand: a wheel or a
+  // drag in the dark the title leaves is ignored, and a press still armed
+  // takes the hand on its next move once the fade up is over.
   const takeHand = () => {
+    if (introFadeUp(useMinute.getState(), sceneRefs.cine)) return;
     press.current.armed = false;
     sceneRefs.handover.cancelled = true;
     sceneRefs.handover.speed = null;

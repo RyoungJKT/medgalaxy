@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { readFlags } from '../src/utils/urlFlags';
 import {
   OPENING_DEFAULT, OPENING_STORY, OPENING, openingKind, openingStep, openingDip,
-  OPENING_IDLE, DIP_DOWN_MS, START_WAIT_MS, LAND_WAIT_MS,
+  OPENING_IDLE, DIP_DOWN_MS, START_WAIT_MS, LAND_WAIT_MS, sheetAtLoad, holdSheet,
 } from '../src/utils/opening';
 
 const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
@@ -197,6 +197,46 @@ describe('openingStep', () => {
     expect(s.phase).toBe('starting');
   });
 
+  it('a click while the sheet is still full (the fly-in never showed) stays dark: straight to starting', () => {
+    const s = openingStep(OPENING_IDLE, { type: 'click', now: 700, dark: true });
+    expect(s.phase).toBe('starting');
+    expect(s.settle).toBe(true);
+    expect(s.start).toBe(true);
+    expect(openingDip(s, 700)).toBe(1);
+    // A click over the fly-in still darkens over DIP_DOWN_MS.
+    expect(openingStep(OPENING_IDLE, { type: 'click', now: 700, dark: false }).phase).toBe('darkening');
+  });
+
+  it('playing needs the engine own word (cine.on) as well as the store', () => {
+    let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    s = openingStep(s, { type: 'frame', now: 250, storyActive: false });
+    s = openingStep(s, { type: 'started', ok: true, active: true });
+    s = openingStep(s, { type: 'frame', now: 266, storyActive: true, engineOn: false });
+    expect(s.phase).toBe('starting');
+    expect(openingDip(s, 266)).toBe(1);
+    s = openingStep(s, { type: 'frame', now: 282, storyActive: true, engineOn: true });
+    expect(s.phase).toBe('playing');
+  });
+
+  it('the store active but the engine never on: after START_WAIT_MS one fallback that stops the story', () => {
+    let s = openingStep(OPENING_IDLE, { type: 'click', now: 0 });
+    s = openingStep(s, { type: 'frame', now: 250, storyActive: false });
+    s = openingStep(s, { type: 'started', ok: true, active: true });
+    let asks = 0;
+    for (let now = 266; now <= 1740; now += 16) {
+      s = openingStep(s, { type: 'frame', now, storyActive: true, engineOn: false });
+      if (s.fallback || s.stop) asks++;
+    }
+    expect(s.phase).toBe('starting');
+    expect(asks).toBe(0);
+    s = openingStep(s, { type: 'frame', now: 1756, storyActive: true, engineOn: false });
+    expect(s.phase).toBe('done');
+    expect(s.fallback).toBe(true);
+    expect(s.stop).toBe(true);
+    s = openingStep(s, { type: 'frame', now: 1772, storyActive: false, engineOn: false });
+    expect(s.fallback || s.stop || s.finish).toBe(false);
+  });
+
   it('is pure: the state passed in is not changed', () => {
     const s0 = Object.freeze({ ...OPENING_IDLE });
     const s1 = Object.freeze(openingStep(s0, { type: 'click', now: 0 }));
@@ -277,7 +317,7 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     vi.doUnmock('../src/utils/filmSeen');
   });
 
-  async function rig({ startReturns = true, becomesActive = true } = {}) {
+  async function rig({ startReturns = true, becomesActive = true, engineOn = true } = {}) {
     const write = vi.fn(() => true);
     const useStore = await loadStore(write);
     const os = await import('../src/components/OvertureSequence.jsx');
@@ -286,12 +326,16 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     g().startOverture();
     g().startFilm();
     const minute = { active: false, kind: null };
+    // The engine stand-in: its own word (cine.on) follows the store's.
+    const cine = { on: false, dip: 0 };
     minute.start = vi.fn((kind) => {
       if (!startReturns) return false;
-      if (becomesActive) { minute.active = true; minute.kind = kind; }
+      if (becomesActive) { minute.active = true; minute.kind = kind; if (engineOn) cine.on = true; }
       return true;
     });
+    minute.stop = vi.fn(() => { minute.active = false; minute.kind = null; cine.on = false; });
     const refs = {
+      cine,
       filmDip: { a: 0 },
       assembly: null,
       introScales: new Float32Array([0.3, 1, 0.6]),
@@ -363,6 +407,40 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     expect(t.refs.cameraPose).toHaveBeenCalledTimes(1);
   });
 
+  it('(d) a click with the sheet still full (pressed before the scene was ready): it never drops, the settle on the click frame', async () => {
+    const t = await rig();
+    t.refs.filmDip.a = 1;
+    let least = 1;
+    for (let now = 0; now <= 400; now += 16) {
+      t.os.openingFrame(t.r, now, t.env);
+      if (!t.minute.active) least = Math.min(least, t.refs.filmDip.a);
+      if (now === 0) {
+        expect(t.minute.start).toHaveBeenCalledTimes(1);
+        expect(t.refs.cameraPose).toHaveBeenCalledTimes(1);
+      }
+    }
+    expect(least).toBe(1);
+    expect(t.r.op.phase).toBe('playing');
+  });
+
+  it('(e) the store says active but the engine never says on: the story stopped, home, the sheet 0, the key once', async () => {
+    const t = await rig({ engineOn: false });
+    t.run(0, 1700);
+    expect(t.minute.active).toBe(true);
+    expect(t.refs.filmDip.a).toBe(1);
+    expect(t.write).not.toHaveBeenCalled();
+    t.run(1716, 1900);
+    expect(t.minute.stop).toHaveBeenCalledTimes(1);
+    expect(t.minute.active).toBe(false);
+    expect(t.refs.filmDip.a).toBe(0);
+    expect(t.g().uiRevealed).toBe(true);
+    expect(t.g().hintsShown).toBe(true);
+    expect(t.write).toHaveBeenCalledTimes(1);
+    t.run(1916, 3000);
+    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.minute.stop).toHaveBeenCalledTimes(1);
+  });
+
   it('holds the dark while the fly-in still lands, then settles', async () => {
     const t = await rig();
     t.refs.assembly = { active: true };
@@ -383,6 +461,32 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     u.r.pendingSeek = 3;
     expect(u.os.openingFrame(u.r, 0, u.env)).toBe(false);
     expect(u.r.op.phase).toBe('idle');
+  });
+});
+
+describe('the dark a first visit opens under (sheetAtLoad, holdSheet)', () => {
+  it('a first visit opens under the sheet; reduced motion too with the story, not with the film', () => {
+    expect(sheetAtLoad(true, false, 'story')).toBe(1);
+    expect(sheetAtLoad(true, true, 'story')).toBe(1);
+    expect(sheetAtLoad(true, false, 'film')).toBe(1);
+    expect(sheetAtLoad(true, true, 'film')).toBe(0);
+    expect(sheetAtLoad(false, false, 'story')).toBe(0);
+    expect(sheetAtLoad(false, true, 'story')).toBe(0);
+  });
+
+  it('the fly-in starting keeps the sheet up only for the story, when no fly-in will show', () => {
+    expect(holdSheet('story', true, false)).toBe(true);
+    expect(holdSheet('story', false, true)).toBe(true);
+    expect(holdSheet('story', false, false)).toBe(false);
+    expect(holdSheet('film', true, true)).toBe(false);
+    expect(holdSheet('film', false, true)).toBe(false);
+  });
+
+  it('the store and the film component read them', () => {
+    const st = src('store.js');
+    expect(st).toMatch(/sceneRefs\.filmDip\.a = sheetAtLoad\(PLAY_FILM, /);
+    const os = src('components/OvertureSequence.jsx');
+    expect((os.match(/holdSheet\(OPENING, /g) || []).length).toBe(3);
   });
 });
 

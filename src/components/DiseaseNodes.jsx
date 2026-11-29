@@ -25,6 +25,7 @@ import plasmaFrag from '../shaders/plasma.frag.glsl?raw';
 import pulseVert from '../shaders/pulse.vert.glsl?raw';
 import pulseFrag from '../shaders/pulse.frag.glsl?raw';
 import { pickBlocked } from '../utils/pickGate';
+import { useMinute } from '../minuteStore';
 
 const _m4 = new THREE.Matrix4();
 const _v3 = new THREE.Vector3();
@@ -833,7 +834,7 @@ export default function DiseaseNodes() {
   const onClick = (e) => {
     e.stopPropagation();
     // The film, the roulette or a self-playing story owns the camera.
-    if (pickBlocked(useStore.getState())) return;
+    if (pickBlocked(useStore.getState(), useMinute.getState(), sceneRefs.cine)) return;
     if (e.instanceId !== undefined) {
       useStore.getState().selectDisease(e.instanceId);
     }

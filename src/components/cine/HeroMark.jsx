@@ -103,7 +103,9 @@ export default function HeroMark() {
     const c = sceneRefs.cine;
     const i = c.markI;
     const a = c.on && i >= 0 && i < diseases.length ? markAlpha(c.mark) : 0;
-    const d = a > 0 ? markDrawn(c.mark) : 0;
+    // Reduced motion (the play's own flag, sceneRefs.cineData.reduced): the
+    // whole circle, its strength alone rising.
+    const d = a > 0 ? markDrawn(c.mark, !!(sceneRefs.cineData && sceneRefs.cineData.reduced)) : 0;
     if (!(a > 0.004) || !(d > 0.001)) {
       if (mesh.visible) mesh.visible = false;
       return;

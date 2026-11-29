@@ -30,6 +30,21 @@ describe('markDrawn', () => {
   });
 });
 
+describe('markDrawn under reduced motion', () => {
+  it('draws the whole circle at any mark above 0: only the strength rises', () => {
+    expect(markDrawn(0, true)).toBe(0);
+    for (const m of [0.001, 0.05, 0.2, 0.5, 1]) expect(markDrawn(m, true)).toBe(1);
+    expect(markDrawn(NaN, true)).toBe(0);
+    // The strength still rises: the ring fades in whole.
+    expect(markAlpha(0.05)).toBeLessThan(markAlpha(0.4));
+  });
+  it('the play data carries the reduced flag the engine plays with', () => {
+    expect(edge2Data(diseases, stops, T, true).reduced).toBe(true);
+    expect(edge2Data(diseases, stops, T, false).reduced).toBe(false);
+    expect(edge2Data(diseases, stops, T).reduced).toBe(false);
+  });
+});
+
 describe('markAlpha', () => {
   it('is 0 at 0, its peak MARK_ALPHA at 1, and never above it', () => {
     expect(markAlpha(0)).toBe(0);
@@ -136,6 +151,11 @@ describe('HeroMark.jsx source', () => {
     expect(code).not.toMatch(/useState/);
     expect(code).toMatch(/frustumCulled=\{false\}/);
     expect(code).toMatch(/name="cine-hero-mark"/);
+  });
+
+  it('draws the whole circle under reduced motion, read from the play data', () => {
+    expect(frameBody(code)).toMatch(/markDrawn\(c\.mark, !!\(sceneRefs\.cineData && sceneRefs\.cineData\.reduced\)\)/);
+    expect(code).not.toMatch(/matchMedia/);
   });
 
   it('allocates nothing in the frame callback', () => {

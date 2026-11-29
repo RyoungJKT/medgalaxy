@@ -28,8 +28,13 @@ export function markRadius(r) {
   return R > MARK.FLOOR ? R : MARK.FLOOR;
 }
 
-/** The share of the circle drawn, 0..1, from the top, at mark `m`. */
-export function markDrawn(m) {
+/**
+ * The share of the circle drawn, 0..1, from the top, at mark `m`. Reduced
+ * motion: the whole circle at any mark above 0, so the ring fades in whole
+ * (markAlpha alone rises).
+ */
+export function markDrawn(m, reduced = false) {
+  if (reduced) return clamp01(m) > 0 ? 1 : 0;
   return smooth01(clamp01(m) / MARK.DRAW);
 }
 

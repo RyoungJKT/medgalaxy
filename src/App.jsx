@@ -65,7 +65,7 @@ export default function App() {
     if (e.button !== 0) return;
     const s = useStore.getState();
     // The film, the roulette or a story owns the camera.
-    if (pickBlocked(s)) return;
+    if (pickBlocked(s, useMinute.getState(), sceneRefs.cine)) return;
     if (s.activeMode === 'connections') {
       s.setConnFocusIdx(-1);
       s.setActiveMode(null);
@@ -76,7 +76,7 @@ export default function App() {
   }, []);
 
   // Double-click to reset view (deselect + fly back to origin)
-  const handleDoubleClick = useCallback(() => doubleClickReset(useStore.getState()), []);
+  const handleDoubleClick = useCallback(() => doubleClickReset(useStore.getState(), useMinute.getState(), sceneRefs.cine), []);
 
   // Any input during the film asks to skip. Capture phase so it fires before
   // anything else can consume the event; never preventDefault, the gesture

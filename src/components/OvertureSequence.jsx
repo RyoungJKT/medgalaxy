@@ -10,7 +10,7 @@ import {
   FILM, FILM_SKIP, REDUCED_DISSOLVE, beatAt, everyLine, pulseTimes, pulseAt, FILM_HERO_ID,
 } from '../utils/filmTimeline';
 import { heroSeat, travelPath } from '../utils/filmCamera';
-import { OPENING, OPENING_STORY, OPENING_IDLE, openingStep, openingDip } from '../utils/opening';
+import { OPENING, OPENING_STORY, OPENING_IDLE, openingStep, openingDip, holdSheet } from '../utils/opening';
 import { useMinute } from '../minuteStore';
 
 // ─── The Gap: the opening film ───────────────────────────────────────────────
@@ -882,7 +882,7 @@ export function newOpeningRef() {
     op: OPENING_IDLE,
     // The one frame event the seam is fed, reused so the frame loop does not
     // allocate.
-    opEv: { type: 'frame', now: 0, storyActive: false, landed: true },
+    opEv: { type: 'frame', now: 0, storyActive: false, engineOn: false, landed: true },
     pendingSeek: null,
     reduced: false,
   };
@@ -917,7 +917,9 @@ export function openingFrame(r, now, env) {
   if (r.op.phase === 'idle') {
     const store = env.getStore();
     if (!(store.overtureActive && store.filmStarted && store.introPhase >= 5) || r.pendingSeek != null) return false;
-    r.op = openingStep(r.op, { type: 'click', now, reduced: !!r.reduced });
+    // The sheet still full at the click: the fly-in never showed (a press
+    // before the scene was ready, or ?hold=1), so the dark stays.
+    r.op = openingStep(r.op, { type: 'click', now, reduced: !!r.reduced, dark: !!env.refs.filmDip && env.refs.filmDip.a >= 1 });
     if (r.b0) r.b0.length = 0;
   } else if (r.op.phase !== 'done') {
     const ev = r.opEv;
@@ -925,6 +927,8 @@ export function openingFrame(r, now, env) {
     const asm = env.refs.assembly;
     ev.now = now;
     ev.storyActive = !!m.active && m.kind === OPENING_STORY;
+    // The engine's own word that it began the story.
+    ev.engineOn = !!(env.refs.cine && env.refs.cine.on);
     ev.landed = !(asm && asm.active);
     r.op = openingStep(r.op, ev);
   } else return true;
@@ -942,6 +946,9 @@ export function openingFrame(r, now, env) {
     r.op = openingStep(r.op, { type: 'started', ok, active: ok && !!m2.active && m2.kind === OPENING_STORY });
   }
   if (r.op.fallback || r.op.finish) {
+    // The store said active but the engine never began: the story stopped,
+    // so nothing is left half started under home.
+    if (r.op.stop) { const m = env.getMinute(); if (m.active && m.stop) m.stop(); }
     env.getStore().finishOverture();
     if (r.op.fallback || r.op.clear) refs.filmDip.a = 0;
     return true;
@@ -1008,14 +1015,19 @@ export default function OvertureSequence({ camDist }) {
     // Before the fly-in begins the scene stands fully formed (every sphere in
     // its seat, the labels up). The sheet covers it until the fly-in's first
     // frame; the title sits above the sheet.
-    sceneRefs.filmDip.a = !ref.current.reduced && !s.introStarted ? 1 : 0;
+    // The opening story keeps it up where no fly-in will show (holdSheet):
+    // reduced motion, or a press that came before the fly-in began.
+    sceneRefs.filmDip.a = holdSheet(OPENING, ref.current.reduced, s.filmStarted) || (!ref.current.reduced && !s.introStarted) ? 1 : 0;
     sceneRefs.handover.speed = null;
     sceneRefs.handover.cancelled = false;
     // The fly-in starting (the scene ready, or the harness's assembly seek)
     // drops the sheet on that notification.
     return useStore.subscribe(
       (st) => st.introStarted,
-      (started) => { if (started && !useStore.getState().overtureActive) sceneRefs.filmDip.a = 0; }
+      (started) => {
+        const st = useStore.getState();
+        if (started && !st.overtureActive && !holdSheet(OPENING, ref.current.reduced, st.filmStarted)) sceneRefs.filmDip.a = 0;
+      }
     );
   }, []);
 
@@ -1145,7 +1157,7 @@ export default function OvertureSequence({ camDist }) {
     if (!store.overtureActive) {
       if (store.introStarted && !store.overtureDone) {
         beginOverture(store);
-        sceneRefs.filmDip.a = 0;
+        if (!holdSheet(OPENING, r.reduced, store.filmStarted)) sceneRefs.filmDip.a = 0;
       } else if (!store.introStarted && !store.overtureDone && !r.reduced) {
         sceneRefs.filmDip.a = 1;
       }

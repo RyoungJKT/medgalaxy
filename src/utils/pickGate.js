@@ -1,15 +1,29 @@
 // Who may pick a sphere with the pointer. Nobody while the opening film, the
 // roulette or a self-playing story drives the camera and the caption: a click
 // there would fly the camera off while the story keeps advancing underneath.
-export function pickBlocked(s) {
-  return !!s.overtureActive || (s.roulettePhase ?? 'idle') !== 'idle' || !!s.storyActive;
+// Nobody either during the opening story's fade up (introFadeUp): the title
+// click is often followed by a second click or tap in the dark.
+export function pickBlocked(s, m, cine) {
+  return !!s.overtureActive || (s.roulettePhase ?? 'idle') !== 'idle' || !!s.storyActive || introFadeUp(m, cine);
+}
+
+// The opening story (kind 'intro') is fading up from the dark the title
+// leaves: asked for and not yet begun by its engine (`cine.on` false), or
+// begun with its sheet (`cine.dip`) still above 0. `m` is useMinute's state,
+// `cine` sceneRefs.cine. While true, a sphere pick is ignored and a wheel or
+// a drag is not a hand on the camera (CameraRig's takeHand). Every other kind
+// of story, and the opening after its fade up, are left to their own rules.
+export function introFadeUp(m, cine) {
+  if (!m || !m.active || m.kind !== 'intro') return false;
+  return !cine || !cine.on || cine.dip > 0;
 }
 
 // A double click resets the view (deselect and fly back). During the film it
 // is a skip, nothing else; during a story it is two ignored clicks, so it
 // does nothing either (Escape, a caption click or the story's end leave it).
-export function doubleClickReset(s) {
-  if (s.overtureActive || s.storyActive) return;
+// The opening's fade up ignores it the same way.
+export function doubleClickReset(s, m, cine) {
+  if (s.overtureActive || s.storyActive || introFadeUp(m, cine)) return;
   // Cancel roulette if active
   if (s.roulettePhase !== 'idle') { s.deselect(); s.stopRoulette(); return; }
   // Stop spotlight

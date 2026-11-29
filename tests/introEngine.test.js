@@ -10,6 +10,7 @@ import { useMinute } from '../src/minuteStore';
 import { sceneRefs } from '../src/sceneRefs';
 import { createMinuteEngine, settleMinute } from '../src/components/MinuteStory';
 import { filmHero } from '../src/utils/edgeStory';
+import { pickBlocked, introFadeUp } from '../src/utils/pickGate';
 import { CINE_REST, INTRO, introStops, edge2Timeline } from '../src/utils/edgeStory2';
 
 const FPS = 60;
@@ -130,6 +131,53 @@ describe('the opening on the engine', () => {
     allAtRest();
   });
 
+  // A sphere pick as DiseaseNodes makes it (its onClick), and a wheel as the
+  // camera rig takes it (takeHand), at a story time.
+  function tryPick(i) {
+    if (!pickBlocked(useStore.getState(), useMinute.getState(), sceneRefs.cine)) useStore.getState().selectDisease(i);
+  }
+  function tryHand() {
+    if (!introFadeUp(useMinute.getState(), sceneRefs.cine)) sceneRefs.handover.cancelled = true;
+  }
+
+  it('a pick or a wheel at story time 0.1 s in the fade up leaves the story running', () => {
+    useMinute.getState().start('intro');
+    // The story asked for, its first frame not yet run: blocked too.
+    tryPick(hero);
+    expect(useStore.getState().selectedNode).toBe(null);
+    let c = run(0, 0.1);
+    expect(sceneRefs.cine.dip).toBeGreaterThan(0.9);
+    tryPick(hero);
+    tryHand();
+    c = run(c + 1 / FPS, c + 2);
+    expect(useMinute.getState().active).toBe(true);
+    expect(useStore.getState().selectedNode).toBe(null);
+    expect(engine.r.mode).toBe('run');
+    // After the fade up a pick is a pick again: it ends the story.
+    expect(sceneRefs.cine.dip).toBe(0);
+    tryPick(hero);
+    run(c + 1 / FPS, c + 0.2);
+    expect(useMinute.getState().active).toBe(false);
+    useStore.getState().deselect();
+  });
+
+  it('a wheel after the fade up is a hand on the camera, as in any story', () => {
+    useMinute.getState().start('intro');
+    const c = run(0, 1.2);
+    tryHand();
+    run(c + 1 / FPS, c + 0.1);
+    expect(engine.r.mode).toBe('hand');
+  });
+
+  it('the fade up rule never applies to v2', () => {
+    useMinute.getState().start('edge2');
+    const c = run(0, 0.1);
+    tryPick(hero);
+    run(c + 1 / FPS, c + 0.2);
+    expect(useMinute.getState().active).toBe(false);
+    useStore.getState().deselect();
+  });
+
   it('a claim during the fade up puts the sheet at 0 at once', () => {
     useMinute.getState().start('intro');
     run(0, 0.2);
@@ -170,7 +218,9 @@ describe('the opening on the engine', () => {
 });
 
 describe('the layers that name the kind', () => {
-  const src = (p) => readFileSync(`${process.cwd()}/src/components/ui/${p}`, 'utf8');
+  // Comments stripped first, so a comment naming the kind does not pass.
+  const src = (p) => readFileSync(`${process.cwd()}/src/components/ui/${p}`, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   it("StoryClock, CineBars and SkipPill name 'intro'", () => {
     expect(src('StoryClock.jsx')).toMatch(/'intro'/);
     expect(src('CineBars.jsx')).toMatch(/'intro'/);

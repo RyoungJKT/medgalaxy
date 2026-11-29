@@ -11,6 +11,7 @@ import { groundFor } from './utils/stage';
 import { FLAGS } from './utils/urlFlags';
 import { selectionDistance } from './utils/framing';
 import { PLAY_FILM, writeFilmSeen } from './utils/filmSeen';
+import { sheetAtLoad } from './utils/opening';
 
 const TM_EXIT_TOTAL = TM_EXIT.total;
 
@@ -87,8 +88,9 @@ const RETURNING_STATE = PLAY_FILM ? null : { ...INTRO_DONE, ...settleFilm() };
 // A film visit (not reduced motion) opens under the film's sheet: until the
 // fly-in's first frame the scene would stand fully formed. Set here, before
 // anything mounts, so the sheet's first paint is already opaque.
-sceneRefs.filmDip.a = PLAY_FILM && !(typeof window !== 'undefined' && window.matchMedia &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
+// The opening story opens under it with reduced motion too (sheetAtLoad).
+sceneRefs.filmDip.a = sheetAtLoad(PLAY_FILM, typeof window !== 'undefined' && !!window.matchMedia &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 const useStore = create(

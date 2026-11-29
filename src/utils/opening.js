@@ -10,16 +10,22 @@
 //   idle -> darkening   the click: the sheet (sceneRefs.filmDip.a) rises to 1
 //                       over DIP_DOWN_MS, and holds there while the fly-in's
 //                       spheres are still landing (at most LAND_WAIT_MS from
-//                       the click). Reduced motion skips this phase.
+//                       the click). Reduced motion skips this phase, and so
+//                       does a click that came while the sheet was still full
+//                       (the fly-in never showed: a press before the scene
+//                       was ready, or ?hold=1): the dark simply stays.
 //        -> starting    asks once for `settle` (store.settleForOpeningStory,
 //                       the camera at home's seat, the spheres whole) and
 //                       `start` (useMinute.start(OPENING_STORY)), in the same
 //                       tick; the sheet holds at 1
-//        -> playing     the story is active; its engine owns the sheet
+//        -> playing     the story is active and its engine has said so
+//                       (sceneRefs.cine.on); the engine owns the sheet
 //        -> done        the story ended or was left: asks once for `finish`
 //                       (store.finishOverture)
 // A start that returned false, or no story seen START_WAIT_MS after the
-// start, asks once for `fallback` (finishOverture and the sheet to 0). A
+// start, asks once for `fallback` (finishOverture and the sheet to 0); when
+// the store said active but the engine never said on (its begin threw), the
+// fallback also asks for `stop` (useMinute.stop). A
 // story seen active that is gone before the seam saw it play finishes at once
 // with `clear` (the sheet to 0): no path leaves the screen dark. A second
 // click is ignored.
@@ -38,24 +44,26 @@ export function openingKind(flag, dflt = OPENING_DEFAULT) {
 
 export const OPENING = openingKind(FLAGS.opening);
 
-const NO_ASKS = { settle: false, start: false, fallback: false, finish: false, clear: false };
+const NO_ASKS = { settle: false, start: false, fallback: false, finish: false, clear: false, stop: false };
 
 export const OPENING_IDLE = Object.freeze({ phase: 'idle', at: 0, seen: false, ...NO_ASKS });
 
 // One event in, the next state out. The asks are true only on the step that
-// makes them. Events: { type: 'click', now, reduced }, { type: 'frame', now,
-// storyActive, landed } (`landed` false while the fly-in's spheres are still
-// in flight; left out, it reads as landed), { type: 'started', ok, active }
+// makes them. Events: { type: 'click', now, reduced, dark } (`dark`: the
+// sheet was still full at the click), { type: 'frame', now, storyActive,
+// engineOn, landed } (`engineOn` false until the engine's own cine.on;
+// `landed` false while the fly-in's spheres are still in flight; either left
+// out reads as true), { type: 'started', ok, active }
 // (what useMinute.start returned, and whether the story was active right
 // after). Times in milliseconds. A step that changes nothing returns the state it was
 // given, so the frame loop allocates only on the four transitions.
 export function openingStep(state, ev) {
   const s = state || OPENING_IDLE;
-  const quiet = s.settle || s.start || s.fallback || s.finish || s.clear ? { ...s, ...NO_ASKS } : s;
+  const quiet = s.settle || s.start || s.fallback || s.finish || s.clear || s.stop ? { ...s, ...NO_ASKS } : s;
   if (!ev) return quiet;
   if (ev.type === 'click') {
     if (s.phase !== 'idle') return quiet;
-    if (ev.reduced) return { ...quiet, phase: 'starting', at: ev.now, settle: true, start: true };
+    if (ev.reduced || ev.dark) return { ...quiet, phase: 'starting', at: ev.now, settle: true, start: true };
     return { ...quiet, phase: 'darkening', at: ev.now };
   }
   if (ev.type === 'started') {
@@ -73,10 +81,10 @@ export function openingStep(state, ev) {
       return quiet;
     }
     case 'starting':
-      if (ev.storyActive) return { ...quiet, phase: 'playing', at: ev.now, seen: true };
+      if (ev.storyActive && ev.engineOn !== false) return { ...quiet, phase: 'playing', at: ev.now, seen: true };
       // Started and already gone: home now, and the sheet the seam held cleared.
-      if (s.seen) return { ...quiet, phase: 'done', at: ev.now, finish: true, clear: true };
-      if (ev.now - s.at > START_WAIT_MS) return { ...quiet, phase: 'done', fallback: true };
+      if (s.seen && !ev.storyActive) return { ...quiet, phase: 'done', at: ev.now, finish: true, clear: true };
+      if (ev.now - s.at > START_WAIT_MS) return { ...quiet, phase: 'done', fallback: true, stop: !!ev.storyActive };
       return quiet;
     case 'playing':
       if (!ev.storyActive) return { ...quiet, phase: 'done', at: ev.now, finish: true };
@@ -96,4 +104,22 @@ export function openingDip(state, now) {
   }
   if (state.phase === 'starting') return 1;
   return null;
+}
+
+// The sheet a page opens under, before anything mounts (store.js): a first
+// visit (`playFilm`) is covered until the fly-in's first frame. Reduced
+// motion has no fly-in: the film then opens undimmed as it always has, while
+// the opening story opens under the sheet and fades up from it, so nothing is
+// drawn undimmed before the story's first frame.
+export function sheetAtLoad(playFilm, reduced, kind = OPENING) {
+  if (!playFilm) return 0;
+  return !reduced || kind === 'story' ? 1 : 0;
+}
+
+// Whether the fly-in "starting" (introStarted) leaves the sheet up rather
+// than dropping it: only for the opening story, and only when no fly-in will
+// show (reduced motion, or the title already pressed: startFilm lands a
+// fly-in that never began). The seam then starts the story in the dark.
+export function holdSheet(kind, reduced, filmStarted) {
+  return kind === 'story' && (!!reduced || !!filmStarted);
 }

@@ -364,7 +364,8 @@ export function edge2Cine(t, out, T, data, reduced = false) {
  * (none past the last stop's rank, which the counter never reaches);
  * `ringTimes[k]` the story time the counter first reaches `ringRanks[k]`;
  * `papersByRank[k]` the research papers of the disease at rank k + 1.
- * `reduced`: the counter steps at each seat, so do the ring times. `hero`:
+ * `reduced`: the counter steps at each seat, so do the ring times; kept as
+ * `reduced` for the layers that draw (the hero's ring draws whole). `hero`:
  * the opening's named disease (T.heroI), -1 for v2.
  */
 export function edge2Data(diseases, stops, T, reduced = false) {
@@ -392,7 +393,7 @@ export function edge2Data(diseases, stops, T, reduced = false) {
     }
     return T.seats[stops.length - 1];
   });
-  return { stops: stops.map((s) => ({ ...s })), n, rankOrder, ringRanks, ringTimes, T, papersByRank, hero: T.heroI ?? -1 };
+  return { stops: stops.map((s) => ({ ...s })), n, rankOrder, ringRanks, ringTimes, T, papersByRank, hero: T.heroI ?? -1, reduced: !!reduced };
 }
 
 /**
