@@ -21,6 +21,7 @@ vi.mock('../src/store', () => ({
 
 const { default: Legend, fitLegend, LEGEND_DROPS } = await import('../src/components/ui/Legend.jsx');
 const { readFileSync } = await import('node:fs');
+const { default: meta } = await import('../data/meta.json');
 
 // The bar's words, without its tags.
 const words = (h) => h.replace(/<[^>]+>/g, '');
@@ -257,8 +258,8 @@ describe('the bar on a computer is one line', () => {
 
   it('names what is left out, least needed first, and every step has a piece in the bar and a rule in the style sheet', () => {
     expect(LEGEND_DROPS).toEqual([
-      'legend-ctl-more', 'legend-src-more', 'legend-date-more', 'legend-counts',
-      'legend-key-more', 'legend-replay', 'legend-ctl',
+      'legend-ctl-more', 'legend-src-more', 'legend-counts', 'legend-date-word',
+      'legend-date', 'legend-key-more', 'legend-replay', 'legend-ctl',
     ]);
     const html = renderWith({ tmPhase: 'idle' });
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
@@ -286,6 +287,30 @@ describe('the bar on a computer is one line', () => {
     expect(text).not.toContain('Replay the opening');
     expect(text).not.toContain('connections');
     expect(text).not.toContain('latest');
+    expect(text).not.toContain(meta.pubmedLastRefresh);
+  });
+
+  it('the refresh date outlasts the counts, and its words go before the date itself', () => {
+    const at = (cls) => LEGEND_DROPS.indexOf(cls);
+    expect(at('legend-counts')).toBeLessThan(at('legend-date-word'));
+    expect(at('legend-date-word')).toBeLessThan(at('legend-date'));
+    expect(at('legend-date')).toBeLessThan(at('legend-key-more'));
+    const html = renderWith({ tmPhase: 'idle' });
+    const line = (hidden) => {
+      let h = html;
+      for (let pass = 0; pass < 3; pass++) {
+        for (const cls of hidden) {
+          h = h.replace(new RegExp(`<(span|button)[^>]*class="(?:[\\w-]+ )*${cls}"[^>]*>(?:(?!<\\1)[\\s\\S])*?<\\/\\1>`, 'g'), '');
+        }
+      }
+      return words(h).match(/Data: PubMed.*$/)[0];
+    };
+    const date = meta.pubmedLastRefresh;
+    expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(line([])).toBe(`Data: PubMed, refreshed weekly (latest: ${date}) · deaths: per-disease sources`);
+    expect(line(LEGEND_DROPS.slice(0, 3))).toBe(`Data: PubMed, refreshed weekly (latest: ${date})`);
+    expect(line(LEGEND_DROPS.slice(0, 4))).toBe(`Data: PubMed, weekly (${date})`);
+    expect(line(LEGEND_DROPS.slice(0, 5))).toBe('Data: PubMed, weekly');
   });
 
   // A bar whose content is as wide as the pieces still shown.
@@ -300,7 +325,7 @@ describe('the bar on a computer is one line', () => {
       },
     };
   }
-  const W = [317, 191, 204, 214, 158, 135, 221];   // each step's width in px at 11 px type, the papers view
+  const W = [317, 191, 214, 119, 85, 158, 135, 221];   // each step's width in px at 11 px type, the papers view
   const BASE = 652;
 
   it('leaves nothing out when everything fits', () => {
@@ -310,7 +335,9 @@ describe('the bar on a computer is one line', () => {
   });
 
   it('leaves out as few steps as make it fit, in order', () => {
-    const cases = [[1920, 1], [1600, 2], [1440, 3], [1280, 4], [1040, 5], [900, 6], [700, 7]];
+    // 1440: the counts are out and the whole date line is in. 1280: the date
+    // without its words. 1200: no date.
+    const cases = [[1920, 1], [1600, 2], [1440, 3], [1280, 4], [1200, 5], [1040, 6], [900, 7], [700, 8]];
     for (const [width, steps] of cases) {
       const el = fakeBar(width, W, BASE);
       expect(fitLegend(el), `at ${width}px`).toBe(steps);
@@ -321,7 +348,7 @@ describe('the bar on a computer is one line', () => {
 
   it('puts pieces back when the bar widens again', () => {
     const el = fakeBar(1040, W, BASE);
-    expect(fitLegend(el)).toBe(5);
+    expect(fitLegend(el)).toBe(6);
     el.clientWidth = 2560;
     expect(fitLegend(el)).toBe(0);
     expect([...el.on]).toEqual([]);

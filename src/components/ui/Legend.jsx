@@ -20,13 +20,16 @@ const whole = (item) => item.replace(/ /g, NBSP);
 
 // On a computer the bar is one line at every width. What does not fit is left
 // out, least needed first, in this order: the two lesser controls, the deaths
-// sources, the refresh date, the counts, the key's later items, the replay
-// link, the two main controls. What always stays: the key's first item, the
-// Methodology link, the author credit and "Data: PubMed, weekly". Step k of
-// the list is hidden by the class legend-d<k> on the bar (index.css).
+// sources, the counts, the words around the refresh date ("refreshed" and
+// "latest:"), the date itself, the key's later items, the replay link, the
+// two main controls. The date outlasts the counts: it is the one thing in the
+// bar that changes every week, and the Methodology panel carries the counts
+// at every width. What always stays: the key's first item, the Methodology
+// link, the author credit and "Data: PubMed, weekly". Step k of the list is
+// hidden by the class legend-d<k> on the bar (index.css).
 export const LEGEND_DROPS = [
-  'legend-ctl-more', 'legend-src-more', 'legend-date-more', 'legend-counts',
-  'legend-key-more', 'legend-replay', 'legend-ctl',
+  'legend-ctl-more', 'legend-src-more', 'legend-counts', 'legend-date-word',
+  'legend-date', 'legend-key-more', 'legend-replay', 'legend-ctl',
 ];
 
 // Leaves out as few steps as make the bar's content fit its width, and says
@@ -164,16 +167,20 @@ export default function Legend() {
       {/* The author credit comes first, to the left of the data line (on a
           phone, on the line above it). A phone gets the short data line; the
           full citation is one tap away in the Methodology panel. */}
-      {/* The name is the link, underlined. On a computer the refresh date
-          and the deaths sources are pieces the fit may leave out; what stays
-          reads "Data: PubMed, weekly". */}
+      {/* The name is the link, underlined. On a computer the data line reads
+          "Data: PubMed, refreshed weekly (latest: DATE) · deaths: per-disease
+          sources" where it fits. The fit leaves out the deaths sources first,
+          then the words around the date ("Data: PubMed, weekly (DATE)"), then
+          the date; what stays reads "Data: PubMed, weekly". The date is
+          data/meta.json's pubmedLastRefresh, which the refresh script
+          rewrites on every run. */}
       <span style={{ marginLeft: 'auto', whiteSpace: mob ? 'nowrap' : undefined }}>
         Created by <a href="https://www.russellyoung.id/" target="_blank" rel="noopener noreferrer" style={{ pointerEvents: 'auto', color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2 }}>Russell James Young</a>
         {mob ? <br /> : ' · '}
         {mob ? 'Data: PubMed, weekly · sourced' : (
           <>
-            Data: PubMed, <span className="legend-date-more">refreshed </span>weekly
-            <span className="legend-date-more"> (latest: {meta.pubmedLastRefresh})</span>
+            Data: PubMed, <span className="legend-date-word">refreshed </span>weekly
+            <span className="legend-date"> (<span className="legend-date-word">latest: </span>{meta.pubmedLastRefresh})</span>
             <span className="legend-src-more"> · deaths: per-disease sources</span>
           </>
         )}

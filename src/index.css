@@ -23,11 +23,12 @@ html, body, #root {
    legend-d1 .. legend-dk on the bar for the first k steps. */
 .legend-d1 .legend-ctl-more,
 .legend-d2 .legend-src-more,
-.legend-d3 .legend-date-more,
-.legend-d4 .legend-counts,
-.legend-d5 .legend-key-more,
-.legend-d6 .legend-replay,
-.legend-d7 .legend-ctl { display: none; }
+.legend-d3 .legend-counts,
+.legend-d4 .legend-date-word,
+.legend-d5 .legend-date,
+.legend-d6 .legend-key-more,
+.legend-d7 .legend-replay,
+.legend-d8 .legend-ctl { display: none; }
 
 /* "Replay the opening" (legend bar and Methodology panel) is a button drawn
    as the text link it reads as: no border, no background, the inherited
