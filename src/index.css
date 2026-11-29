@@ -20,6 +20,9 @@ html, body, #root {
 
 @media (max-width: 1279px) {
   .legend-key-more { display: none; }
+  /* The bar's type is 11px: under 1280px the two lesser controls (right-drag,
+     double-click) are left out so the bar stays two lines tall from 1040px. */
+  .legend-ctl-more { display: none; }
 }
 
 /* "Replay the opening" (legend bar and Methodology panel) is a button drawn
@@ -39,25 +42,44 @@ html, body, #root {
 .mg-textlink:focus { outline: none; }
 .mg-textlink:focus-visible { outline: 1px solid #94a3b8; outline-offset: 2px; }
 
-/* The legend's replay button is left out at 1039px and narrower, where its
-   extra item would take the bar past 43px (measured in task 6: it grew there
-   up to 1028px, 43 to 56.5 or 56.5 to 70px). From 1040px up it shows at every
-   width: at 1610 to 1929px it takes the bar from one row (29.5px) to two
-   (43px), the height the bar already has at 1040 to 1608px, which the
-   controller allowed; the button is hidden while the rail is up, so the
-   bar the rail is tuned against never changes. The edge follows the width of
-   the row's text (the data line, the counts), so a change to that text needs
-   it measured again. The Methodology panel carries the link at every width. */
-@media (max-width: 1039px) {
+/* The legend's replay button is left out at 1059px and narrower, where its
+   extra item would take the bar from two lines (49px at the bar's 11px type)
+   to three (65.5px; measured every 4px from 960 to 2700px: three lines at
+   1040 to 1056px with the button shown, two everywhere else up to 2096px,
+   one from 2100px). The button is hidden while the rail is up, so the bar the
+   rail is tuned against never changes. The edge follows the width of the
+   row's text (the data line, the counts), so a change to that text needs it
+   measured again. The Methodology panel carries the link at every width. */
+@media (max-width: 1059px) {
   .legend-replay { display: none; }
 }
 
 /* Home's bottom band (src/components/ui/HomeBand.jsx): it fades in when home
-   arrives, and its two filled buttons lighten on hover and show an outline on
-   keyboard focus. */
+   arrives, and its filled "One minute" button lightens on hover and shows an
+   outline on keyboard focus. On a computer narrower than 1250px that button
+   drops its second line (what the story shows; it stays as the button's
+   title), so the button and the six story chips still fit on one line. */
 @keyframes homeBandIn {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 1249px) {
+  .home-band-line { display: none; }
+}
+/* A touch screen's row (StoryChips.jsx). A phone upright: the filled button
+   across the full width, then the six chips three to a line. From 600px (a
+   phone held sideways, a small tablet): the button at its own width, centred,
+   then all six chips on one line. From 800px: the button and the six chips on
+   one line. */
+.home-band-touch { grid-template-columns: repeat(3, 1fr); }
+.home-band-touch .home-band-primary { grid-column: 1 / -1; }
+@media (min-width: 600px) {
+  .home-band-touch { grid-template-columns: repeat(6, 1fr); }
+  .home-band-touch .home-band-primary { justify-self: center; }
+}
+@media (min-width: 800px) {
+  .home-band-touch { grid-template-columns: max-content repeat(6, 1fr); }
+  .home-band-touch .home-band-primary { grid-column: auto; justify-self: stretch; }
 }
 .home-band-primary:hover { background: #ffffff !important; border-color: #ffffff !important; }
 .home-band-primary:focus { outline: none; }

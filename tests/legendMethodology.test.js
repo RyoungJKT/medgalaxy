@@ -201,6 +201,36 @@ describe('Legend key (changes with the view)', () => {
   });
 });
 
+describe('Legend type size', () => {
+  const size = (html) => (html.match(/data-legend[^>]*font-size:([\d.]+)px/) || [])[1];
+
+  it('is 11 px on a computer', () => {
+    expect(size(renderWith({ tmPhase: 'idle' }))).toBe('11');
+  });
+
+  it('stays at the 9 px the rail was tuned against while the Time Machine rail is up', () => {
+    expect(size(renderWith({ tmPhase: 'tour' }))).toBe('9');
+    expect(size(renderWith({ tmPhase: 'scrub' }))).toBe('9');
+  });
+
+  it('is 11 px on a phone too, with each of its lines kept whole', () => {
+    const g = globalThis;
+    const prevWindow = g.window;
+    const prevMM = g.matchMedia;
+    g.window = { innerWidth: 390 };
+    g.matchMedia = () => ({ matches: true });
+    try {
+      const html = renderWith({ tmPhase: 'idle' });
+      expect(size(html)).toBe('11');
+      expect(html).toContain('<span style="white-space:nowrap">Tap to explore<br/>Pinch to zoom</span>');
+      expect(html).toMatch(/<span style="margin-left:auto;white-space:nowrap"><a /);
+    } finally {
+      if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
+      if (prevMM === undefined) delete g.matchMedia; else g.matchMedia = prevMM;
+    }
+  });
+});
+
 // After "Replay the opening": the replay is marked in session storage, and when
 // the film it started ends the address loses film=1. A hand-typed ?film=1 has
 // no mark and keeps its parameter.

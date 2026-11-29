@@ -1,6 +1,6 @@
 // The home band comes back after every experience, whatever ran before or
-// under it: a story, the Time Machine (tour and scrub), the roulette and
-// "One minute" and "To the edge", each opened while each other one runs, then closed. The page
+// under it: a story, the Time Machine (tour and scrub), "One minute" and
+// "To the edge", each opened while each other one runs, then closed. The page
 // decides the band shows with homeBandVisible; so do these tests. The real
 // store, the story player wired to it (connectStory) and the minute engine.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
@@ -20,7 +20,7 @@ const HOME = {
   overtureActive: false, uiRevealed: true, hintsShown: true, storyVisible: true,
   storyActive: null, storyStep: 0, storyCaption: '', storyProvenance: '', storyView: null,
   selectedNode: null, tmPhase: 'idle', _tmSnapshot: null, tmExitAt: 0, tmExitMode: null,
-  roulettePhase: 'idle', _rouletteSnapshot: null, supernovaPhase: 'idle', supernovaTargetIdx: -1,
+  supernovaPhase: 'idle', supernovaTargetIdx: -1,
   activeMode: null, spotlightActive: false, spotlightCaption: '', flyTarget: null,
 };
 
@@ -69,11 +69,6 @@ const KINDS = {
     running: () => S().tmPhase === 'scrub',
     close: () => S().stopTimeMachine(),
   },
-  roulette: {
-    play: () => S().startRoulette(),
-    running: () => S().roulettePhase !== 'idle',
-    close: () => S().stopRoulette(),
-  },
   minute: {
     play: () => M().start(),
     running: () => M().active && M().kind === 'minute',
@@ -112,28 +107,6 @@ describe('a Time Machine press during a story (review I1)', () => {
       expect(bandShown()).toBe(true);
     });
   }
-
-  it('the roulette twin, scenario A', () => {
-    playStory();
-    KINDS.roulette.play();
-    expect(KINDS.roulette.running()).toBe(true);
-    KINDS.roulette.close();
-    vi.advanceTimersByTime(5000);
-    expect(bandShown()).toBe(true);
-  });
-
-  it('the roulette twin, scenario B', () => {
-    playStory();
-    leaveStory();
-    vi.advanceTimersByTime(1000);
-    KINDS.roulette.play();
-    expect(KINDS.roulette.running()).toBe(true);
-    vi.advanceTimersByTime(3000);
-    expect(S().storyVisible).toBe(false);
-    KINDS.roulette.close();
-    vi.advanceTimersByTime(5000);
-    expect(bandShown()).toBe(true);
-  });
 });
 
 describe('every start action opened while each other one runs, then closed', () => {
@@ -236,10 +209,8 @@ describe('a pick or a mode press during a self-playing story (review M2)', () =>
   });
 });
 
-describe('focus after "To the edge"', () => {
-  it('returns to the third button when the band is back and focus fell to the body', () => {
-    const focused = [];
-    const btn = { disabled: false, focus: () => focused.push('edge') };
+describe('focus after "To the edge", which home has no button for', () => {
+  it('restores nothing: the band holds no control with that key', () => {
     const saved = globalThis.document;
     const body = {};
     globalThis.document = { body, documentElement: {}, activeElement: body };
@@ -247,9 +218,10 @@ describe('focus after "To the edge"', () => {
       markStarter('edge');
       expect(M().start('edge')).toBe(true);
       M().stop();
-      const root = { querySelector: (sel) => (sel === '[data-mg-start="edge"]' ? btn : null) };
-      expect(restoreStarter(root)).toBe(true);
-      expect(focused).toEqual(['edge']);
+      const asked = [];
+      const root = { querySelector: (sel) => { asked.push(sel); return null; } };
+      expect(restoreStarter(root)).toBe(false);
+      expect(asked).toEqual(['[data-mg-start="edge"]']);
     } finally {
       globalThis.document = saved;
     }

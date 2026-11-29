@@ -21,7 +21,7 @@ vi.mock('../src/minuteStore', () => {
 });
 
 const band = await import('../src/components/ui/HomeBand.jsx');
-const { default: HomeBand, homeBandCopy, homeBandVisible, playMinute, playEdge } = band;
+const { default: HomeBand, homeBandCopy, homeBandVisible, playMinute, bandBottom, BAND_FLOOR, BAND_GAP } = band;
 const { default: HintChips } = await import('../src/components/ui/HintChips.jsx');
 const { default: StoryClock } = await import('../src/components/ui/StoryClock.jsx');
 
@@ -35,14 +35,13 @@ const HOME = {
   storyActive: null,
   selectedNode: null,
   tmPhase: 'idle',
-  roulettePhase: 'idle',
   hintsDismissed: new Set(),
   tmExitAt: 0,
   tmExitMode: null,
 };
 
 beforeEach(() => {
-  mockState = { ...HOME, startTimeMachine: vi.fn(), setStoryActive: vi.fn(), startRoulette: vi.fn(), hintDismiss: vi.fn() };
+  mockState = { ...HOME, startTimeMachine: vi.fn(), setStoryActive: vi.fn(), hintDismiss: vi.fn() };
   minuteState = { active: false, start: vi.fn(() => true) };
 });
 
@@ -50,50 +49,94 @@ const buttons = (html) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g
 const source = (file) => readFileSync(new URL(`../src/components/ui/${file}`, import.meta.url), 'utf8');
 
 describe('HomeBand copy', () => {
-  it('names the two stories and nothing else', () => {
+  it('names the "One minute" story and nothing else', () => {
     const c = homeBandCopy();
-    expect(Object.keys(c)).toEqual(['minute', 'edge']);
+    expect(Object.keys(c)).toEqual(['minute']);
     expect(c.minute.label).toBe('Play one minute');
     expect(c.minute.line).toBe('Deaths and new research, as they happen');
-    expect(c.edge.label).toBe('Fly to the edge');
-    expect(c.edge.line).toBe('From the most studied disease to the least');
   });
 
   it('carries no em dash or section sign', () => {
     const c = homeBandCopy();
-    for (const s of [c.minute.label, c.minute.line, c.edge.label, c.edge.line]) {
+    for (const s of [c.minute.label, c.minute.line]) {
       expect(s).not.toMatch(/[—§]/);
     }
   });
 });
 
+// A phone for one render: isMob() reads the pointer and the window's width.
+function asPhone(fn) {
+  const g = globalThis;
+  const prevWindow = g.window;
+  const prevMM = g.matchMedia;
+  g.window = { innerWidth: 390 };
+  g.matchMedia = () => ({ matches: true });
+  try { return fn(); } finally {
+    if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
+    if (prevMM === undefined) delete g.matchMedia; else g.matchMedia = prevMM;
+  }
+}
+
 describe('HomeBand render', () => {
-  it('renders the two primary buttons in order, then the heading and the seven story chips', () => {
+  it('renders the heading, then one row: the filled "One minute" button and the six story chips', () => {
     const html = renderToStaticMarkup(React.createElement(HomeBand));
     const b = buttons(html);
-    expect(b[0]).toBe('Play one minute Deaths and new research, as they happen');
-    expect(b[1]).toBe('Fly to the edge From the most studied disease to the least');
-    const starts = [...html.matchAll(/data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
-    expect(starts).toEqual(['minute', 'edge']);
-    const primaries = [...html.matchAll(/class="home-band-primary"[^>]*data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
-    expect(primaries).toEqual(['minute', 'edge']);
-    expect(html).toContain('Stories in the data');
-    const chips = b.slice(2);
-    expect(chips).toEqual([
+    expect(b).toEqual([
+      'Play one minute Deaths and new research, as they happen',
       'Most Researched', 'Biggest Killers', 'Forgotten Diseases', 'Silent Killers',
-      'Rich vs Poor', 'See the Mismatch', 'Galaxy Roulette',
+      'Rich vs Poor', 'See the Mismatch',
     ]);
-    expect(html).not.toContain('Fly to the edge v2');
-    expect(html.indexOf('Fly to the edge')).toBeLessThan(html.indexOf('Stories in the data'));
+    const starts = [...html.matchAll(/data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
+    expect(starts).toEqual(['minute']);
+    const primaries = [...html.matchAll(/class="home-band-primary"[^>]*data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
+    expect(primaries).toEqual(['minute']);
+    // One heading over the whole row, and the button inside the row.
+    expect(html.indexOf('Stories in the data')).toBeLessThan(html.indexOf('Play one minute'));
+    expect(html.indexOf('class="home-band-chips"')).toBeLessThan(html.indexOf('Play one minute'));
+    expect(html.indexOf('Play one minute')).toBeLessThan(html.indexOf('Most Researched'));
   });
 
-  it('the first button starts the minute story, the second the edge, and none the Time Machine', () => {
+  it('has no "Fly to the edge" button, of either version, and no Galaxy Roulette', () => {
+    for (const html of [renderToStaticMarkup(React.createElement(HomeBand)), asPhone(() => renderToStaticMarkup(React.createElement(HomeBand)))]) {
+      expect(html).not.toContain('Fly to the edge');
+      expect(html).not.toContain('data-mg-start="edge');
+      expect(html).not.toMatch(/roulette/i);
+    }
+    expect(band.playEdge).toBeUndefined();
+    expect(band.playEdge2).toBeUndefined();
+    for (const file of ['HomeBand.jsx', 'StoryChips.jsx']) {
+      expect(source(file)).not.toMatch(/roulette/i);
+      expect(source(file)).not.toMatch(/start\('edge/);
+    }
+  });
+
+  it('the filled button says what the story shows: a second line, and the same words as its title', () => {
+    const html = renderToStaticMarkup(React.createElement(HomeBand));
+    const btn = html.match(/<button class="home-band-primary"[^>]*>/)[0];
+    expect(btn).toContain('title="Deaths and new research, as they happen"');
+    // A computer: the second line may be left out by width (index.css).
+    expect(html).toContain('<span class="home-band-line"');
+    expect(readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')).toMatch(/@media \(max-width: 1249px\) \{\s*\.home-band-line \{ display: none; \}/);
+  });
+
+  it('on a phone the filled button takes the full width, keeps both lines, and the six chips go three to a line', () => {
+    const html = asPhone(() => renderToStaticMarkup(React.createElement(HomeBand)));
+    expect(html).not.toContain('home-band-line');
+    expect(html).toContain('Deaths and new research, as they happen</span>');
+    expect(html).toContain('class="home-band-chips home-band-touch"');
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.home-band-touch \{ grid-template-columns: repeat\(3, 1fr\); \}\s*\.home-band-touch \.home-band-primary \{ grid-column: 1 \/ -1; \}/);
+    // A phone held sideways or a small tablet: all six chips on one line.
+    expect(css).toMatch(/@media \(min-width: 600px\) \{\s*\.home-band-touch \{ grid-template-columns: repeat\(6, 1fr\); \}/);
+    // From 800 px: the button and the six chips on one line.
+    expect(css).toMatch(/@media \(min-width: 800px\) \{\s*\.home-band-touch \{ grid-template-columns: max-content repeat\(6, 1fr\); \}\s*\.home-band-touch \.home-band-primary \{ grid-column: auto;/);
+    expect(buttons(html).length).toBe(7);
+  });
+
+  it('the button starts the minute story, and nothing starts the Time Machine', () => {
     playMinute();
     expect(minuteState.start).toHaveBeenCalledTimes(1);
     expect(minuteState.start).toHaveBeenLastCalledWith('minute');
-    playEdge();
-    expect(minuteState.start).toHaveBeenLastCalledWith('edge');
-    expect(band.playEdge2).toBeUndefined();
     expect(mockState.startTimeMachine).not.toHaveBeenCalled();
   });
 
@@ -128,6 +171,25 @@ describe('HomeBand render', () => {
   it('home shows both', () => {
     expect(homeBandVisible(mockState, false)).toBe(true);
     expect(renderToStaticMarkup(React.createElement(HintChips))).toContain('Drag to orbit');
+  });
+});
+
+describe('where the band sits', () => {
+  it('is 7 px above the footer bar, and never lower than its place over a two line bar', () => {
+    expect(BAND_GAP).toBe(7);
+    expect(BAND_FLOOR).toBe(50);
+    expect(bandBottom(43)).toBe(50);      // the bar at 9 px type, two lines
+    expect(bandBottom(29.5)).toBe(50);    // one line: the floor
+    expect(bandBottom(49)).toBe(56);      // two lines at 11 px
+    expect(bandBottom(65.5)).toBe(73);    // three lines: the band clears them
+    expect(bandBottom(0)).toBe(50);
+    expect(bandBottom(NaN)).toBe(50);
+    expect(bandBottom(undefined)).toBe(50);
+  });
+
+  it('with no footer bar to measure (this render) the band sits at the floor', () => {
+    const html = renderToStaticMarkup(React.createElement(HomeBand));
+    expect(html).toMatch(/class="home-band" style="[^"]*bottom:50px/);
   });
 });
 
