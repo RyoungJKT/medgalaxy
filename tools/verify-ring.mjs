@@ -23,6 +23,14 @@
 // frame by frame two for a 6-unit one. Every number below is therefore also
 // reported as a fraction of the viewport half-height (`vh`), where 1.0 = the
 // ring's edge exactly touches the top of the frame.
+//
+// Which reveal plays decides what is checked. Since commit afe3397 a desktop
+// plays Dust gathers (src/utils/storyRevealHere.js, revealStyles.js), which
+// draws NO ring: the ring belongs to the older reveal, kept on phones and under
+// reduced motion. So a desktop run checks that the burst stays ringless and
+// that the story keeps Dust gathers' own pacing, then measures the ring itself
+// in a second pass as a phone, where it still plays. --mobile and --reduced
+// run as before.
 import puppeteer from 'puppeteer-core';
 import { FILM } from '../src/utils/filmTimeline.js';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -33,14 +41,14 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const URL = withFilm(process.env.MG_URL || 'http://localhost:5280');
 const OUT = 'docs/verify';
 const argv = process.argv.slice(2);
-const mobile = argv.includes('--mobile');
+let mobile = argv.includes('--mobile'); // the desktop run's ring pass sets it
 const reduced = argv.includes('--reduced');
 const tagI = argv.indexOf('--tag');
 const TAG = tagI >= 0 ? argv[tagI + 1] : 'now';
 // (tagI is -1 without --tag: then no argument is the tag's value.)
 const tasks = argv.filter((a, i) => !a.startsWith('--') && (tagI < 0 || i !== tagI + 1));
 const want = (t) => !tasks.length || tasks.includes(t);
-const PRE = `ring-${TAG}${mobile ? '-m' : ''}`;
+const pre = () => `ring-${TAG}${mobile ? '-m' : ''}`;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -162,6 +170,15 @@ async function burstRun(id, label) {
     window._store.setState({ supernovaPhase: 'idle', selectedNode: null });
     s.triggerSupernova(s.idMap[did]);
   }, id);
+  // The seat the reveal's own flight chose, read during the charge (the
+  // burst's selection may fly the camera again after it).
+  await page.waitForFunction('window._store.getState().supernovaPhase === "charge"',
+    { timeout: 15000, polling: 10 });
+  const flySeat = await page.evaluate(() => {
+    const f = window._store.getState().flyTarget;
+    return f ? Math.hypot(f.cameraPos[0] - f.position[0], f.cameraPos[1] - f.position[1],
+      f.cameraPos[2] - f.position[2]) : null;
+  });
   // Wait for burst rather than sleeping through prefocus+charge.
   await page.waitForFunction(
     '["burst","linkwave","settle","complete"].includes(window._store.getState().supernovaPhase)',
@@ -175,7 +192,7 @@ async function burstRun(id, label) {
     prev = m;
     const r = await page.evaluate(RING);
     samples.push({ t: m, ...r });
-    if (m === 25 || m === 140 || m === 420) await shot(`${PRE}-${id}-t${String(m).padStart(3, '0')}`);
+    if (m === 25 || m === 140 || m === 420) await shot(`${pre()}-${id}-t${String(m).padStart(3, '0')}`);
   }
   const head = samples[0];
   log(`  camera ${head.dist} from node, node radius ${head.nodeR ?? 'n/a'} world` +
@@ -204,8 +221,16 @@ async function burstRun(id, label) {
     const off = Math.abs(lit.startR - lit.nodeR) / lit.nodeR;
     check(`${id}: ring starts at the node's live surface`,
       off <= 0.06, `start ${lit.startR} vs node ${lit.nodeR} (${(off*100).toFixed(1)}% off)`);
-    check(`${id}: camera is seated at the sanctioned 8x the subject's radius`,
-      Math.abs(lit.dist / lit.nodeR - 8) <= 0.6, `${(lit.dist / lit.nodeR).toFixed(2)}x`);
+    if (!mobile) {
+      check(`${id}: camera is seated at the sanctioned 8x the subject's radius`,
+        Math.abs(lit.dist / lit.nodeR - 8) <= 0.6, `${(lit.dist / lit.nodeR).toFixed(2)}x`);
+    } else {
+      // A phone frames a story's sphere smaller (14% of the frame's height,
+      // commit bbc6902), so its seat is the reveal's own flight target, not 8x.
+      check(`${id}: camera is seated where the reveal's flight put it`,
+        flySeat != null && Math.abs(lit.dist - flySeat) / flySeat <= 0.075,
+        `${lit.dist} vs ${flySeat == null ? '?' : flySeat.toFixed(1)} (${(lit.dist / lit.nodeR).toFixed(2)}x the radius)`);
+    }
   }
   // The ring must never leave the frame while it is still bright enough to be
   // seen. Stated against alpha rather than against a fixed time, because the
@@ -278,8 +303,9 @@ async function subjects() {
  * in story mode that is the one at the END of the burst: a quarter second
  * after the tremble it is supposed to answer.
  */
-async function latency() {
-  log('\n== ring latency: burst frame to first lit ring ==');
+async function latency(ringed = true) {
+  log(ringed ? '\n== ring latency: burst frame to first lit ring =='
+             : '\n== the burst with Dust gathers: no ring ==');
   for (const [mode, start] of [
     ['plain', `(() => { const s = window._store.getState();
         window._store.setState({ supernovaPhase: 'idle', selectedNode: null, storyActive: null });
@@ -312,8 +338,13 @@ async function latency() {
     await page.evaluate('window.__ringLatUnsub && window.__ringLatUnsub()');
     const ms = r.ringAt == null ? null : Math.round(r.ringAt - r.burstAt);
     log(`  ${mode.padEnd(6)} ring lit ${ms == null ? 'NEVER' : `${ms}ms`} after the burst frame`);
-    check(`${mode}: the ring is simultaneous with the burst (<= 60ms)`, ms != null && ms <= 60,
-      ms == null ? 'never lit' : `${ms}ms`);
+    if (ringed) {
+      check(`${mode}: the ring is simultaneous with the burst (<= 60ms)`, ms != null && ms <= 60,
+        ms == null ? 'never lit' : `${ms}ms`);
+    } else {
+      check(`${mode}: Dust gathers draws no ring (dark for 1.5 s after the burst)`, ms == null,
+        ms == null ? 'never lit' : `lit at ${ms}ms`);
+    }
     await page.evaluate(() => window._store.setState({
       supernovaPhase: 'idle', selectedNode: null, storyActive: null, storyVisible: true }));
     await wait(900);
@@ -326,7 +357,7 @@ async function latency() {
  * reveal starts), so nothing is pushed: the story is left alone until it is
  * back home, and a still is taken in each step's read phase.
  */
-async function story() {
+async function story(rv) {
   log('\n== story `killers`, played end to end by itself ==');
   await page.evaluate(() => {
     window._store.setState({ supernovaPhase: 'idle', selectedNode: null, storyActive: null });
@@ -355,7 +386,7 @@ async function story() {
       { timeout: 30000, polling: 20 }, step
     );
     await wait(600);
-    await shot(`${PRE}-story-killers-step${step + 1}`);
+    await shot(`${pre()}-story-killers-step${step + 1}`);
   }
   await page.waitForFunction(
     'window._store.getState().storyActive == null && window._store.getState().storyVisible',
@@ -373,10 +404,15 @@ async function story() {
     if (!byPhase[ph]) continue;
     log(`  ${ph.padEnd(9)} ${byPhase[ph].map((m) => `${m}ms`).join(', ')}`);
   }
+  // The pacing of the reveal that plays here (revealStyles.js): Dust gathers
+  // on a desktop (charge 900, burst 120), the older reveal elsewhere (1000,
+  // 250). The burst's own margin is 60 ms, so the two reveals cannot pass for
+  // each other (their bursts are 130 ms apart).
+  const { chargeMs, burstMs } = rv;
   const okPre = (byPhase.prefocus || []).every((m) => Math.abs(m - 1200) <= 140);
-  const okChg = (byPhase.charge || []).every((m) => Math.abs(m - 1000) <= 140);
-  const okBst = (byPhase.burst || []).every((m) => Math.abs(m - 250) <= 140);
-  check('story pacing unchanged (prefocus 1200 / charge 1000 / burst 250, +-140ms)',
+  const okChg = (byPhase.charge || []).every((m) => Math.abs(m - chargeMs) <= 140);
+  const okBst = (byPhase.burst || []).every((m) => Math.abs(m - burstMs) <= 60);
+  check(`story pacing is ${rv.key}'s (prefocus 1200 / charge ${chargeMs} +-140ms / burst ${burstMs} +-60ms)`,
     okPre && okChg && okBst);
   check(`every killers subject step fired a supernova (${subjects})`,
     (byPhase.prefocus || []).length === subjects, `${(byPhase.prefocus || []).length} prefocus legs`);
@@ -405,7 +441,7 @@ async function reducedCheck() {
     prev = m;
     seq.push({ t: m, ...(await page.evaluate(RING)) });
   }
-  await shot(`${PRE}-reduced-cf`);
+  await shot(`${pre()}-reduced-cf`);
   const act = seq.filter((s) => s.active);
   const radii = act.map((s) => s.innerR);
   const grew = radii.length > 1 ? Math.max(...radii) / Math.min(...radii) : 1;
@@ -440,15 +476,42 @@ async function fps() {
   check('fps >= 55 across the burst', f >= 55, `${f} fps`);
 }
 
+/** The reveal this page plays, read from its own modules. */
+const revealHere = () => page.evaluate(async () => {
+  const here = await import('/src/utils/storyRevealHere.js');
+  const styles = await import('/src/utils/revealStyles.js');
+  return { key: here.STORY_REVEAL_HERE, ...styles.revealOf(here.STORY_REVEAL_HERE) };
+});
+
 (async () => {
   await boot();
-  log(`ring verify [${TAG}]${mobile ? ' mobile' : ''}${reduced ? ' reduced-motion' : ''}`);
+  let rv = await revealHere();
+  log(`ring verify [${TAG}]${mobile ? ' mobile' : ''}${reduced ? ' reduced-motion' : ''}` +
+      `  reveal here: ${rv.key} (${rv.ripple ? 'draws the ring' : 'draws no ring'})`);
   if (reduced) { await reducedCheck(); }
-  else {
+  else if (rv.ripple) {
     if (want('subjects')) await subjects();
     if (want('latency')) await latency();
-    if (want('story')) await story();
+    if (want('story')) await story(rv);
     if (want('fps')) await fps();
+  } else {
+    // A desktop: Dust gathers. The burst stays ringless, the story keeps Dust
+    // gathers' pacing, then the ring itself is measured where it still plays.
+    if (want('latency')) await latency(false);
+    if (want('story')) await story(rv);
+    if (want('fps')) await fps();
+    if (want('subjects') || want('latency')) {
+      await browser.close();
+      mobile = true;
+      await boot();
+      rv = await revealHere();
+      log(`\n== the ring where it still plays: a phone, reveal ${rv.key} ==`);
+      check('a phone plays the reveal that draws the ring', !!rv.ripple, rv.key);
+      if (rv.ripple) {
+        if (want('subjects')) await subjects();
+        if (want('latency')) await latency();
+      }
+    }
   }
   await browser.close();
   log(`\n${failures === 0 ? 'ALL GREEN' : `${failures} FAILURE(S)`}`);
