@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import useStore from '../../store';
 import { sceneRefs } from '../../sceneRefs';
 import { TIER } from '../../utils/tiers';
-import { ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, rimDistance } from '../../utils/cineMap';
+import { ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, rimDistance, CINE_COLOR, CINE_ALPHA } from '../../utils/cineMap';
 
 // "Fly to the edge v2": the orbit rings. One thin circle about the map's
 // centre at the distance of each ring rank (cineData.ringRanks: every stop's
@@ -22,12 +22,13 @@ const MAX_RINGS = 32;
 // last stop's rank); ringSlots picks at most MAX_RINGS of them, stops first.
 const MAX_RANKS = 256;
 // Resting faint grey, flashing toward near white. Additive: a flashing ring
-// where it crosses the route (0.5) or the wave front (0.45) sums under the
-// bloom threshold (0.5 + 0.5 < 1 per channel after opacity).
-const C_REST = new THREE.Color('#94a3b8');
-const C_FLASH = new THREE.Color('#f1f5f9');
-const A_REST = 0.1;
-const A_FLASH = 0.5;
+// a ring flashes only on the run outward, before the route and the wave are
+// drawn; a resting ring under the route, the front and its band sums under
+// the bloom threshold (cineMap's CINE_COLOR and CINE_ALPHA).
+const C_REST = new THREE.Color(CINE_COLOR.ringRest);
+const C_FLASH = new THREE.Color(CINE_COLOR.ringFlash);
+const A_REST = CINE_ALPHA.ringRest;
+const A_FLASH = CINE_ALPHA.ringFlash;
 // The least gap between two orbits drawn, a share of the rim's distance: the
 // layout packs the less studied diseases close together near the rim, and
 // every 10th rank there would draw a solid band (ringKeep).

@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import useStore from '../../store';
 import { sceneRefs } from '../../sceneRefs';
-import { ringPlane, rimDistance, routeLengths, routeDrawn, routePointAt } from '../../utils/cineMap';
+import { ringPlane, rimDistance, routeLengths, routeDrawn, routePointAt, CINE_COLOR, CINE_ALPHA } from '../../utils/cineMap';
 
 // "Fly to the edge v2": the route. One thin line from the first stop (the
 // centre) to the last (the rim) through the stops in order, drawn on from
@@ -15,10 +15,11 @@ import { ringPlane, rimDistance, routeLengths, routeDrawn, routePointAt } from '
 // More than the stops of any play (four today).
 const MAX_STOPS = 8;
 // A little brighter than the resting rings. Additive: where it crosses a
-// flashing ring (0.5) or the wave front (0.45) the sum stays under the bloom
-// threshold.
-const C_ROUTE = new THREE.Color('#cfe3ff');
-const A_ROUTE = 0.5;
+// resting ring, the wave front and its band the sum stays under the bloom
+// threshold (cineMap's CINE_COLOR and CINE_ALPHA; a ring flashes only on the
+// run outward, before the route is drawn).
+const C_ROUTE = new THREE.Color(CINE_COLOR.route);
+const A_ROUTE = CINE_ALPHA.route;
 // A tick's length as a share of the rim's distance, and how far along the
 // route (same share) it takes to come in once the line reaches its stop.
 const TICK = 0.022;

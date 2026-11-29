@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import useStore from '../../store';
 import { sceneRefs } from '../../sceneRefs';
 import { TIER } from '../../utils/tiers';
-import { ringPlane, rimDistance, waveFrontShare, waveFrontAlpha, waveBand, waveBandProfile, WAVE_BAND } from '../../utils/cineMap';
+import { ringPlane, rimDistance, waveFrontShare, waveFrontAlpha, waveBand, waveBandProfile, WAVE_BAND, CINE_COLOR, CINE_ALPHA } from '../../utils/cineMap';
 
 // "Fly to the edge v2": the deaths wave's front. One thin bright circle in
 // ringPlane about the map's centre, at the leading edge of the band in which
@@ -20,16 +20,16 @@ import { ringPlane, rimDistance, waveFrontShare, waveFrontAlpha, waveBand, waveB
 // their opacities are attributes, its edges and opacity uniforms.
 
 const SEG = TIER === 'LOW' ? 64 : 128;
-// Near white. Additive: where it crosses a flashing ring (0.5) or the route
-// (0.5) the sum stays under the bloom threshold (0.45 + 0.5 < 1).
-const COLOR = new THREE.Color('#f1f5f9');
-const ALPHA = 0.45;
+// Near white, additive. Its colour and opacity, and the band's, are
+// cineMap's CINE_COLOR and CINE_ALPHA: where the route, this line, a resting
+// ring and the band's peak meet, every channel stays at 0.95 or under.
+const COLOR = new THREE.Color(CINE_COLOR.front);
+const ALPHA = CINE_ALPHA.front;
 // The band: cool white from its inner edge (#cfe3ff) to the front (#f1f5f9),
-// additive, at most WAVE_BAND.alpha (0.25): with the line (0.45) and a resting
-// ring (under 0.2) it sums under 1.0 per channel, and it falls to 0 at the
-// line itself, so the route (0.5) crossing the line adds under 1.0 too.
-const C_IN = new THREE.Color('#cfe3ff');
-const C_OUT = new THREE.Color('#f1f5f9');
+// additive, at most WAVE_BAND.alpha, falling to 0 at the line itself (from far
+// away its peak still lands on the line's pixel; the sum allows for that).
+const C_IN = new THREE.Color(CINE_COLOR.bandIn);
+const C_OUT = new THREE.Color(CINE_COLOR.bandOut);
 // Rows across the band: ROWS evenly from the inner edge to the peak, then the
 // line.
 const ROWS = 12;

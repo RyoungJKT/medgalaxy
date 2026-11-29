@@ -63,8 +63,9 @@
 //      and bottom edges, the counter block lies inside the new window and
 //      clear of the caption
 //   k  reduced: with prefers-reduced-motion (its own browser), a whole play
-//      has warp, roll, fovAdd and push 0 on every sampled frame, and ends at
-//      home within T.end + 3 s
+//      has warp, roll, fovAdd and push 0 on every sampled frame, the drawn
+//      bank under BANK_REST and the drawn view within FOV_EPS of its rest on
+//      every frame, and ends at home within T.end + 3 s
 //   l  version 1: the "Fly to the edge" button plays kind 'edge' to its end,
 //      and sceneRefs.cine.on stays false on every frame
 //   m  frames (a report): the mean frame time over the v2 play of b next to
@@ -114,8 +115,8 @@ const LINE_TOL = 0.15;      // d: a line may be short of its reading time by thi
 const BANK_FLIGHT = 4;      // f: degrees reached somewhere in every flight
 const BANK_SEAT = 0.3;      // f: degrees at most at a seat
 const FOV_FLIGHT = 0.5;     // f: degrees above rest somewhere in every flight
-const FOV_EPS = 1e-3;       // f, i: the field of view at rest
-const BANK_REST = 0.05;     // i: degrees of bank at most at home
+const FOV_EPS = 1e-3;       // f, i, k: the field of view at rest
+const BANK_REST = 0.05;     // i, k: degrees of bank at most at home, and under reduced motion
 
 const results = [];
 let pass = 0, fail = 0;
@@ -547,9 +548,13 @@ async function bankCheck(page) {
   const seats = [...T.seats.map((t, k) => ({ name: `seat ${k + 1}`, t })), { name: 'the look back', t: T.lookSeat }];
   const held = [];
   for (const s of seats) {
+    const n0 = await page.evaluate(() => window.__v2drawn().n);
     await seek(page, s.t, 14);
     await framesDone(page, 3);
-    const d = await page.evaluate(() => window.__v2drawn());
+    // Read only a frame drawn after the seek, never a stale capture.
+    let d = await page.evaluate(() => window.__v2drawn());
+    for (let tries = 0; d.n <= n0 + 2 && tries < 20; tries++) { await framesDone(page, 2); d = await page.evaluate(() => window.__v2drawn()); }
+    if (!(d.n > n0 + 2)) { bad.push(`${s.name}: no frame drawn after the seek (capture ${n0} to ${d.n})`); continue; }
     held.push(`${s.name} bank ${f2(d.bank)} view ${f2(d.fov - page.__fov0)}`);
     if (!(d.bank < BANK_SEAT)) bad.push(`${s.name} (${f2(s.t)} s): bank ${f2(d.bank)} deg`);
     if (!(Math.abs(d.fov - page.__fov0) < FOV_EPS)) bad.push(`${s.name} (${f2(s.t)} s): view ${d.fov} (rest ${page.__fov0})`);
@@ -984,8 +989,9 @@ async function reducedCheck() {
   const maxBank = S.reduce((m, s) => Math.max(m, Number.isFinite(s.drawn.bank) ? s.drawn.bank : 0), 0);
   const maxFov = S.reduce((m, s) => Math.max(m, Number.isFinite(s.drawn.fov) ? Math.abs(s.drawn.fov - page.__fov0) : 0), 0);
   const pressToHome = r.homeAt == null ? null : (r.homeAt - r.startAt + r.pressToStart) / 1000;
-  const ok = !moved.length && S.length > 0 && r.homeAt != null && pressToHome <= T.end + END_SLACK;
-  check('k', 'reduced: warp, roll, fovAdd and push 0 on every frame, and home at the end', ok,
+  const ok = !moved.length && S.length > 0 && r.homeAt != null && pressToHome <= T.end + END_SLACK
+    && maxBank < BANK_REST && maxFov < FOV_EPS;
+  check('k', 'reduced: warp, roll, fovAdd and push 0 on every frame, no drawn bank or wider view, and home at the end', ok,
     `${S.length} frames; ${moved.length ? `${moved.length} frames move, first at ${f2(moved[0].t)} s: warp ${moved[0].cine.warp} roll ${moved[0].cine.roll} fovAdd ${moved[0].cine.fovAdd} push ${moved[0].cine.push}` : 'all 0'}; drawn bank at most ${maxBank.toFixed(3)} deg, view off rest at most ${maxFov.toFixed(3)} deg; press to home ${f2(pressToHome)} s (T.end ${f2(T.end)})`);
 }
 

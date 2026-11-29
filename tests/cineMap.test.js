@@ -13,7 +13,7 @@ import routeSrc from '../src/components/cine/RouteLine.jsx?raw';
 import waveSrc from '../src/components/cine/WaveFront.jsx?raw';
 import nodesSrc from '../src/components/DiseaseNodes.jsx?raw';
 import {
-  ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, waveFrontShare, waveFrontAlpha, waveBand, waveBandProfile, WAVE_BAND, RING_GLOW, routePoints, routeLengths, routeDrawn, routePointAt,
+  ringPlane, ringRadius, ringGlow, ringKeep, ringSlots, waveFrontShare, waveFrontAlpha, waveBand, waveBandProfile, WAVE_BAND, RING_GLOW, CINE_COLOR, CINE_ALPHA, hexRgb, routePoints, routeLengths, routeDrawn, routePointAt,
   waveShares, rimDistance, liveWave, waveEase, waveRadius,
 } from '../src/utils/cineMap';
 
@@ -164,7 +164,8 @@ describe('the wave band', () => {
   const W = EDGE2.WAVE_WIDTH;
   it('lies just behind the front, about 7 percent of the rim wide, at the front\'s fade', () => {
     expect(WAVE_BAND.width).toBeCloseTo(0.07, 9);
-    expect(WAVE_BAND.alpha).toBeCloseTo(0.25, 9);
+    expect(WAVE_BAND.alpha).toBeGreaterThan(0.1);
+    expect(WAVE_BAND.alpha).toBeLessThanOrEqual(0.25);
     const b = {};
     // Wave 0: nothing to draw.
     expect(waveBand(0, b)).toBe(b);
@@ -173,7 +174,7 @@ describe('the wave band', () => {
     waveBand(0.5, b);
     expect(b.outer).toBeCloseTo(waveFrontShare(0.5), 12);
     expect(b.inner).toBeCloseTo(0.5 * (1 + W) - 0.07, 12);
-    expect(b.alpha).toBeCloseTo(0.25, 12);
+    expect(b.alpha).toBeCloseTo(WAVE_BAND.alpha, 12);
     // Wave 1: past the rim, faded out with the front.
     waveBand(1, b);
     expect(b.outer).toBeCloseTo(1 + W, 12);
@@ -182,7 +183,7 @@ describe('the wave band', () => {
     // Leaving the centre the band never reaches behind it.
     waveBand(0.02, b);
     expect(b.inner).toBe(0);
-    expect(b.alpha).toBeCloseTo(0.25 * waveFrontAlpha(0.02), 12);
+    expect(b.alpha).toBeCloseTo(WAVE_BAND.alpha * waveFrontAlpha(0.02), 12);
     // No wave: nothing.
     waveBand(-1, b);
     expect(b.alpha).toBe(0);
@@ -200,11 +201,27 @@ describe('the wave band', () => {
     }
     expect(WAVE_BAND.lip).toBeLessThan(0.2);
   });
-  it('the band, the line and a resting ring under them stay under 1.0 per channel', () => {
-    // Colours as the components draw them: band #f1f5f9 at its peak, line #f1f5f9 at 0.45,
-    // a resting ring at most 0.2 per channel (#94a3b8 at 0.1 toward #f1f5f9 at 0.5 by 0.25).
-    const ring = 0.580 * 0.1 + (0.976 * 0.5 - 0.580 * 0.1) * 0.25 + 0.03;
-    expect(0.976 * WAVE_BAND.alpha + 0.976 * 0.45 + ring).toBeLessThan(1);
+  it('where the route, the front line, a resting ring and the band\'s peak meet, every channel stays at 0.95 or under', () => {
+    // From far away the band's peak, a hair behind the line, lands on the
+    // line's own pixel, so it counts at its peak. Each colour is its sRGB
+    // value, which is never below the linear value the renderer adds.
+    const route = hexRgb(CINE_COLOR.route), line = hexRgb(CINE_COLOR.front), band = hexRgb(CINE_COLOR.bandOut);
+    const rest = hexRgb(CINE_COLOR.ringRest), flash = hexRgb(CINE_COLOR.ringFlash);
+    for (let c = 0; c < 3; c++) {
+      const ring = rest[c] * CINE_ALPHA.ringRest + (flash[c] * CINE_ALPHA.ringFlash - rest[c] * CINE_ALPHA.ringRest) * RING_GLOW.rest;
+      const sum = route[c] * CINE_ALPHA.route + line[c] * CINE_ALPHA.front + band[c] * WAVE_BAND.alpha + ring;
+      expect(sum).toBeLessThanOrEqual(0.95);
+    }
+    // The band's inner colour is never brighter than its outer one in any channel
+    // that matters here (it runs #cfe3ff to #f1f5f9; blue is 1.0 in the inner).
+    const bin = hexRgb(CINE_COLOR.bandIn);
+    for (let c = 0; c < 3; c++) {
+      const ring = rest[c] * CINE_ALPHA.ringRest + (flash[c] * CINE_ALPHA.ringFlash - rest[c] * CINE_ALPHA.ringRest) * RING_GLOW.rest;
+      expect(route[c] * CINE_ALPHA.route + bin[c] * WAVE_BAND.alpha + ring).toBeLessThanOrEqual(0.95);
+    }
+  });
+  it('hexRgb reads a colour as 0..1 per channel', () => {
+    expect(hexRgb('#ff8000')).toEqual([1, 128 / 255, 0]);
   });
 });
 

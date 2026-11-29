@@ -148,31 +148,34 @@ describe('Fly to the edge v2: the engine', () => {
   for (const [view, goal] of [['papers', 0], ['deaths', 1]]) {
     it(`a stop during the size wave, the ${view} view: the front eases to ${goal} on every frame and gets there before the settle`, () => {
       useStore.setState({ storyView: view });
-      useMinute.getState().start('edge2');
-      let c = run(0, (T.morph0 + T.morph1) / 2);
-      const w0 = sceneRefs.cine.wave;
-      expect(w0).toBeGreaterThan(0);
-      expect(w0).toBeLessThan(1);
-      useMinute.getState().stop();
-      let prev = w0, frames = 0, reached = false;
-      for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) {
-        c += 1 / FPS; engine.frame(c);
-        if (!sceneRefs.cine.on) break;
-        const w = sceneRefs.cine.wave;
-        frames++;
-        expect(w).toBeGreaterThanOrEqual(0);
-        expect(w).toBeLessThanOrEqual(1);
-        // Never away from its goal.
-        if (goal === 0) expect(w).toBeLessThanOrEqual(prev + 1e-12);
-        else expect(w).toBeGreaterThanOrEqual(prev - 1e-12);
-        if (Math.abs(w - goal) < 1e-6) reached = true;
-        prev = w;
+      try {
+        useMinute.getState().start('edge2');
+        let c = run(0, (T.morph0 + T.morph1) / 2);
+        const w0 = sceneRefs.cine.wave;
+        expect(w0).toBeGreaterThan(0);
+        expect(w0).toBeLessThan(1);
+        useMinute.getState().stop();
+        let prev = w0, frames = 0, reached = false;
+        for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) {
+          c += 1 / FPS; engine.frame(c);
+          if (!sceneRefs.cine.on) break;
+          const w = sceneRefs.cine.wave;
+          frames++;
+          expect(w).toBeGreaterThanOrEqual(0);
+          expect(w).toBeLessThanOrEqual(1);
+          // Never away from its goal.
+          if (goal === 0) expect(w).toBeLessThanOrEqual(prev + 1e-12);
+          else expect(w).toBeGreaterThanOrEqual(prev - 1e-12);
+          if (Math.abs(w - goal) < 1e-6) reached = true;
+          prev = w;
+        }
+        expect(frames).toBeGreaterThan(1);
+        expect(reached).toBe(true);
+        for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) { c += 1 / FPS; engine.frame(c); }
+        cineAtRest();
+      } finally {
+        useStore.setState({ storyView: null });
       }
-      expect(frames).toBeGreaterThan(1);
-      expect(reached).toBe(true);
-      for (let k = 0; k < 20 * FPS && engine.r.mode !== 'idle'; k++) { c += 1 / FPS; engine.frame(c); }
-      cineAtRest();
-      useStore.setState({ storyView: null });
     });
   }
 
@@ -296,14 +299,31 @@ describe('Fly to the edge v2: the engine', () => {
   }
   const azOf = (p) => Math.atan2(p[0], p[2]);
 
-  it('version 1\'s plan poses are the same with the look back options at their defaults', () => {
+  it('version 1\'s look back keeps its own turn and no push in', () => {
     const b = builtOf('edge');
     expect(b.lookTurnDeg).toBeUndefined();
     expect(b.lookPush).toBeUndefined();
-    const a = edgePlan({ ...b, portrait: false, aspect: 1.6 });
-    const z = edgePlan({ ...b, portrait: false, aspect: 1.6, lookTurnDeg: EDGE_CAM.LOOK_TURN_DEG, lookPush: 0 });
-    const o1 = mk(), o2 = mk();
-    for (let t = 0; t < V1.end + 1; t += 0.25) expect(minutePose(z, t, o2)).toEqual(minutePose(a, t, o1));
+    const plan = edgePlan({ ...b, portrait: false, aspect: 1.6 });
+    const look = plan.segs.find((x) => x.kind === 'wide');
+    expect(look.t0).toBe(V1.lookSeat);
+    expect(look.t1).toBe(V1.pull0);
+    expect(look.lookPush).toBe(0);
+    expect(EDGE_CAM.LOOK_TURN_DEG).toBe(8);
+    expect(look.omega).toBeCloseTo((EDGE_CAM.LOOK_TURN_DEG * DEG) / (V1.pull0 - V1.lookSeat), 12);
+    const d0 = Math.hypot(...minutePose(plan, V1.lookSeat, mk()).pos);
+    for (let k = 0; k <= 20; k++) {
+      const t = V1.lookSeat + (k / 20) * (V1.pull0 - V1.lookSeat - 1e-9);
+      const p = minutePose(plan, t, mk()).pos;
+      expect(look.h.push).toBe(0);
+      // No push in: the distance from the map's centre moves only with the
+      // hold's own fill, which version 1 keeps fixed.
+      expect(Math.abs(Math.hypot(...p) / d0 - 1)).toBeLessThan(1e-9);
+    }
+    const p0 = minutePose(plan, V1.lookSeat, mk()).pos;
+    const p1 = minutePose(plan, V1.pull0 - 1e-9, mk()).pos;
+    let turn = (azOf(p0) - azOf(p1)) / DEG;
+    turn = ((turn % 360) + 540) % 360 - 180;
+    expect(Math.abs(Math.abs(turn) - 8)).toBeLessThan(0.05);
   });
 
   it('v2\'s look back turns 32 degrees and ends 18 percent closer, and flies home from where it ends', () => {

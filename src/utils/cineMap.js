@@ -93,7 +93,7 @@ export function ringSlots(keep, isStop, max, out, K = keep.length) {
 
 // A ring's glow: 0 before the counter crosses it, 1 at the crossing, falling
 // to `rest` over `settle` seconds and staying there.
-export const RING_GLOW = Object.freeze({ rest: 0.25, settle: 0.6 });
+export const RING_GLOW = Object.freeze({ rest: 0.15, settle: 0.6 });
 
 /** The glow of a ring crossed at story time `crossedAt`, at story time `t`. */
 export function ringGlow(t, crossedAt) {
@@ -221,12 +221,29 @@ export function waveFrontAlpha(wave) {
   return Math.min(inA, outA);
 }
 
+// The colours and opacities of the three map graphics, shared by their
+// components and by the test that adds them where they cross. All are
+// additive: where the route, the wave's front line, a resting orbit ring and
+// the band's peak meet on one pixel (from far away the band's peak lands on
+// the line's own pixel) every channel stays at 0.95 or under, below the bloom
+// threshold of 1.0 (PostFX.jsx).
+export const CINE_COLOR = Object.freeze({
+  route: '#cfe3ff', front: '#f1f5f9', bandIn: '#cfe3ff', bandOut: '#f1f5f9', ringRest: '#94a3b8', ringFlash: '#f1f5f9',
+});
+export const CINE_ALPHA = Object.freeze({ route: 0.35, front: 0.32, ringRest: 0.1, ringFlash: 0.5 });
+
+/** A '#rrggbb' colour as [r, g, b], 0..1 each (sRGB). */
+export function hexRgb(hex) {
+  const n = parseInt(String(hex).replace('#', ''), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
 // The soft band of glow behind the wave's front (toward the centre), so the
 // front reads as a wave sweeping outward: `width` its depth as a share of the
 // rim's distance, `alpha` its peak opacity, `lip` the share of its depth over
 // which it falls from its peak to 0 at the front's own line, so where the
 // line, the band and the route cross the colours still add under 1.0.
-export const WAVE_BAND = Object.freeze({ width: 0.07, alpha: 0.25, lip: 0.12 });
+export const WAVE_BAND = Object.freeze({ width: 0.07, alpha: 0.15, lip: 0.12 });
 
 /**
  * The band at wave `wave`, into `out` { inner, outer, alpha }: its edges as
