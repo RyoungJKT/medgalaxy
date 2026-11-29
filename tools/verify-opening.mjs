@@ -69,10 +69,16 @@
 //      play's length, whether the caption and counter blocks stay inside the
 //      frame, and the share of the frame's width the map fills at the look
 //      back
-//   m  a second press in the dark: a double click on the title (two clicks
-//      DBL_MS apart at the frame's centre, the second a double click) or, on
-//      the phone, two taps TAP_MS apart: 2 s after the second, the story is
-//      still playing, no disease is selected and the seen key is not written
+//   m  a second press in the dark: a click on the title at the frame's
+//      centre (a tap on the phone), then, once the story is active (kind
+//      'intro', cine.on) with sceneRefs.cine.dip above DIP_MIN, a second press
+//      aimed at a large central sphere's place on screen (the drawn
+//      instance's position and radius, projected through the camera). A
+//      recorder in the page reads the state at the press's pointerdown and
+//      pointerup: the check FAILS unless both landed while the story was
+//      active with the dip above 0 and inside that sphere's drawn circle.
+//      2 s after the press, the story is still playing, no disease is
+//      selected and the seen key is not written
 //   n  a press before the scene is ready (?hold=1, and a click sent as soon
 //      as the title takes one under 4 times CPU throttling): from the press
 //      to the story's first frame the sheet as painted (the sheet element's
@@ -86,6 +92,19 @@
 //      it ends at home as d
 //   q  in the late click's play no story clock ([data-mg-story-clock],
 //      src/components/ui/StoryClock.jsx) is on screen at any sampled frame
+//   r  the caption changes: in the late click's play, sampled every frame,
+//      at each short change (a caption that starts less than the caption
+//      block's exit fade, DUR.ui, after the one before it ends; the times
+//      from edge2Timeline as above: four in the opening): from the first
+//      frame a line of the new caption (its sentence or small line, in the
+//      flow) is on screen at an effective opacity (its own times its
+//      ancestors') over VIS_MIN, to the start of the caption after it, no
+//      line of the previous caption (one the new caption does not also hold)
+//      is drawn over VIS_MIN, and no [data-mg-overture-leaving] copy holds
+//      one; and over the whole play the shade's opacity never steps between
+//      two frames by more than a DUR.ui CSS `ease` transition allows over
+//      that frame's length (its steepest rise over that span), times
+//      SHADE_SLACK
 import puppeteer from 'puppeteer-core';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -93,7 +112,7 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.MG_URL;
 const argv = process.argv.slice(2);
 const usage = 'usage: node tools/verify-opening.mjs [--mobile] [--only a,b,...]';
-const ALL = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q'];
+const ALL = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r'];
 let ONLY = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--mobile') continue;
@@ -128,9 +147,10 @@ const LINE_TOL = 0.15;       // b: a line may be short of its reading time by th
 const BANK_REST = 0.05;      // d, h: degrees of drawn bank at most
 const FOV_EPS = 1e-3;        // d, h: the drawn view at rest
 const END_SLACK = 3;         // d: the story ends within T.end + this
-const DBL_MS = 250;          // m: the two clicks of a double click
-const TAP_MS = 400;          // m: the two taps on the phone
+const DIP_MIN = 0.5;         // m: the second press is sent once the dip is above this (it must still be above 0 at the press)
 const AFTER_MS = 2000;       // m: judged this long after the second press
+const VIS_MIN = 0.1;         // r: a line drawn at an effective opacity over this is visible
+const SHADE_SLACK = 1.5;     // r: the shade's largest step, over a DUR.ui ease's for the frame's length
 const DARK_MIN = 0.95;       // n, o: the sheet as painted never under this
 const ORDER = ['what', 'centre', 'outer', 'edge', 'deaths', 'hero', 'distance', 'explore'];
 
@@ -175,6 +195,8 @@ async function installHelpers() {
     deathSphere: D.map((d) => ls.hasSphere(ls.ringGroup(d))),
     // The forced landing's ease (AssemblyFlight: arrival((now - start) / ASM.skip)), sampled.
     ease: { skip: asmMod.ASM.skip, curve: Array.from({ length: 2001 }, (_, i) => mo.arrival(i / 2000)) },
+    // r: the caption block's exit fade (OvertureCaption's EXIT_MS).
+    exitMs: mo.DUR.ui,
   };
 
   // The camera as drawn, and the spheres' screen positions, captured as the
@@ -264,6 +286,72 @@ async function installHelpers() {
     const op = opOf(el);
     return { on: op >= 0.5 && inView(b), vis: op >= 0.5 && b.r - b.l > 0 && b.b - b.t > 0, box: b };
   };
+  // r: every caption text drawn, its effective opacity and whether it is a
+  // copy on its way out; the shade's opacity (0 when it is not on the page).
+  window.__opLines = () => {
+    const out = [];
+    for (const el of document.querySelectorAll('[data-mg-overture-caption] .mg-overture-line')) {
+      if (el.closest('[data-mg-overture-leaving]')) continue;
+      out.push({ x: norm(el.textContent), o: opOf(el), l: false });
+    }
+    for (const el of document.querySelectorAll('[data-mg-overture-leaving]')) {
+      let inner = el;
+      while (inner.firstElementChild) inner = inner.firstElementChild;
+      out.push({ x: norm(el.textContent), o: opOf(inner), l: true });
+    }
+    return out;
+  };
+  window.__opShade = () => { const el = document.querySelector('[data-mg-overture-shade]'); return el ? opOf(el) : 0; };
+  // m: a large sphere near the frame's centre, as drawn: its screen place
+  // and radius in px (the instance's world position and scale under the
+  // mesh, the geometry's bounding sphere, projected through the camera).
+  window.__opSphere = (pick) => {
+    const sc = window.__scene, mesh = sc.instancedMesh, cam = sc.camera;
+    if (!mesh || !cam) return null;
+    cam.updateMatrixWorld();
+    mesh.updateMatrixWorld();
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    const r0 = mesh.geometry.boundingSphere.radius;
+    const m = cam.matrixWorld.clone();
+    const v = cam.position.clone(), q = cam.position.clone();
+    const k = Math.min(mesh.count || n, n);
+    const fovY = cam.fov * Math.PI / 180;
+    const at = (i) => {
+      mesh.getMatrixAt(i, m);
+      m.premultiply(mesh.matrixWorld);
+      const e = m.elements;
+      const scale = Math.hypot(e[0], e[1], e[2]);
+      v.set(e[12], e[13], e[14]);
+      const dist = q.copy(v).sub(cam.position).length();
+      v.project(cam);
+      const x = (v.x * 0.5 + 0.5) * innerWidth, y = (-v.y * 0.5 + 0.5) * innerHeight;
+      const rPx = (r0 * scale) / (dist * Math.tan(fovY / 2)) * (innerHeight / 2);
+      return { i, x, y, r: rPx, front: v.z > -1 && v.z < 1 };
+    };
+    if (pick != null) return at(pick);
+    let best = null;
+    for (let i = 0; i < k; i++) {
+      const p = at(i);
+      if (!p.front || Math.abs(p.x - innerWidth / 2) > innerWidth * 0.2 || Math.abs(p.y - innerHeight / 2) > innerHeight * 0.2) continue;
+      if (!best || p.r > best.r) best = p;
+    }
+    return best;
+  };
+  // m: the state at each pointerdown and pointerup, read in the event itself.
+  window.__opPresses = [];
+  window.__opPressAim = null;
+  const onPress = (e) => {
+    const mm = window.__opMinute.getState(), c = window.__scene.cine;
+    const aim = window.__opPressAim;
+    const sp = aim ? window.__opSphere(aim.i) : null;
+    window.__opPresses.push({
+      type: e.type, x: e.clientX, y: e.clientY, target: e.target && e.target.tagName,
+      active: !!mm.active, kind: mm.kind, on: !!c.on, dip: c.dip, t: c.on ? c.t : null,
+      sphere: sp ? { i: sp.i, x: sp.x, y: sp.y, r: sp.r, d: Math.hypot(e.clientX - sp.x, e.clientY - sp.y) } : null,
+    });
+  };
+  window.addEventListener('pointerdown', onPress, true);
+  window.addEventListener('pointerup', onPress, true);
   // The story clock (StoryClock.jsx), on screen at opacity 0.5 or more.
   window.__opClock = () => { const el = document.querySelector('[data-mg-story-clock]'); return !!el && opOf(el) >= 0.5 && inView(boxOf(el)); };
   window.__opBars = () => [...document.querySelectorAll('[data-mg-cine-bar]')].filter((el) => opOf(el) > 0.05 && inView(boxOf(el))).length;
@@ -340,6 +428,7 @@ async function installHelpers() {
           markDrawn: inHero ? window.__opMark() : null, heroLabel: inHero ? window.__opLabel(window.__op.hero) : null,
           streak: window.__opStreak(), title: !!document.querySelector('[data-title-root]'),
           clock: window.__opClock(),
+          lines: window.__opLines(), shade: window.__opShade(),
         });
       }
       if (run.startAt != null && run.endAt == null && !active) run.endAt = now;
@@ -776,6 +865,81 @@ function insideFrame(S, W, H) {
   return { capOut, hudOut, capOn: S.filter((s) => s.cap.vis).length, hudOn: S.filter((s) => s.hud.vis).length };
 }
 
+// ── r: the caption changes ──
+// CSS `ease`, cubic-bezier(0.25, 0.1, 0.25, 1), as y over x on 0..1, sampled
+// finely; easeStep(w): its steepest rise over any span w of x (0..1).
+const EASE_CURVE = (() => {
+  const N = 4000, xs = [], ys = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, a = 1 - u;
+    xs.push(3 * a * a * u * 0.25 + 3 * a * u * u * 0.25 + u * u * u);
+    ys.push(3 * a * a * u * 0.1 + 3 * a * u * u * 1 + u * u * u);
+  }
+  const M = 2000, out = new Float64Array(M + 1);
+  let j = 0;
+  for (let k = 0; k <= M; k++) {
+    const x = k / M;
+    while (j < N && xs[j + 1] < x) j++;
+    const f = xs[j + 1] > xs[j] ? (x - xs[j]) / (xs[j + 1] - xs[j]) : 0;
+    out[k] = ys[j] + (ys[j + 1] - ys[j]) * Math.max(0, Math.min(1, f));
+  }
+  return out;
+})();
+function easeStep(w) {
+  if (w >= 1) return 1;
+  const M = EASE_CURVE.length - 1, s = Math.max(1, Math.ceil(w * M));
+  let best = 0;
+  for (let k = 0; k + s <= M; k++) best = Math.max(best, EASE_CURVE[k + s] - EASE_CURVE[k]);
+  return best;
+}
+
+function captionChanges(S, ve, clickAt) {
+  const bad = [], notes = [];
+  const exitS = ve.exitMs / 1000;
+  const C = ve.captions;
+  const textsOf = (c) => [...c.lines, c.data, c.swap && c.swap.data].filter(Boolean).map(window_norm);
+  const P = S.filter((s) => s.at >= clickAt);
+  let changes = 0;
+  for (let k = 1; k < C.length; k++) {
+    const prev = C[k - 1], next = C[k];
+    if (!(next.t - prev.end < exitS)) continue;
+    changes++;
+    const newT = new Set(textsOf(next));
+    const oldT = new Set(textsOf(prev).filter((x) => !newT.has(x)));
+    const until = k + 1 < C.length ? C[k + 1].t : Infinity;
+    const f0 = P.findIndex((s) => s.lines && s.lines.some((L) => !L.l && L.o > VIS_MIN && newT.has(L.x)));
+    const label = `${prev.id} to ${next.id} (${f2(prev.end)} / ${f2(next.t)} s)`;
+    if (f0 < 0) { bad.push(`${label}: the new caption never on screen`); continue; }
+    let seenOld = 0, copies = 0, first = null, peak = 0;
+    for (let i = f0; i < P.length; i++) {
+      const s = P[i];
+      if (s.t != null && s.t >= until) break;
+      if (s.t == null && i > f0 && P[i - 1].t == null) break;   // the play is over
+      for (const L of s.lines || []) {
+        if (!oldT.has(L.x)) continue;
+        if (L.l) copies++;
+        if (L.o > VIS_MIN) { seenOld++; peak = Math.max(peak, L.o); if (!first) first = { t: s.t, x: L.x, o: L.o, l: L.l }; }
+      }
+    }
+    if (seenOld || copies) bad.push(`${label}: an old line visible on ${seenOld} frame-lines (peak ${f2(peak)}), ${copies} leaving copies of old lines; first at story ${f2(first && first.t)} s "${first ? first.x.slice(0, 40) : ''}" opacity ${f2(first && first.o)}${first && first.l ? ' (a leaving copy)' : ''}`);
+    notes.push(`${label}: new on screen from story ${f2(P[f0].t)} s, old lines after it ${seenOld}, copies ${copies}`);
+  }
+  if (!changes) bad.push(`no caption starts within ${ve.exitMs} ms of the one before it`);
+  // The shade: every step against a DUR.ui ease over that frame's length.
+  let worst = null;
+  for (let i = 1; i < P.length; i++) {
+    const dt = P[i].at - P[i - 1].at;
+    const step = Math.abs(P[i].shade - P[i - 1].shade);
+    const bound = SHADE_SLACK * easeStep(dt / ve.exitMs);
+    const ratio = step / bound;
+    if (!worst || ratio > worst.ratio) worst = { ratio, step, bound, dt, t: P[i].t, from: P[i - 1].shade, to: P[i].shade };
+  }
+  if (worst && worst.ratio > 1) bad.push(`the shade stepped ${f3(worst.from)} to ${f3(worst.to)} over ${f2(worst.dt)} ms at story ${f2(worst.t)} s (bound ${f3(worst.bound)})`);
+  const b16 = SHADE_SLACK * easeStep(16.667 / ve.exitMs);
+  notes.push(`shade bound ${SHADE_SLACK} x the steepest rise of a ${ve.exitMs} ms ease over the frame (${f3(b16)} for a 16.7 ms frame); largest step ${worst ? `${f3(worst.step)} over ${f2(worst.dt)} ms at story ${f2(worst.t)} s, ${f2(worst.ratio)} of its bound` : '-'}`);
+  return { bad, notes, changes, frames: P.length };
+}
+
 // ── k: frames on a cold load ──
 async function coldFrames(throttle) {
   const page = await openPage({ throttle });
@@ -805,7 +969,7 @@ const results = {};
 try {
   console.log(`verify-opening ${MOBILE ? 'phone 390x844' : '1440x900'}; rest view ${FOV_REST} deg; home seat ${CAM_DIST}`);
   let late = null;
-  if (['a', 'b', 'c', 'd', 'j', 'q'].some(want)) {
+  if (['a', 'b', 'c', 'd', 'j', 'q', 'r'].some(want)) {
     late = await firstVisitLate();
     const { r, ve, end } = late;
     const T = ve.T;
@@ -894,6 +1058,11 @@ try {
       const shown = inPlay.filter((s) => s.clock);
       check('q', 'no story clock on screen at any sampled frame of the opening', inPlay.length > 0 && !shown.length,
         `${inPlay.length ? '' : 'no frame sampled; '}${shown.length ? `the clock on ${shown.length} frames, first ${f2((shown[0].at - r.clickAt) / 1000)} s after the click` : 'never on screen'} over ${inPlay.length} frames from the click to home`);
+    }
+    if (want('r')) {
+      const cc = captionChanges(S, ve, r.clickAt);
+      check('r', `the caption changes: at each short change (${cc.changes} in this play), once the new caption is on screen no line of the previous one is visible (over ${VIS_MIN}, its ancestors' opacity counted) or held by a leaving copy; the shade never steps more than ${SHADE_SLACK} times a ${ve.exitMs} ms ease allows for the frame`, !cc.bad.length,
+        `${cc.bad.join('; ') || 'ok'}; ${cc.notes.join('; ')}; ${cc.frames} frames from the click`);
     }
     await late.page.browser().close().catch(() => {});
   }
@@ -1093,20 +1262,41 @@ try {
     await landed(page, 800);
     const cx = Math.round(VIEW.width / 2), cy = Math.round(VIEW.height / 2);
     const bad = [];
-    let how;
-    if (MOBILE) {
-      how = `two taps ${TAP_MS} ms apart at ${cx},${cy}`;
-      await page.touchscreen.tap(cx, cy);
-      await wait(TAP_MS);
-      await page.touchscreen.tap(cx, cy);
-    } else {
-      how = `a double click (two clicks ${DBL_MS} ms apart) at ${cx},${cy}`;
-      await page.mouse.move(cx, cy);
-      await page.mouse.down({ clickCount: 1 }); await page.mouse.up({ clickCount: 1 });
-      await wait(DBL_MS);
-      await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 });
+    const press = async (x, y) => {
+      if (MOBILE) await page.touchscreen.tap(x, y);
+      else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up(); }
+    };
+    // The first press: on the title. Then wait for the story's fade up and
+    // aim the second at a large central sphere as drawn on that frame.
+    await press(cx, cy);
+    const aim = await page.waitForFunction((dmin) => {
+      const mm = window.__opMinute.getState(), c = window.__scene.cine;
+      if (!(mm.active && mm.kind === 'intro' && c.on && c.dip > dmin)) return null;
+      const sp = window.__opSphere();
+      if (!sp) return null;
+      window.__opPressAim = sp;
+      window.__opPresses.length = 0;
+      return { ...sp, dip: c.dip, t: c.t };
+    }, { timeout: 30000, polling: 'raf' }, DIP_MIN).then((h) => h.jsonValue()).catch(() => null);
+    let how = 'no second press (the fade up never seen with a sphere near the centre)';
+    let at2 = null;
+    if (!aim) bad.push(how);
+    else {
+      const x = Math.round(aim.x), y = Math.round(aim.y);
+      how = `${MOBILE ? 'a tap' : 'a click'} at ${x},${y} on sphere ${aim.i} (drawn radius ${f2(aim.r)} px; aimed at story t ${f3(aim.t)} s, dip ${f3(aim.dip)})`;
+      await press(x, y);
+      await framesDone(page, 2);
+      const P = await page.evaluate(() => window.__opPresses.slice());
+      const down = P.find((q) => q.type === 'pointerdown'), up = P.find((q) => q.type === 'pointerup');
+      at2 = { down, up };
+      for (const [nm, q] of [['pointerdown', down], ['pointerup', up]]) {
+        if (!q) { bad.push(`no ${nm} recorded for the second press`); continue; }
+        if (!(q.active && q.kind === 'intro' && q.on)) bad.push(`at its ${nm} the story was ${q.active ? `kind ${q.kind}, cine.on ${q.on}` : 'not active'}`);
+        if (!(q.dip > 0)) bad.push(`at its ${nm} the dip was ${f3(q.dip)} (not above 0)`);
+        if (!q.sphere || !(q.sphere.d <= q.sphere.r)) bad.push(`at its ${nm} the press was ${q.sphere ? `${f2(q.sphere.d)} px from the sphere's centre, radius ${f2(q.sphere.r)} px` : 'not measured against the sphere'}`);
+      }
     }
-    const at2 = await page.evaluate(() => ({ t: window.__scene.cine.on ? window.__scene.cine.t : null, sheet: window.__scene.filmDip.a, active: window.__opMinute.getState().active }));
+    const pressNote = at2 && at2.down ? `at the pointerdown story t ${f3(at2.down.t)} s, dip ${f3(at2.down.dip)}, ${f2(at2.down.sphere && at2.down.sphere.d)} px from the centre of a ${f2(at2.down.sphere && at2.down.sphere.r)} px circle, on ${at2.down.target}; at the pointerup t ${f3(at2.up && at2.up.t)} s, dip ${f3(at2.up && at2.up.dip)}` : 'no press recorded';
     await wait(AFTER_MS);
     const s = await page.evaluate((k) => {
       let key = null;
@@ -1118,8 +1308,8 @@ try {
     if (s.mode !== 'run') bad.push(`the engine in ${s.mode}`);
     if (s.selected != null) bad.push(`disease ${JSON.stringify(s.selected)} selected`);
     if (s.key != null) bad.push(`the seen key written (${JSON.stringify(s.key)})`);
-    check('m', 'a second press in the dark: the story still playing 2 s later, nothing selected, the seen key not written', !bad.length,
-      `${bad.join('; ') || 'ok'}; ${how}; at the second press story ${at2.active ? `t ${f2(at2.t)} s` : 'not yet active'}, sheet ${f2(at2.sheet)}; ${AFTER_MS / 1000} s later story t ${f2(s.t)} s, mode ${s.mode}, key ${JSON.stringify(s.key)}`);
+    check('m', 'a second press in the dark (the story active, the dip above 0, on a sphere): the story still playing 2 s later, nothing selected, the seen key not written', !bad.length,
+      `${bad.join('; ') || 'ok'}; ${how}; ${pressNote}; ${AFTER_MS / 1000} s later story t ${f2(s.t)} s, mode ${s.mode}, key ${JSON.stringify(s.key)}`);
     await key(page, 'Escape');
     await page.browser().close().catch(() => {});
   }
