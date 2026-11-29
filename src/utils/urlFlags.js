@@ -9,6 +9,9 @@
 //              it they keep the fixed key light, which is the default
 //   ?links=1   draw every link at a faint standing alpha at rest (exactly 1)
 //   ?dofres=X  depth-of-field buffer scale, a number from 0.25 to 1
+//   ?opening=film  the 25 second film plays after the title page in place of
+//              the opening story (src/utils/opening.js); any other value
+//              reads as null
 // A flag is on only when its value is exactly 1. Anything else for `level`
 // (empty, 9, 1.5, 01) reads as null: not pinned.
 const LEVELS = { 0: 0, 1: 1, 2: 2 };
@@ -30,6 +33,7 @@ export function readFlags(search) {
     links: p.get('links') === '1' ? 1 : null,
     dofres: readDofres(p.get('dofres')),
     hold: p.get('hold') === '1',
+    opening: p.get('opening') === 'film' ? 'film' : null,
   };
 }
 

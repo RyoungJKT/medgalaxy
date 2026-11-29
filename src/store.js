@@ -384,6 +384,14 @@ const useStore = create(
       set(settleFilm());
     },
 
+    // The opening story's hand over (src/utils/opening.js): the film's own
+    // settle, so nothing of the film blocks the story's start, but home's
+    // chrome and hints stay hidden and the browser is not yet marked.
+    // finishOverture() at the story's end brings them and writes the mark.
+    settleForOpeningStory: () => {
+      set({ ...settleFilm(), uiRevealed: false, hintsShown: false });
+    },
+
     setRoulettePhase: (v) => set({ roulettePhase: v }),
     setRouletteWinner: (v) => set({ rouletteWinner: v }),
     setRouletteCaption: (v) => set({ rouletteCaption: v }),

@@ -21,7 +21,7 @@ vi.mock('../src/minuteStore', () => {
 });
 
 const band = await import('../src/components/ui/HomeBand.jsx');
-const { default: HomeBand, homeBandCopy, homeBandVisible, playMinute, playEdge, playEdge2 } = band;
+const { default: HomeBand, homeBandCopy, homeBandVisible, playMinute, playEdge } = band;
 const { default: HintChips } = await import('../src/components/ui/HintChips.jsx');
 const { default: StoryClock } = await import('../src/components/ui/StoryClock.jsx');
 
@@ -50,53 +50,50 @@ const buttons = (html) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g
 const source = (file) => readFileSync(new URL(`../src/components/ui/${file}`, import.meta.url), 'utf8');
 
 describe('HomeBand copy', () => {
-  it('names the three stories and nothing else', () => {
+  it('names the two stories and nothing else', () => {
     const c = homeBandCopy();
-    expect(Object.keys(c)).toEqual(['minute', 'edge', 'edge2']);
+    expect(Object.keys(c)).toEqual(['minute', 'edge']);
     expect(c.minute.label).toBe('Play one minute');
     expect(c.minute.line).toBe('Deaths and new research, as they happen');
     expect(c.edge.label).toBe('Fly to the edge');
     expect(c.edge.line).toBe('From the most studied disease to the least');
-    expect(c.edge2.label).toBe('Fly to the edge v2');
-    expect(c.edge2.line).toBe('The same flight, faster, with effects');
   });
 
   it('carries no em dash or section sign', () => {
     const c = homeBandCopy();
-    for (const s of [c.minute.label, c.minute.line, c.edge.label, c.edge.line, c.edge2.label, c.edge2.line]) {
+    for (const s of [c.minute.label, c.minute.line, c.edge.label, c.edge.line]) {
       expect(s).not.toMatch(/[—§]/);
     }
   });
 });
 
 describe('HomeBand render', () => {
-  it('renders the three primary buttons in order, then the heading and the seven story chips', () => {
+  it('renders the two primary buttons in order, then the heading and the seven story chips', () => {
     const html = renderToStaticMarkup(React.createElement(HomeBand));
     const b = buttons(html);
     expect(b[0]).toBe('Play one minute Deaths and new research, as they happen');
     expect(b[1]).toBe('Fly to the edge From the most studied disease to the least');
-    expect(b[2]).toBe('Fly to the edge v2 The same flight, faster, with effects');
     const starts = [...html.matchAll(/data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
-    expect(starts).toEqual(['minute', 'edge', 'edge2']);
+    expect(starts).toEqual(['minute', 'edge']);
     const primaries = [...html.matchAll(/class="home-band-primary"[^>]*data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
-    expect(primaries).toEqual(['minute', 'edge', 'edge2']);
+    expect(primaries).toEqual(['minute', 'edge']);
     expect(html).toContain('Stories in the data');
-    const chips = b.slice(3);
+    const chips = b.slice(2);
     expect(chips).toEqual([
       'Most Researched', 'Biggest Killers', 'Forgotten Diseases', 'Silent Killers',
       'Rich vs Poor', 'See the Mismatch', 'Galaxy Roulette',
     ]);
-    expect(html.indexOf('Fly to the edge v2')).toBeLessThan(html.indexOf('Stories in the data'));
+    expect(html).not.toContain('Fly to the edge v2');
+    expect(html.indexOf('Fly to the edge')).toBeLessThan(html.indexOf('Stories in the data'));
   });
 
-  it('the first button starts the minute story, the second the edge, the third its v2, and none the Time Machine', () => {
+  it('the first button starts the minute story, the second the edge, and none the Time Machine', () => {
     playMinute();
     expect(minuteState.start).toHaveBeenCalledTimes(1);
     expect(minuteState.start).toHaveBeenLastCalledWith('minute');
     playEdge();
     expect(minuteState.start).toHaveBeenLastCalledWith('edge');
-    playEdge2();
-    expect(minuteState.start).toHaveBeenLastCalledWith('edge2');
+    expect(band.playEdge2).toBeUndefined();
     expect(mockState.startTimeMachine).not.toHaveBeenCalled();
   });
 

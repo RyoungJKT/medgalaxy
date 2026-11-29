@@ -10,6 +10,8 @@ import {
   FILM, FILM_SKIP, REDUCED_DISSOLVE, beatAt, everyLine, pulseTimes, pulseAt, FILM_HERO_ID,
 } from '../utils/filmTimeline';
 import { heroSeat, travelPath } from '../utils/filmCamera';
+import { OPENING, OPENING_STORY, OPENING_IDLE, openingStep, openingDip } from '../utils/opening';
+import { useMinute } from '../minuteStore';
 
 // ─── The Gap: the opening film ───────────────────────────────────────────────
 // Null-rendering FSM. Everything continuous (grade, radius morph, burn, pulse
@@ -871,6 +873,40 @@ export function filmClockAt(stampMs, clock) {
 // The most of the film a late first frame skips to keep the click's time.
 export const FILM_CATCHUP = 1.0;
 
+// One frame of the opening story's seam (src/utils/opening.js): the sheet
+// rises, then the film is settled and the story started in the same tick;
+// the story's end, or a start that fails, brings home.
+function storyOn() {
+  const m = useMinute.getState();
+  return !!m.active && m.kind === OPENING_STORY;
+}
+
+function stepOpening(r, now) {
+  const ev = r.opEv;
+  ev.now = now;
+  ev.storyActive = storyOn();
+  r.op = openingStep(r.op, ev);
+  if (r.op.settle) {
+    useStore.getState().settleForOpeningStory();
+    sceneRefs.filmDip.a = 1;
+  }
+  if (r.op.start) {
+    const ok = useMinute.getState().start(OPENING_STORY) === true;
+    r.op = openingStep(r.op, { type: 'started', ok });
+  }
+  if (r.op.fallback) {
+    useStore.getState().finishOverture();
+    sceneRefs.filmDip.a = 0;
+    return;
+  }
+  if (r.op.finish) {
+    useStore.getState().finishOverture();
+    return;
+  }
+  const dip = openingDip(r.op, now);
+  if (dip != null) sceneRefs.filmDip.a = dip;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 export default function OvertureSequence({ camDist }) {
   const ref = useRef({
@@ -901,6 +937,10 @@ export default function OvertureSequence({ camDist }) {
     fx: { desat: 1, ignite: 0, ember: 0, glow: 0, morph: 0, pulse: 0 },
     pose: mkPose(),
     ctx: { camDist },
+    // The opening story's seam (src/utils/opening.js): its state, and the one
+    // frame event it is fed, reused so the frame loop does not allocate.
+    op: OPENING_IDLE,
+    opEv: { type: 'frame', now: 0, storyActive: false },
   });
   ref.current.ctx.camDist = camDist;
 
@@ -1043,6 +1083,24 @@ export default function OvertureSequence({ camDist }) {
         ctl.target.set(_centre[0], _centre[1], _centre[2]);
         if (cam) cam.lookAt(ctl.target);
         if (t >= g.tl.pullT1) r.glide = null;
+      }
+    }
+
+    // ── The opening story in place of the film (OPENING === 'story'): on the
+    // frame the film would build its timeline, the seam takes over instead.
+    // It owns the sheet from the click until the story is active, then the
+    // story's engine does; nothing below writes the sheet once it has begun.
+    // A harness seek of the film (window.__overture.seek) still plays the film.
+    if (OPENING === 'story' && !r.tl) {
+      const op = r.op;
+      if (op.phase === 'idle' && store.overtureActive && store.filmStarted && store.introPhase >= 5 &&
+          r.pendingSeek == null) {
+        r.op = openingStep(op, { type: 'click', now: clock * 1000 });
+        r.b0.length = 0;
+      }
+      if (r.op.phase !== 'idle') {
+        if (r.op.phase !== 'done') stepOpening(r, clock * 1000);
+        return;
       }
     }
 
