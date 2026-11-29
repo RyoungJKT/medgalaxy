@@ -69,14 +69,14 @@ export default function StoryChips({ mob = isMob(), lead = null }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // The chips' side padding narrows with the window, so the lead button and
-  // the six chips fit on one line from 1040 px up (the row is 986 px wide at
-  // 8 px, 1022 px at 11 px and 1082 px at 16 px).
-  const w = typeof window !== 'undefined' ? window.innerWidth : 1440;
-  const pad = mob ? '6px 4px' : (w < 1100 ? '8px 8px' : (w < 1180 ? '8px 11px' : '8px 16px'));
-  // A phone's chips keep one height (38 px) whether their label takes one line
-  // or two.
-  const btn = { ...chipBtnStyle, padding: pad, fontSize: mob ? 10 : 12, lineHeight: mob ? 1.2 : undefined, minHeight: mob ? 38 : undefined };
+  // A computer's chips take their padding from index.css (.home-band-chip),
+  // where it narrows with the window so the lead button and the six chips fit
+  // on one line from 1040 px up, also after the window is resized. A phone's
+  // chips keep one height (38 px) whether their label takes one line or two.
+  const btn = {
+    ...chipBtnStyle, fontSize: mob ? 10 : 12,
+    ...(mob ? { padding: '6px 4px', lineHeight: 1.2, minHeight: 38 } : null),
+  };
 
   return (
     // A touch screen's row is a grid whose columns follow the width
@@ -95,6 +95,7 @@ export default function StoryChips({ mob = isMob(), lead = null }) {
       {chips.map((c, i) => (
         <button
           key={c.id}
+          className="home-band-chip"
           data-mg-start={`story:${c.id}`}
           onClick={() => { markStarter(`story:${c.id}`); fireChip(c.id); }}
           title={`Press ${i + 1}`}

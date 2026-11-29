@@ -133,6 +133,18 @@ describe('HomeBand render', () => {
     expect(buttons(html).length).toBe(7);
   });
 
+  it("a computer's chips take their padding from width rules, so the row holds one line after a resize too", () => {
+    const html = renderToStaticMarkup(React.createElement(HomeBand));
+    const chipTags = [...html.matchAll(/<button class="home-band-chip"[^>]*>/g)].map((m) => m[0]);
+    expect(chipTags.length).toBe(6);
+    for (const t of chipTags) expect(t).not.toMatch(/padding/);
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.home-band-chip \{ padding: 8px 16px; \}\s*@media \(max-width: 1179px\) \{ \.home-band-chip \{ padding: 8px 11px; \} \}\s*@media \(max-width: 1099px\) \{ \.home-band-chip \{ padding: 8px 8px; \} \}/);
+    // A phone's chips set their own.
+    const phone = asPhone(() => renderToStaticMarkup(React.createElement(HomeBand)));
+    expect(phone.match(/<button class="home-band-chip"[^>]*>/)[0]).toContain('padding:6px 4px');
+  });
+
   it('the button starts the minute story, and nothing starts the Time Machine', () => {
     playMinute();
     expect(minuteState.start).toHaveBeenCalledTimes(1);
@@ -175,21 +187,21 @@ describe('HomeBand render', () => {
 });
 
 describe('where the band sits', () => {
-  it('is 7 px above the footer bar, and never lower than its place over a two line bar', () => {
+  it('is 7 px above the footer bar, and never lower than its place over a one line bar', () => {
     expect(BAND_GAP).toBe(7);
-    expect(BAND_FLOOR).toBe(50);
-    expect(bandBottom(43)).toBe(50);      // the bar at 9 px type, two lines
-    expect(bandBottom(29.5)).toBe(50);    // one line: the floor
-    expect(bandBottom(49)).toBe(56);      // two lines at 11 px
+    expect(BAND_FLOOR).toBe(40);
+    expect(bandBottom(32.5)).toBe(40);    // a computer: the bar's one line at 11 px type
+    expect(bandBottom(29.5)).toBe(40);    // the bar at 9 px while the Time Machine rail is up: the floor
+    expect(bandBottom(49)).toBe(56);      // a phone: two lines
     expect(bandBottom(65.5)).toBe(73);    // three lines: the band clears them
-    expect(bandBottom(0)).toBe(50);
-    expect(bandBottom(NaN)).toBe(50);
-    expect(bandBottom(undefined)).toBe(50);
+    expect(bandBottom(0)).toBe(40);
+    expect(bandBottom(NaN)).toBe(40);
+    expect(bandBottom(undefined)).toBe(40);
   });
 
   it('with no footer bar to measure (this render) the band sits at the floor', () => {
     const html = renderToStaticMarkup(React.createElement(HomeBand));
-    expect(html).toMatch(/class="home-band" style="[^"]*bottom:50px/);
+    expect(html).toMatch(/class="home-band" style="[^"]*bottom:40px/);
   });
 });
 

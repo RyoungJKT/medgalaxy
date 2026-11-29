@@ -30,13 +30,13 @@ export function homeBandVisible(s, minuteActive) {
 }
 
 // Where the band sits: BAND_GAP px above the footer bar (Legend.jsx), which
-// is measured, because the bar wraps to one, two or three lines with the
-// window's width. Never lower than BAND_FLOOR, the place the band has over a
-// two line bar. The band's top edge, as px above the page's bottom, is
+// is measured: one line on a computer, two on a phone. Never lower than
+// BAND_FLOOR, the place the band has over a one line bar. The band's top
+// edge, as px above the page's bottom, is
 // published as the CSS variable --home-band-top so the hint chips
 // (HintChips.jsx) sit just above it at whatever height the band wraps to.
 export const BAND_GAP = 7;
-export const BAND_FLOOR = 50;
+export const BAND_FLOOR = 40;
 export function bandBottom(footerHeight) {
   const h = Number.isFinite(footerHeight) ? footerHeight : 0;
   return Math.max(BAND_FLOOR, Math.ceil(h) + BAND_GAP);

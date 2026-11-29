@@ -18,12 +18,16 @@ html, body, #root {
   overscroll-behavior: none;
 }
 
-@media (max-width: 1279px) {
-  .legend-key-more { display: none; }
-  /* The bar's type is 11px: under 1280px the two lesser controls (right-drag,
-     double-click) are left out so the bar stays two lines tall from 1040px. */
-  .legend-ctl-more { display: none; }
-}
+/* The legend bar on a computer is one line. What does not fit is left out in
+   the order of LEGEND_DROPS (src/components/ui/Legend.jsx): fitLegend puts
+   legend-d1 .. legend-dk on the bar for the first k steps. */
+.legend-d1 .legend-ctl-more,
+.legend-d2 .legend-src-more,
+.legend-d3 .legend-date-more,
+.legend-d4 .legend-counts,
+.legend-d5 .legend-key-more,
+.legend-d6 .legend-replay,
+.legend-d7 .legend-ctl { display: none; }
 
 /* "Replay the opening" (legend bar and Methodology panel) is a button drawn
    as the text link it reads as: no border, no background, the inherited
@@ -42,18 +46,6 @@ html, body, #root {
 .mg-textlink:focus { outline: none; }
 .mg-textlink:focus-visible { outline: 1px solid #94a3b8; outline-offset: 2px; }
 
-/* The legend's replay button is left out at 1059px and narrower, where its
-   extra item would take the bar from two lines (49px at the bar's 11px type)
-   to three (65.5px; measured every 4px from 960 to 2700px: three lines at
-   1040 to 1056px with the button shown, two everywhere else up to 2096px,
-   one from 2100px). The button is hidden while the rail is up, so the bar the
-   rail is tuned against never changes. The edge follows the width of the
-   row's text (the data line, the counts), so a change to that text needs it
-   measured again. The Methodology panel carries the link at every width. */
-@media (max-width: 1059px) {
-  .legend-replay { display: none; }
-}
-
 /* Home's bottom band (src/components/ui/HomeBand.jsx): it fades in when home
    arrives, and its filled "One minute" button lightens on hover and shows an
    outline on keyboard focus. On a computer narrower than 1250px that button
@@ -66,6 +58,12 @@ html, body, #root {
 @media (max-width: 1249px) {
   .home-band-line { display: none; }
 }
+/* A computer's story chips: their side padding narrows with the window (the
+   row is 1082px wide at 16px, 1022px at 11px and 986px at 8px), so the row is
+   one line from 1040px up. A phone's chips set their own padding. */
+.home-band-chip { padding: 8px 16px; }
+@media (max-width: 1179px) { .home-band-chip { padding: 8px 11px; } }
+@media (max-width: 1099px) { .home-band-chip { padding: 8px 8px; } }
 /* A touch screen's row (StoryChips.jsx). A phone upright: the filled button
    across the full width, then the six chips three to a line. From 600px (a
    phone held sideways, a small tablet): the button at its own width, centred,

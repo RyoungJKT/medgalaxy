@@ -19,7 +19,11 @@ vi.mock('../src/store', () => ({
   default: (selector) => selector(mockState),
 }));
 
-const { default: Legend } = await import('../src/components/ui/Legend.jsx');
+const { default: Legend, fitLegend, LEGEND_DROPS } = await import('../src/components/ui/Legend.jsx');
+const { readFileSync } = await import('node:fs');
+
+// The bar's words, without its tags.
+const words = (h) => h.replace(/<[^>]+>/g, '');
 
 const NBSP = '\u00a0';
 // The key's items carry no-break spaces; read the copy with plain spaces.
@@ -81,10 +85,11 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
   it('never drops the credit line, whichever way the gate falls', () => {
     for (const tmPhase of ['idle', 'tour', 'scrub']) {
       const html = renderWith({ tmPhase });
-      expect(html, tmPhase).toContain('Data: PubMed, refreshed weekly');
-      expect(html, tmPhase).toContain('Created by Russell James Young');
+      const text = words(html);
+      expect(text, tmPhase).toMatch(/Data: PubMed, refreshed weekly \(latest: \d{4}-\d{2}-\d{2}\) · deaths: per-disease sources/);
+      expect(text, tmPhase).toContain('Created by Russell James Young');
       // The author credit comes first, to the left of the data line.
-      expect(html.indexOf('Created by Russell James Young'), tmPhase).toBeLessThan(html.indexOf('Data: PubMed, refreshed weekly'));
+      expect(text.indexOf('Created by Russell James Young'), tmPhase).toBeLessThan(text.indexOf('Data: PubMed, refreshed weekly'));
     }
   });
 
@@ -223,11 +228,112 @@ describe('Legend type size', () => {
       const html = renderWith({ tmPhase: 'idle' });
       expect(size(html)).toBe('11');
       expect(html).toContain('<span style="white-space:nowrap">Tap to explore<br/>Pinch to zoom</span>');
-      expect(html).toMatch(/<span style="margin-left:auto;white-space:nowrap"><a /);
+      expect(html).toMatch(/<span style="margin-left:auto;white-space:nowrap">Created by <a /);
+      // A phone's bar keeps its two lines: it is not fitted to one.
+      expect(html.match(/<div data-legend[^>]*>/)[0]).not.toContain('overflow:hidden');
     } finally {
       if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
       if (prevMM === undefined) delete g.matchMedia; else g.matchMedia = prevMM;
     }
+  });
+});
+
+describe('the author credit', () => {
+  it('underlines the name, which is the link', () => {
+    for (const html of [renderWith({ tmPhase: 'idle' }), renderWith({ tmPhase: 'tour' })]) {
+      const m = html.match(/Created by <a href="https:\/\/www\.russellyoung\.id\/"[^>]*style="([^"]*)"[^>]*>Russell James Young<\/a>/);
+      expect(m).not.toBeNull();
+      expect(m[1]).toContain('text-decoration:underline');
+    }
+  });
+});
+
+describe('the bar on a computer is one line', () => {
+  it('never wraps: its words stay on one line and what does not fit is cut off until the fit leaves it out', () => {
+    const bar = renderWith({ tmPhase: 'idle' }).match(/<div data-legend[^>]*>/)[0];
+    expect(bar).toContain('white-space:nowrap');
+    expect(bar).toContain('overflow:hidden');
+  });
+
+  it('names what is left out, least needed first, and every step has a piece in the bar and a rule in the style sheet', () => {
+    expect(LEGEND_DROPS).toEqual([
+      'legend-ctl-more', 'legend-src-more', 'legend-date-more', 'legend-counts',
+      'legend-key-more', 'legend-replay', 'legend-ctl',
+    ]);
+    const html = renderWith({ tmPhase: 'idle' });
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    LEGEND_DROPS.forEach((cls, i) => {
+      expect(html, cls).toMatch(new RegExp(`class="(?:[\\w-]+ )*${cls}"`));
+      expect(css, cls).toMatch(new RegExp(`\\.legend-d${i + 1} \\.${cls}[,\\s]`));
+    });
+    // No width rule decides any of them any more: the fit does.
+    expect(css).not.toMatch(/@media[^{]*\{\s*\.legend-(key-more|ctl-more|replay)/);
+  });
+
+  it('what always stays has no step: the first key item, Methodology, the credit and "Data: PubMed, weekly"', () => {
+    let html = renderWith({ tmPhase: 'idle' });
+    // Take out every piece a step can hide, innermost first.
+    for (let pass = 0; pass < 3; pass++) {
+      for (const cls of LEGEND_DROPS) {
+        html = html.replace(new RegExp(`<(span|button)[^>]*class="(?:[\\w-]+ )*${cls}"[^>]*>(?:(?!<\\1)[\\s\\S])*?<\\/\\1>`, 'g'), '');
+      }
+    }
+    const text = words(html);
+    expect(text).toContain('Sphere = papers on record');
+    expect(text).toContain('Methodology');
+    expect(text).toContain('Created by Russell James Young · Data: PubMed, weekly');
+    expect(text).not.toContain('Drag to rotate');
+    expect(text).not.toContain('Replay the opening');
+    expect(text).not.toContain('connections');
+    expect(text).not.toContain('latest');
+  });
+
+  // A bar whose content is as wide as the pieces still shown.
+  function fakeBar(clientWidth, widths, base) {
+    const on = new Set();
+    return {
+      on,
+      classList: { toggle: (c, want) => { if (want) on.add(c); else on.delete(c); } },
+      clientWidth,
+      get scrollWidth() {
+        return base + LEGEND_DROPS.reduce((sum, cls, i) => sum + (on.has(`legend-d${i + 1}`) ? 0 : widths[i]), 0);
+      },
+    };
+  }
+  const W = [317, 191, 204, 214, 158, 135, 221];   // each step's width in px at 11 px type, the papers view
+  const BASE = 652;
+
+  it('leaves nothing out when everything fits', () => {
+    const el = fakeBar(2560, W, BASE);
+    expect(fitLegend(el)).toBe(0);
+    expect([...el.on]).toEqual([]);
+  });
+
+  it('leaves out as few steps as make it fit, in order', () => {
+    const cases = [[1920, 1], [1600, 2], [1440, 3], [1280, 4], [1040, 5], [900, 6], [700, 7]];
+    for (const [width, steps] of cases) {
+      const el = fakeBar(width, W, BASE);
+      expect(fitLegend(el), `at ${width}px`).toBe(steps);
+      expect([...el.on].sort(), `at ${width}px`).toEqual(LEGEND_DROPS.slice(0, steps).map((_, i) => `legend-d${i + 1}`));
+      expect(el.scrollWidth).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it('puts pieces back when the bar widens again', () => {
+    const el = fakeBar(1040, W, BASE);
+    expect(fitLegend(el)).toBe(5);
+    el.clientWidth = 2560;
+    expect(fitLegend(el)).toBe(0);
+    expect([...el.on]).toEqual([]);
+  });
+
+  it('with every step taken and still no fit, stops there; with no bar, does nothing', () => {
+    const el = fakeBar(300, W, BASE);
+    expect(fitLegend(el)).toBe(LEGEND_DROPS.length);
+    expect(el.on.size).toBe(LEGEND_DROPS.length);
+    expect(fitLegend(null)).toBe(0);
+    // A node with no class list (a test renderer's): left alone.
+    expect(fitLegend({ scrollWidth: 900, clientWidth: 100 })).toBe(0);
   });
 });
 
