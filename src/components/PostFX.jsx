@@ -11,6 +11,7 @@ import { FLAGS } from '../utils/urlFlags';
 import { bloomWanted, dofWanted, createBloomLatch, makeRestable } from '../utils/postfxGate';
 import { focusFor } from '../utils/dofFocus';
 import { nR } from '../utils/helpers';
+import { VIGNETTE } from '../utils/sharpLinks';
 
 const _target = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
@@ -175,7 +176,7 @@ export default function PostFX() {
         luminanceThreshold={1.0} luminanceSmoothing={0.05} />
       <DepthOfField ref={dofRef} focusDistance={0} focusRange={1}
         bokehScale={0} resolutionScale={DOF_RES_SCALE} />
-      <Vignette eskil={false} offset={0.28} darkness={0.62} />
+      <Vignette eskil={false} offset={VIGNETTE.offset} darkness={VIGNETTE.darkness} />
     </EffectComposer>
   );
 }

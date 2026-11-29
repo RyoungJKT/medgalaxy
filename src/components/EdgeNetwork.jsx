@@ -7,6 +7,7 @@ import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { AMBIENT, edgeBreathe } from '../utils/motion';
 import { edgesLive } from '../utils/edgesLive';
+import { sharpShare, sharpWanted, worldPerPx, sharpHalfWidth, VIGNETTE } from '../utils/sharpLinks';
 import { FLAGS } from '../utils/urlFlags';
 import edgeVert from '../shaders/edge.vert.glsl?raw';
 import edgeFrag from '../shaders/edge.frag.glsl?raw';
@@ -33,6 +34,8 @@ const _ctrl = [0, 0, 0];
 const _pv = [0, 0, 0];
 const _s0 = [0, 0, 0]; // an edge's endpoints with the 2020 push added
 const _t0 = [0, 0, 0];
+const _cam = new THREE.Vector3(); // the camera's place, for the facing ribbons
+const _view = [0, 0, 0];
 
 // True when any vertex of the visibility attribute is above zero. Visibility
 // is written by HighlightSystem through sceneRefs.edgeMeta, not here, so the
@@ -180,6 +183,7 @@ export default function EdgeNetwork() {
         uWave: { value: TIER === 'LOW' ? 0 : 1 },
         uWaveSpeed: { value: AMBIENT.edge.waveSpeed },
         uWaveLength: { value: AMBIENT.edge.waveLength },
+        uMix: { value: 1 },
       },
       vertexShader: edgeVert,
       fragmentShader: edgeFrag,
@@ -189,6 +193,31 @@ export default function EdgeNetwork() {
       vertexColors: true,
     });
   }, []);
+
+  // The sharp copy (SharpLinks below): the same ribbons and the same shader,
+  // drawn over the finished frame while a disease is selected, so the depth
+  // of field that blurs everything out of focus leaves the links crisp. It
+  // shares every uniform of the scene's copy except its own share (uMix).
+  const sharpMat = useMemo(() => {
+    return new THREE.ShaderMaterial({
+      defines: { SHARP: '' },
+      uniforms: {
+        ...mat.uniforms,
+        uMix: { value: 0 },
+        uDepth: { value: null },
+        uRes: { value: new THREE.Vector2(1, 1) },
+        uVig: { value: new THREE.Vector2(VIGNETTE.offset, VIGNETTE.darkness) },
+      },
+      vertexShader: edgeVert,
+      fragmentShader: edgeFrag,
+      transparent: true,
+      premultipliedAlpha: true,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+  }, [mat]);
 
   // Expose to HighlightSystem
   const metaRef = useRef();
@@ -221,9 +250,11 @@ export default function EdgeNetwork() {
       get rest() { return mat.uniforms.uRestAlpha.value; },
       get wave() { return mat.uniforms.uWave.value; },
       get r0() { return mat.uniforms.uR0.value; },
+      // The sharp copy's share of the links, 0..1 (0 with nothing selected).
+      get sharp() { return sharpMat.uniforms.uMix.value; },
     };
     return () => { delete window.__edges; };
-  }, [mat]);
+  }, [mat, sharpMat]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
@@ -281,7 +312,26 @@ export default function EdgeNetwork() {
       anyVisible: seen.any,
     });
     meshRef.current.visible = live;
+    // How the links are shared between the two copies: all in the scene's
+    // copy until the depth of field starts to blur, then handed to the sharp
+    // one as the blur comes in (sceneRefs.postfx.sharpLinks forces a share,
+    // for checks only).
+    const forced = sceneRefs.postfx.sharpLinks;
+    const share = TIER === 'LOW' ? 0 : (forced != null ? forced : sharpShare(sceneRefs.postfx.bokeh));
+    mat.uniforms.uMix.value = 1 - share;
+    sharpMat.uniforms.uMix.value = live ? share : 0;
     if (!live || !curPos || !curPos.length) return;
+
+    // One disease selected (sharpWanted): the ribbons face the camera and keep
+    // a least width on screen, because nothing blurs them then and a flat
+    // ribbon seen from its edge breaks into dots. Otherwise they lie flat as
+    // they always have (hover, the film's net, the stories).
+    const facing = sharpWanted(store);
+    let perPx = 0;
+    if (facing) {
+      state.camera.getWorldPosition(_cam);
+      perPx = worldPerPx(state.camera.fov, state.size.height);
+    }
 
     // The Time Machine's 2020 push (sceneRefs.nodeOffset, null otherwise):
     // the ribbons end where the spheres are drawn, through two reused
@@ -346,7 +396,19 @@ export default function EdgeNetwork() {
         // Taper: sin curve for width
         const taper = Math.sin(u * Math.PI);
         const width = MIN_W + (MAX_W - MIN_W) * taper;
-        const halfW = width * 0.5;
+        let halfW = width * 0.5;
+
+        if (facing) {
+          // Across the ribbon: at right angles to its run and to the line of
+          // sight. Looking straight down its run there is no such direction;
+          // the flat one above stays.
+          _view[0] = _pt[0] - _cam.x; _view[1] = _pt[1] - _cam.y; _view[2] = _pt[2] - _cam.z;
+          const dist = Math.sqrt(_view[0] * _view[0] + _view[1] * _view[1] + _view[2] * _view[2]);
+          cross(_pv, _tan, _view);
+          const fL = Math.sqrt(_pv[0] * _pv[0] + _pv[1] * _pv[1] + _pv[2] * _pv[2]);
+          if (fL > 1e-4 * dist) { _perp[0] = _pv[0] / fL; _perp[1] = _pv[1] / fL; _perp[2] = _pv[2] / fL; }
+          halfW = sharpHalfWidth(halfW, dist, perPx);
+        }
 
         const v0 = (vBase + si * 2) * 3;
         posArr[v0]     = _pt[0] + _perp[0] * halfW;
@@ -362,6 +424,38 @@ export default function EdgeNetwork() {
   });
 
   return (
-    <mesh ref={meshRef} geometry={geo} material={mat} renderOrder={-1} />
+    <>
+      <mesh ref={meshRef} geometry={geo} material={mat} renderOrder={-1} />
+      {TIER !== 'LOW' && <SharpLinks geo={geo} mat={sharpMat} />}
+    </>
   );
+}
+
+// After the effects have drawn the frame (the composer renders at priority 1,
+// PostFX.jsx): the sharp copy of the lit links, straight to the screen. One
+// draw call, and only while a disease is selected and the depth of field is
+// in. Not mounted on a phone, which has no effects and so no blur.
+const SHARP_PRIORITY = 2;
+function SharpLinks({ geo, mat }) {
+  const scene = useMemo(() => {
+    const s = new THREE.Scene();
+    const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    s.add(m);
+    return s;
+  }, [geo, mat]);
+  useFrame((state) => {
+    const composer = sceneRefs.composer;
+    const depth = composer ? composer.depthTexture : null;
+    if (!(mat.uniforms.uMix.value > 0) || !depth) return;
+    const gl = state.gl;
+    mat.uniforms.uDepth.value = depth;
+    gl.getDrawingBufferSize(mat.uniforms.uRes.value);
+    const autoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.setRenderTarget(null);
+    gl.render(scene, state.camera);
+    gl.autoClear = autoClear;
+  }, SHARP_PRIORITY);
+  return null;
 }
