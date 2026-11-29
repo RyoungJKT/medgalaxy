@@ -4,7 +4,8 @@
 // It shows a small panel under the frame readout and, after the tester's one
 // click on the title, drives the measured run: the film, 15 s of home, the
 // tour, a selected disease, the deaths view, "Play one minute" and "Fly to
-// the edge", the same order and waits as tools/perf-standin.mjs. Then it cuts the phases, shows
+// the edge" (no button for it: started through window.__minute), the same
+// order and waits as tools/perf-standin.mjs. Then it cuts the phases, shows
 // them and sends the result to the Mac that serves the page.
 //
 // It must not cost frames: no DOM write per frame (the panel's text changes
@@ -294,10 +295,14 @@ async function begin() {
     if (s0.selectedNode) s0.deselect();
     if (s0.sizeMode !== 'papers') s0.setSizeMode('papers');
     await when((s) => s.overtureDone && s.tmPhase === 'idle' && !s.storyActive, 180000, 'home');
-    // The home band comes back once the minute's glide home has ended. The
-    // button is found by its role (data-mg-start), not by its words.
-    await poll(() => !(window.__scene.story && window.__scene.story.on) && !!document.querySelector('[data-mg-start="edge"]'), 100, 20000, 'the "Fly to the edge" button on home');
-    document.querySelector('[data-mg-start="edge"]').click();
+    // Home has no "Fly to the edge" button any more: once the minute's glide
+    // home has ended (the band's "Play one minute" is back), the story starts
+    // through window.__minute (MinuteStory.jsx, on the built site too): a
+    // seek to 0 with kind 'edge', then resume. The probe learns the kind from
+    // that seek (tools/lib/perf-probe.mjs).
+    await poll(() => !(window.__scene.story && window.__scene.story.on) && !!window.__minute && !!document.querySelector('.home-band-primary[data-mg-start="minute"]'), 100, 20000, 'home at rest, with window.__minute');
+    if (!(await window.__minute.seek(0, 1, 'edge'))) throw new Error('window.__minute.seek(0, 1, "edge") returned false');
+    window.__minute.resume();
     await poll(() => window.__scene.story && window.__scene.story.on, 50, 10000, 'To the edge starting');
     // 150 s leaves room for the story's length (about 80 s), which follows the data.
     await poll(() => !window.__scene.story.on, 250, 150000, 'the end of To the edge');

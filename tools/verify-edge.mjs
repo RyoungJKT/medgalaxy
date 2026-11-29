@@ -23,9 +23,11 @@
 // Checks (names for --only):
 //   stops    window.__minute.state().stops (the stops the engine plays) are the
 //            ones the written rule gives, in flight order, with their ranks
-//   play     one whole run from the "Fly to the edge" button
-//            ([data-mg-start="edge"]), sampled every frame (story time from
-//            window.__minute.state().t):
+//   play     one whole run, sampled every frame (story time from
+//            window.__minute.state().t). Home has no "Fly to the edge" button
+//            any more: every check here starts the story through
+//            window.__minute (seek to 0 with kind 'edge', then resume), the
+//            way tools/verify-edge2.mjs starts v2:
 //              length    start to end (useMinute.active true to false) is the
 //                        story's end (state().end, and edgeTimeline's T.end
 //                        recomputed here) within 0.2 s; state().kind is
@@ -87,10 +89,16 @@
 //   phone    only with --mobile (exit 2 without it): TIER is 'LOW', no
 //            composer (no bloom), and the script has captions (play, run with
 //            --mobile, checks the phone shows exactly them)
-//   home     the two buttons of the home band ([data-mg-start] minute and
-//            edge) are on screen inside the frame, the band has no third (no
-//            v2 button, no Time Machine tour button), and none meets the hint chips
-//            ([data-hint-chips], each chip) or the legend ([data-legend])
+//   home     the home band has exactly one filled button
+//            (.home-band-primary[data-mg-start]), minute ("Play one minute"),
+//            on screen inside the frame and not clipped (its content fits its
+//            box); home has no [data-mg-start="edge"] (nor "edge2"); the six
+//            story chips ([data-mg-start="story:<id>"]: researched, killers,
+//            forgotten, silent, richpoor, mismatch) are all there and on
+//            screen, inside the frame, none meeting the filled button or
+//            another chip; and neither the button nor a story chip meets the
+//            hint chips ([data-hint-chips], each chip) or the legend
+//            ([data-legend])
 //
 // The rest every exit is compared with is taken once, at first home, before
 // any check runs.
@@ -287,15 +295,15 @@ async function key(page, k) {
   await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
   await page.keyboard.press(k);
 }
-// The press, the way a visitor makes it: the home band's "Fly to the edge".
+// "Fly to the edge" has no home button any more: it starts through
+// window.__minute (seek to 0 with kind 'edge', then play on), as
+// tools/verify-edge2.mjs starts v2. False when the hook refused (another
+// story kind is playing).
+function pressEdge(page) {
+  return page.evaluate(() => window.__minute.seek(0, 1, 'edge').then((ok) => { if (ok) window.__minute.resume(); return ok; }));
+}
 async function startEdge(page) {
-  const ok = await page.evaluate(() => {
-    const b = document.querySelector('[data-mg-start="edge"]');
-    if (!b) return false;
-    b.click();
-    return true;
-  });
-  if (!ok) return false;
+  if (!(await pressEdge(page))) return false;
   await page.waitForFunction('window.__veMinute.getState().active && window.__veMinute.getState().kind === "edge"', { timeout: 5000, polling: 16 });
   return true;
 }
@@ -311,7 +319,7 @@ async function playFrom(page, t) {
 async function stops(page) {
   const ve = await page.evaluate(() => window.__ve);
   await settleHome(page);
-  if (!(await startEdge(page))) { check('stops: the "Fly to the edge" button is on home', false); return; }
+  if (!(await startEdge(page))) { check('stops: "Fly to the edge" started through window.__minute', false); return; }
   await page.waitForFunction('window.__minute.state().stops', { timeout: 5000, polling: 16 });
   const st = await page.evaluate(() => window.__minute.state().stops);
   const same = JSON.stringify(st.map((s) => [s.i, s.rank, s.role])) === JSON.stringify(ve.ruleStops.map((s) => [s.i, s.rank, s.role]));
@@ -325,8 +333,7 @@ async function stops(page) {
 async function play(page) {
   const ve = await page.evaluate(() => window.__ve);
   await settleHome(page);
-  const ok = await page.evaluate(() => { const b = document.querySelector('[data-mg-start="edge"]'); if (!b) return false; b.click(); return true; });
-  if (!ok) { check('play: the "Fly to the edge" button is on home', false); return; }
+  if (!(await pressEdge(page))) { check('play: "Fly to the edge" started through window.__minute', false, 'window.__minute.seek returned false'); return; }
   const guardS = ve.T.end + 30;
   const r = await page.evaluate((guardS) => new Promise((res) => {
     const sc = window.__scene, M = window.__veMinute;
@@ -367,7 +374,7 @@ async function play(page) {
     };
     requestAnimationFrame(tick);
   }), guardS);
-  if (!r.started) { check('play: the story started after the press', false, 'useMinute.active never went true within 10 s'); return; }
+  if (!r.started) { check('play: the story started after the start', false, 'useMinute.active never went true within 10 s'); return; }
   const T = ve.T;
   check('play length: start to end is the story\'s end within 0.2 s, and the story is "edge" all through',
     r.ms != null && Math.abs(r.ms / 1000 - T.end) <= 0.2 && r.end != null && Math.abs(r.end - T.end) < 1e-6 && !r.kindBad && r.sawT,
@@ -517,7 +524,7 @@ async function names(page) {
   const ve = await page.evaluate(() => window.__ve);
   const T = ve.T, S = ve.ruleStops;
   await settleHome(page);
-  if (!(await startEdge(page))) { check('names: the "Fly to the edge" button is on home', false); return; }
+  if (!(await startEdge(page))) { check('names: "Fly to the edge" started through window.__minute', false); return; }
   const r2 = (x) => +x.toFixed(2);
   const capOf = (id) => ve.captions.find((c) => c.id === id);
   const overlapBad = [];
@@ -667,7 +674,7 @@ async function exits(page) {
   for (const sh of shots) {
     for (const [w, fn] of Object.entries(ways)) {
       await settleHome(page);
-      if (!(await startEdge(page))) { bad[w].push(`${sh.name}: the button is not on home`); continue; }
+      if (!(await startEdge(page))) { bad[w].push(`${sh.name}: window.__minute did not start the story`); continue; }
       await playFrom(page, sh.t);
       const note = await fn(sh.t);
       const rest = await waitRest(page, base, {});
@@ -693,7 +700,7 @@ async function reducedCheck() {
   const base = page.__base;
   const ve = await page.evaluate(() => window.__ve);
   const T = ve.T;
-  if (!(await startEdge(page))) { check('reduced: the "Fly to the edge" button is on home', false); return; }
+  if (!(await startEdge(page))) { check('reduced: "Fly to the edge" started through window.__minute', false); return; }
   const fromPose = await page.evaluate(() => { const p = window.__scene.camera.position; return [p.x, p.y, p.z]; });
   // The edge's plan is built in slices after the press; a seek finishes it.
   await page.evaluate(() => window.__minute.seek(0.1, 4, 'edge'));
@@ -788,7 +795,7 @@ async function reducedCheck() {
     await key(page, 'Escape');
     const w = await waitRest(page, base, {});
     check('reduced: Escape, then everything at rest', w.ok, w.ok ? `${w.ms} ms` : w.bad.join('; '));
-  } else check('reduced: Escape, then everything at rest', false, 'the "Fly to the edge" button did not come back on home');
+  } else check('reduced: Escape, then everything at rest', false, 'window.__minute did not start the story again from home');
 }
 
 // ── phone ──
@@ -798,27 +805,53 @@ async function phone(page) {
 }
 
 // ── home ──
+const STORY_IDS = ['researched', 'killers', 'forgotten', 'silent', 'richpoor', 'mismatch'];
 async function home(page) {
   await settleHome(page);
-  await page.waitForFunction('document.querySelectorAll("[data-mg-start=minute],[data-mg-start=edge]").length === 2', { timeout: 10000, polling: 100 }).catch(() => {});
+  await page.waitForFunction('document.querySelectorAll(".home-band-primary[data-mg-start]").length >= 1', { timeout: 10000, polling: 100 }).catch(() => {});
   // The band arrives with a short entrance; measure once it has settled.
   await wait(1200);
-  const r = await page.evaluate(() => {
+  const r = await page.evaluate((ids) => {
     const box = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
     const seen = (el) => { if (!el) return false; const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(el).visibility !== 'hidden' && Number(getComputedStyle(el).opacity) > 0.05; };
-    const buttons = ['minute', 'edge'].map((k) => { const el = document.querySelector(`[data-mg-start="${k}"]`); return { k, on: seen(el), box: el ? box(el) : null, text: el ? el.textContent.trim() : null }; });
+    const primaries = [...document.querySelectorAll('.home-band-primary[data-mg-start]')].map((el) => ({
+      k: el.getAttribute('data-mg-start'), on: seen(el), box: box(el), text: el.textContent.trim(),
+      sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight,
+      kids: [...el.children].map((c) => ({ sw: c.scrollWidth, cw: c.clientWidth, box: box(c) })),
+    }));
+    const gone = ['edge', 'edge2'].filter((k) => document.querySelector(`[data-mg-start="${k}"]`));
+    const stories = ids.map((id) => { const el = document.querySelector(`[data-mg-start="story:${id}"]`); return { k: id, on: seen(el), box: el ? box(el) : null, text: el ? el.textContent.trim() : null, found: !!el }; });
     const hints = document.querySelector('[data-hint-chips]');
     const chips = hints && seen(hints) ? [...hints.querySelectorAll('*')].filter((e) => e.children.length === 0 && seen(e) && e.textContent.trim()).map((e) => ({ text: e.textContent.trim(), box: box(e) })) : [];
     const lg = document.querySelector('[data-legend]');
     const legend = lg && seen(lg) ? box(lg) : null;
-    const starts = [...document.querySelectorAll('.home-band-primary[data-mg-start]')].map((e) => e.getAttribute('data-mg-start'));
-    return { buttons, starts, chips, legend, W: innerWidth, H: innerHeight };
-  });
+    return { primaries, gone, stories, chips, legend, W: innerWidth, H: innerHeight };
+  }, STORY_IDS);
   const bad = [];
-  if (r.starts.join(',') !== 'minute,edge') bad.push(`the band's buttons are [${r.starts.join(', ')}], not [minute, edge]`);
-  for (const b of r.buttons) {
+  const ks = r.primaries.map((b) => b.k);
+  if (ks.join(',') !== 'minute') bad.push(`the band's filled buttons are [${ks.join(', ')}], not [minute]`);
+  for (const k of r.gone) bad.push(`a [data-mg-start="${k}"] element is on home`);
+  const inFrame = (b) => b.l >= 0 && b.t >= 0 && b.r <= r.W && b.b <= r.H;
+  for (const b of r.primaries) {
     if (!b.on) { bad.push(`${b.k} not on screen`); continue; }
-    if (b.box.l < 0 || b.box.t < 0 || b.box.r > r.W || b.box.b > r.H) bad.push(`${b.k} outside the frame ${JSON.stringify(b.box)}`);
+    if (!inFrame(b.box)) bad.push(`${b.k} outside the frame ${JSON.stringify(b.box)}`);
+    if (b.sw > b.cw + 1 || b.sh > b.ch + 1) bad.push(`${b.k} clipped: content ${b.sw}x${b.sh} in ${b.cw}x${b.ch}`);
+    for (const c of b.kids) {
+      if (c.sw > c.cw + 1) bad.push(`${b.k}: a line overflows its box (${c.sw} in ${c.cw})`);
+      if (c.box.l < b.box.l - 0.5 || c.box.r > b.box.r + 0.5 || c.box.t < b.box.t - 0.5 || c.box.b > b.box.b + 0.5) bad.push(`${b.k}: a line reaches outside the button`);
+    }
+  }
+  for (const c of r.stories) {
+    if (!c.found) { bad.push(`story chip ${c.k} missing`); continue; }
+    if (!c.on) { bad.push(`story chip ${c.k} not on screen`); continue; }
+    if (!inFrame(c.box)) bad.push(`story chip ${c.k} outside the frame ${JSON.stringify(c.box)}`);
+    for (const b of r.primaries) if (b.on && meets(b.box, c.box)) bad.push(`story chip ${c.k} meets the ${b.k} button`);
+  }
+  const shown = r.stories.filter((c) => c.on);
+  for (let x = 0; x < shown.length; x++) for (let y = x + 1; y < shown.length; y++) {
+    if (meets(shown[x].box, shown[y].box)) bad.push(`story chips ${shown[x].k} and ${shown[y].k} overlap`);
+  }
+  for (const b of [...r.primaries.filter((p) => p.on), ...shown]) {
     for (const c of r.chips) if (meets(b.box, c.box)) bad.push(`${b.k} meets the hint "${c.text}"`);
     if (r.legend && meets(b.box, r.legend)) bad.push(`${b.k} meets the legend`);
   }
@@ -826,8 +859,8 @@ async function home(page) {
   // would prove nothing.
   if (!MOBILE && !r.chips.length) bad.push('no hint chip found on screen ([data-hint-chips])');
   if (!MOBILE && !r.legend) bad.push('no legend found on screen ([data-legend])');
-  check('home: the two buttons on screen (and no third), in frame, clear of the hint chips and the legend', !bad.length,
-    bad.join('; ') || `${r.buttons.map((b) => `"${b.text}"`).join(', ')}; ${r.chips.length} hint chip texts; legend ${r.legend ? 'on screen' : 'not on screen'}`);
+  check('home: one filled button (minute, no edge), in frame and not clipped; the six story chips on screen, clear of it and of each other; all clear of the hint chips and the legend', !bad.length,
+    bad.join('; ') || `${r.primaries.map((b) => `"${b.text}"`).join(', ')}; story chips ${shown.map((c) => c.k).join(', ')}; ${r.chips.length} hint chip texts; legend ${r.legend ? 'on screen' : 'not on screen'}`);
 }
 
 let code = 0;

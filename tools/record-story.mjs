@@ -10,11 +10,10 @@
 //
 //   minute   "Play one minute" on the home band; ends when useMinute.active
 //            goes back to false
-//   edge     "Fly to the edge" on the home band (the button
-//            [data-mg-start="edge"]); ends the same way
-//   edge2    "Fly to the edge v2", started through window.__minute (home has
-//            no button for it: a seek to 0 with its kind, then resume); ends
-//            the same way
+//   edge     "Fly to the edge", started through window.__minute (home has
+//            no button for it any more: a seek to 0 with its kind, then
+//            resume); ends the same way
+//   edge2    "Fly to the edge v2", started the same way; ends the same way
 //   intro    the opening story (kind 'intro') from home, through
 //            useMinute.start('intro'); ends the same way
 //   opening  a first visit (no seen key): the title page, a click on it
@@ -156,20 +155,13 @@ try {
   // The start, the way a visitor starts it.
   if (opening) {
     if (!reduced) await page.click('[data-title-root]');
-  } else if (story === 'edge2') {
-    const ok = await page.evaluate(() => window.__minute.seek(0, 1, 'edge2').then((x) => { if (x) window.__minute.resume(); return x; }));
-    if (!ok) throw new Error('window.__minute.seek(0, 1, "edge2") returned false');
+  } else if (story === 'edge' || story === 'edge2') {
+    // Neither has a home button: through window.__minute.
+    const ok = await page.evaluate((k) => window.__minute.seek(0, 1, k).then((x) => { if (x) window.__minute.resume(); return x; }), story);
+    if (!ok) throw new Error(`window.__minute.seek(0, 1, "${story}") returned false`);
   } else if (story === 'intro') {
     const ok = await page.evaluate(() => window.__recMinute.getState().start('intro'));
     if (!ok) throw new Error("useMinute.start('intro') returned false");
-  } else if (story === 'edge') {
-    const ok = await page.evaluate((k) => {
-      const b = document.querySelector(`[data-mg-start="${k}"]`);
-      if (!b) return false;
-      b.click();
-      return true;
-    }, story);
-    if (!ok) throw new Error(`no button [data-mg-start="${story}"] on home`);
   } else if (story === 'tour') {
     await page.evaluate(() => window._store.getState().startTimeMachine(true));
   } else if (story === 'minute') {

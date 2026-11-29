@@ -19,7 +19,7 @@ export const PROBE = `(() => {
     cb: [],                                     // per frame: composer input buffer [w, h], or null
     mn: [],                                     // per frame: window.__scene.story.on (a cinematic story plays)
     sk: [],                                     // per frame: which one, 'minute' or 'edge' (null when none)
-    kind: null,                                 // the story started from its home button (data-mg-start), cleared when it ends
+    kind: null,                                 // the story started from its home button (data-mg-start) or through window.__minute.seek, cleared when it ends
     levels: [],                                 // [time, level] per change of __scene.load.level
     programs: [],                               // createProgram call times
     rb: [],                                     // [time, samples, w, h] per renderbufferStorageMultisample
@@ -35,15 +35,35 @@ export const PROBE = `(() => {
   const visNow = () => P.vis.push([performance.now(), document.visibilityState === 'visible' ? 'visible' : 'hidden']);
   visNow();
   document.addEventListener('visibilitychange', visNow);
-  // Which cinematic story plays: the home button that started it
-  // (data-mg-start="minute" or "edge"; a click, DOM or real, reaches this
-  // capture listener before the button's own handler). window.__scene.story.on
-  // says that one plays; this says which, with no per-frame read of the page.
+  // Which cinematic story plays. window.__scene.story.on says that one plays;
+  // this says which, without reading the story state each frame. Two ways in:
+  //   the home button that started it (data-mg-start="minute"; a click, DOM
+  //   or real, reaches this capture listener before the button's own
+  //   handler);
+  //   window.__minute.seek(t, frames, kind), the hook a tool starts "Fly to
+  //   the edge" with (home has no button for it): MinuteStory.jsx installs
+  //   window.__minute (again after a remount), and wrapSeek below wraps each
+  //   new one's seek so that a seek with kind 'minute' or 'edge' made while
+  //   no story plays (a start) names that kind. A seek while a story plays
+  //   leaves the kind alone (the same story moved, or another kind refused).
+  //   The frame loop looks for a new hook object: one property read a frame.
   document.addEventListener('click', (e) => {
     const b = e.target && e.target.closest ? e.target.closest('[data-mg-start]') : null;
     const k = b ? b.getAttribute('data-mg-start') : null;
     if (k === 'minute' || k === 'edge') P.kind = k;
   }, true);
+  let wrappedHook = null;
+  const wrapSeek = (h) => {
+    wrappedHook = h;
+    if (!h || typeof h.seek !== 'function') return;
+    const seek = h.seek;
+    h.seek = function (t, frames, kind) {
+      const k = kind === undefined ? 'minute' : kind;
+      const sc = window.__scene;
+      if ((k === 'minute' || k === 'edge') && !(sc && sc.story && sc.story.on)) P.kind = k;
+      return seek.apply(this, arguments);
+    };
+  };
   for (const type of ['pointerdown', 'keydown', 'wheel']) {
     window.addEventListener(type, (e) => P.input.push([performance.now(), e.type]), { capture: true, passive: true });
   }
@@ -124,6 +144,7 @@ export const PROBE = `(() => {
         lastOn = on; }
       lastT = t; frameJs = 0; draws = 0; vpMax = vpCur;
       if (!P.hooked) hook();
+      if (window.__minute !== wrappedHook) wrapSeek(window.__minute);
     }
     const a = performance.now();
     try { cb(t); } finally { frameJs += performance.now() - a; }

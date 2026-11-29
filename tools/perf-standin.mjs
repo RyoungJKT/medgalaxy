@@ -47,15 +47,15 @@
 //             phase, `minute`: every frame drawn while window.__scene.story.on
 //             is true after that press (read per frame by the probe, so it
 //             works on the built site; the probe tells the two stories apart
-//             by the home button that started each). The run waits up to 120 s
+//             by how each started: the minute's home button, the edge's seek). The run waits up to 120 s
 //             for the story to end, then 2 s. Exits 1 when the minute phase
 //             has no frame.
 // --edge      after everything else (after the minute when --minute is given,
-//             home first in the same way), press "Fly to the edge" on the
-//             home band (a DOM click on [data-mg-start="edge"]) and record the
-//             whole story; reported as an extra phase, `edge`, cut as `minute`
-//             is: every frame drawn while window.__scene.story.on is true
-//             after that press. The run waits up to 120 s for the story to
+//             home first in the same way), start "Fly to the edge" through
+//             window.__minute (home has no button for it: a seek to 0 with
+//             kind 'edge', then resume) and record the whole story; reported
+//             as an extra phase, `edge`, cut as `minute` is: every frame
+//             drawn while window.__scene.story.on is true after that start. The run waits up to 120 s for the story to
 //             end, then 2 s. Exits 1 when the edge phase has no frame.
 // --floor N   the verdict: the shared verdict() of tools/lib/perf-phases.mjs
 //             over every phase the run was asked for (the base phases, the
@@ -277,15 +277,17 @@ try {
     await page.evaluate(() => { const s = window._store.getState(); if (s.selectedNode) s.deselect(); if (s.sizeMode !== 'papers') s.setSizeMode('papers'); });
     await page.waitForFunction('window._store.getState().overtureDone && window._store.getState().tmPhase === "idle" && !window._store.getState().storyActive', { timeout: 180000, polling: 250 });
     // The band is back once any story before it has gone home.
-    await page.waitForFunction('!(window.__scene.story && window.__scene.story.on) && !!document.querySelector(\'[data-mg-start="edge"]\')', { timeout: 20000, polling: 100 });
+    await page.waitForFunction('!(window.__scene.story && window.__scene.story.on) && !!window.__minute && !!document.querySelector(\'.home-band-primary[data-mg-start="minute"]\')', { timeout: 20000, polling: 100 });
     await wait(2000);
-    tEdge = await page.evaluate(() => {
-      const b = document.querySelector('[data-mg-start="edge"]');
-      if (!b) return null;
-      b.click();
-      return performance.now();
+    // No home button for it: through window.__minute (the probe learns the
+    // kind from this seek).
+    tEdge = await page.evaluate(async () => {
+      const t = performance.now();
+      if (!(await window.__minute.seek(0, 1, 'edge'))) return null;
+      window.__minute.resume();
+      return t;
     });
-    if (tEdge == null) throw new Error('no "Fly to the edge" button on home');
+    if (tEdge == null) throw new Error('window.__minute.seek(0, 1, "edge") returned false');
     await page.waitForFunction('window.__scene.story && window.__scene.story.on', { timeout: 10000, polling: 16 });
     await page.waitForFunction('!window.__scene.story.on', { timeout: 120000, polling: 100 });
     await wait(2000);

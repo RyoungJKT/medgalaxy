@@ -40,8 +40,9 @@
 //   c  the hero: during the hero caption cine.markI is the hero's index,
 //      cine.mark reaches 1, the object cine-hero-mark is drawn, and the
 //      hero's name (plainName) is on screen
-//   d  the end: the story inactive, the two home buttons on screen, the
-//      header visible, the hints shown, the seen key '1', sceneRefs.cine at
+//   d  the end: the story inactive, the home band's one filled button
+//      (minute; home has no edge or edge2 button) on screen, the header
+//      visible, the hints shown, the seen key '1', sceneRefs.cine at
 //      rest, cineData null, the sheet 0, the drawn view and bank at rest, the
 //      bars and the counter block gone. The play's length is reported
 //   e  "skip intro" (the pill's own text) pressed 3 s into the story, and
@@ -128,6 +129,9 @@ if (!BASE) { console.error('verify-opening: run through tools/with-server.mjs (M
 const MOBILE = argv.includes('--mobile');
 const want = (k) => !ONLY || ONLY.has(k);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// The home band's filled buttons: one, "Play one minute" (home has no
+// button for edge or edge2). Home is back once it is on screen.
+const BAND_PRIMARIES = 1;
 const VIEW = MOBILE
   ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
   : { width: 1440, height: 900, deviceScaleFactor: 1 };
@@ -366,6 +370,7 @@ async function installHelpers() {
       header: !!hb && hb.b > 2 && opOf(header) > 0.5,
       band: band.filter(seen).length,
       starts: band.map((e) => e.getAttribute('data-mg-start')),
+      gone: ['edge', 'edge2'].filter((k) => document.querySelector(`[data-mg-start="${k}"]`)),
       chips: !!chips && seen(chips),
     };
   };
@@ -432,7 +437,7 @@ async function installHelpers() {
         });
       }
       if (run.startAt != null && run.endAt == null && !active) run.endAt = now;
-      if (run.endAt != null && run.homeAt == null && window.__opChrome().band >= 2) run.homeAt = now;
+      if (run.endAt != null && run.homeAt == null && window.__opChrome().band >= 1) run.homeAt = now;
       const stopT = typeof opts.until === 'number' && c.on && c.t >= opts.until;
       const guard = run.startAt == null ? now - run.t0 > (opts.startGuardMs || 20000) : now - run.startAt > (T.end + 40) * 1000;
       if ((run.homeAt != null && now - run.homeAt > 300) || stopT || guard) { run.done = true; return; }
@@ -583,7 +588,7 @@ const framesDone = (page, n = 3) => page.evaluate((k) => new Promise((res) => { 
 async function endState(page) {
   let homeOk = true;
   try {
-    await page.waitForFunction('!window.__opMinute.getState().active && window.__opChrome().band >= 2', { timeout: 20000, polling: 100 });
+    await page.waitForFunction('!window.__opMinute.getState().active && window.__opChrome().band >= 1', { timeout: 20000, polling: 100 });
     await settleHome(page);
   } catch { homeOk = false; }
   await framesDone(page, 4);
@@ -604,8 +609,9 @@ async function endState(page) {
   const bad = [];
   if (!homeOk) bad.push('home did not settle within 20 s');
   if (s.active) bad.push('the story still active');
-  if (s.chrome.band !== 2) bad.push(`${s.chrome.band} home buttons on screen`);
-  if (s.chrome.starts.join(',') !== 'minute,edge') bad.push(`home buttons [${s.chrome.starts.join(', ')}]`);
+  if (s.chrome.band !== BAND_PRIMARIES) bad.push(`${s.chrome.band} home band filled buttons on screen, not ${BAND_PRIMARIES}`);
+  if (s.chrome.starts.join(',') !== 'minute') bad.push(`home band filled buttons [${s.chrome.starts.join(', ')}], not [minute]`);
+  for (const k of s.chrome.gone) bad.push(`a [data-mg-start="${k}"] element is on home`);
   if (!s.chrome.header) bad.push('the header not visible');
   if (!s.hintsShown) bad.push('hints not shown');
   if (!s.uiRevealed) bad.push('uiRevealed false');
@@ -1036,7 +1042,7 @@ try {
       if (lengthS == null) bad.unshift('the story never ended');
       else if (lengthS > T.end + END_SLACK) bad.push(`the play ran ${f2(lengthS)} s (T.end ${f2(T.end)})`);
       if (late.page.__errors.length) bad.push(`${late.page.__errors.length} errors: ${late.page.__errors.slice(0, 2).join(' | ')}`);
-      check('d', 'the end: inactive, two home buttons, header, hints, the seen key, cine at rest, cineData null, the sheet 0, view and bank at rest', !bad.length,
+      check('d', 'the end: inactive, the one home button (minute), header, hints, the seen key, cine at rest, cineData null, the sheet 0, view and bank at rest', !bad.length,
         `${bad.join('; ') || 'ok'}; the play ${f3(lengthS)} s (start to end, page clock; T.end ${f2(T.end)}); ${end.note}`);
     }
     if (want('j')) {
@@ -1118,7 +1124,7 @@ try {
       if (s.title) title = true;
       if (s.story || s.film) story = true;
       if (firstDone == null && s.done != null) firstDone = s.done;
-      if (window_has(s.band) && s.band >= 2 && homeAt == null) homeAt = (Date.now() - t0) / 1000;
+      if (window_has(s.band) && s.band >= 1 && homeAt == null) homeAt = (Date.now() - t0) / 1000;
       if (s.done != null && !page.__op) { await install(page).catch(() => {}); page.__op = true; }
       await wait(100);
     }
@@ -1134,7 +1140,7 @@ try {
   if (want('g')) {
     const page = await openPage({ seen: true });
     await install(page);
-    await page.waitForFunction('window.__opChrome().band >= 2', { timeout: 30000, polling: 100 });
+    await page.waitForFunction('window.__opChrome().band >= 1', { timeout: 30000, polling: 100 });
     const bad = [];
     const how = await page.evaluate(() => !!document.querySelector('.legend-replay'));
     const nav = page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 90000 });
@@ -1211,7 +1217,7 @@ try {
       const s = await page.evaluate(() => { const st = window._store.getState(); return { film: !!st.overtureActive, done: !!st.overtureDone, story: !!window.__opMinute.getState().active, band: window.__opChrome().band }; });
       if (s.film && filmOn == null) filmOn = (Date.now() - t0) / 1000;
       if (s.story) storySeen = true;
-      if (filmOn != null && !s.film && s.done && s.band >= 2) { doneAt = (Date.now() - t0) / 1000; break; }
+      if (filmOn != null && !s.film && s.done && s.band >= 1) { doneAt = (Date.now() - t0) / 1000; break; }
       await wait(200);
     }
     if (filmOn == null || filmOn > 1.5) bad.push(`overtureActive ${filmOn == null ? 'never' : `${f2(filmOn)} s`} after the click`);

@@ -19,16 +19,15 @@
 // failed, 2 on a usage error.
 //
 // Checks (letters for --only):
-//   a  home: the two primary buttons of the home band, minute and edge in
-//      that order (none for edge2: home has no v2 button), on screen inside
-//      the frame, none clipped (its content fits its box) and no two
-//      overlapping
+//   a  home: the one primary button of the home band, minute (home has no
+//      button for edge or edge2), on screen inside the frame and not clipped
+//      (its content fits its box)
 //   b  play: v2 started through window.__minute (seek to 0 with kind 'edge2',
 //      then resume: home has no button for it) plays kind 'edge2'; one whole
-//      play at real speed ends at home (the story inactive, the home band
-//      back) within T.end + 3 s of the start, kind 'edge2' all through, with
-//      no page error and no console error; the engine's times equal
-//      edge2Timeline recomputed here
+//      play at real speed ends at home (the story inactive, the home band's
+//      one primary button back) within T.end + 3 s of the start, kind
+//      'edge2' all through, with no page error and no console error; the
+//      engine's times equal edge2Timeline recomputed here
 //   c  seats: held at three moments of each stop's hold, the subject is the
 //      stop, its sphere is in front and its centre in the frame, its name
 //      (plainName) is visible beside it, and neither the sphere's disc nor the
@@ -59,7 +58,8 @@
 //      sphere: after each, once home is at rest, sceneRefs.cine equals
 //      CINE_REST, sceneRefs.cineData is null, the field of view is its rest,
 //      the drawn bank is 0, the bars and the counter block are gone and the
-//      home band is back (after a click: once the card is closed)
+//      home band's one primary button is back (after a click: once the card
+//      is closed)
 //   j  resize: held in mid story, the window resized (1440x900 to 1100x700;
 //      a phone 390x844 to 360x640): the bars span the new width at its top
 //      and bottom edges, the counter block lies inside the new window and
@@ -68,8 +68,10 @@
 //      has warp, roll, fovAdd and push 0 on every sampled frame, the drawn
 //      bank under BANK_REST and the drawn view within FOV_EPS of its rest on
 //      every frame, and ends at home within T.end + 3 s
-//   l  version 1: the "Fly to the edge" button plays kind 'edge' to its end,
-//      and sceneRefs.cine.on stays false on every frame
+//   l  version 1: started through window.__minute (seek to 0 with kind
+//      'edge', then resume: home has no button for it any more), it plays
+//      kind 'edge' to its end, and sceneRefs.cine.on stays false on every
+//      frame
 //   m  frames (a report): the mean frame time over the v2 play of b next to
 //      version 1's over its play in l
 //   n  the look back: held at the end of its hold (T.pull0 less 0.05 s, after
@@ -344,6 +346,8 @@ async function key(page, k) {
   await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
   await page.keyboard.press(k);
 }
+// The home band's filled buttons: one, "Play one minute".
+const BAND_PRIMARIES = 1;
 async function pressButton(page, start) {
   return page.evaluate((k) => { const b = document.querySelector(`[data-mg-start="${k}"]`); if (!b) return false; b.click(); return true; }, start);
 }
@@ -362,15 +366,16 @@ async function playFrom(page, t) {
 }
 const framesDone = (page, n = 3) => page.evaluate((k) => new Promise((res) => { let i = 0; const f = () => (++i >= k ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
 
-// One whole play at real speed from a button, sampled every frame; ends once
-// the story is over and the home band is back (or at the guard).
+// One whole play at real speed, sampled every frame; ends once the story is
+// over and the home band is back (or at the guard).
 async function playWhole(page, start, guardS) {
   const t0 = Date.now();
-  // v2 through window.__minute (seek to 0, then play on); the others by their button.
-  if (start === 'edge2') {
-    if (!(await page.evaluate(() => window.__minute.seek(0, 1, 'edge2').then((ok) => { if (ok) window.__minute.resume(); return ok; })))) return { pressed: false };
+  // edge and edge2 have no home button: through window.__minute (seek to 0,
+  // then play on). The minute by its button.
+  if (start === 'edge2' || start === 'edge') {
+    if (!(await page.evaluate((k) => window.__minute.seek(0, 1, k).then((ok) => { if (ok) window.__minute.resume(); return ok; }), start))) return { pressed: false };
   } else if (!(await pressButton(page, start))) return { pressed: false };
-  const r = await page.evaluate((guardS) => new Promise((res) => {
+  const r = await page.evaluate((guardS, nBand) => new Promise((res) => {
     const out = { samples: [], dts: [], startAt: null, endAt: null, homeAt: null };
     const t00 = performance.now();
     let last = null;
@@ -387,14 +392,14 @@ async function playWhole(page, start, guardS) {
       }
       if (out.endAt != null && out.homeAt == null) {
         const hb = window.__v2homeBand();
-        if (hb.shown === 2) out.homeAt = now;
+        if (hb.shown === nBand) out.homeAt = now;
       }
       const stuck = out.startAt == null ? now - t00 > 10000 : now - out.startAt > guardS * 1000;
       if (out.homeAt != null || stuck) { out.pressToStart = out.startAt == null ? null : out.startAt - t00; res(out); return; }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }), guardS);
+  }), guardS, BAND_PRIMARIES);
   r.pressed = true;
   r.wall0 = t0; r.wall1 = Date.now();
   return r;
@@ -403,7 +408,7 @@ async function playWhole(page, start, guardS) {
 // ── a: home ──
 async function homeCheck(page) {
   await settleHome(page);
-  await page.waitForFunction('document.querySelectorAll(".home-band-primary[data-mg-start]").length >= 2', { timeout: 10000, polling: 100 }).catch(() => {});
+  await page.waitForFunction('document.querySelectorAll(".home-band-primary[data-mg-start]").length >= 1', { timeout: 10000, polling: 100 }).catch(() => {});
   await wait(1200);
   const r = await page.evaluate(() => {
     const els = [...document.querySelectorAll('.home-band-primary[data-mg-start]')];
@@ -418,8 +423,8 @@ async function homeCheck(page) {
   });
   const bad = [];
   const ks = r.buttons.map((b) => b.k);
-  if (ks.join(',') !== 'minute,edge') bad.push(`buttons [${ks.join(', ')}], not [minute, edge]`);
-  if (await page.evaluate(() => !!document.querySelector('[data-mg-start="edge2"]'))) bad.push('a [data-mg-start="edge2"] button is on home');
+  if (ks.join(',') !== 'minute') bad.push(`buttons [${ks.join(', ')}], not [minute]`);
+  for (const k of ['edge', 'edge2']) if (await page.evaluate((x) => !!document.querySelector(`[data-mg-start="${x}"]`), k)) bad.push(`a [data-mg-start="${k}"] button is on home`);
   for (const b of r.buttons) {
     if (b.op < 0.5 || b.box.r - b.box.l <= 0) { bad.push(`${b.k} not visible (opacity ${f2(b.op)})`); continue; }
     if (b.box.l < 0 || b.box.t < 0 || b.box.r > r.W || b.box.b > r.H) bad.push(`${b.k} outside the ${r.W}x${r.H} frame ${JSON.stringify(b.box)}`);
@@ -432,7 +437,7 @@ async function homeCheck(page) {
   for (let x = 0; x < r.buttons.length; x++) for (let y = x + 1; y < r.buttons.length; y++) {
     if (meets(r.buttons[x].box, r.buttons[y].box)) bad.push(`${r.buttons[x].k} overlaps ${r.buttons[y].k}`);
   }
-  check('a', 'home: two primary buttons minute, edge (none for edge2), in frame, none clipped or overlapping', !bad.length,
+  check('a', 'home: one primary button, minute (none for edge or edge2), in frame, not clipped', !bad.length,
     bad.join('; ') || r.buttons.map((b) => `${b.k} "${b.text}" ${Math.round(b.box.r - b.box.l)}x${Math.round(b.box.b - b.box.t)} at ${Math.round(b.box.l)},${Math.round(b.box.t)}`).join('; '));
 }
 
@@ -861,7 +866,7 @@ function restBad(s, fov0, { band = true } = {}) {
   if (!(s.bank < BANK_REST)) bad.push(`bank ${f2(s.bank)} deg`);
   if (s.bars) bad.push(`${s.bars} bars on screen`);
   if (s.hud) bad.push('the counter block on screen');
-  if (band && s.band !== 2) bad.push(`${s.band} home band buttons on screen`);
+  if (band && s.band !== BAND_PRIMARIES) bad.push(`${s.band} home band primary buttons on screen, not ${BAND_PRIMARIES}`);
   return bad;
 }
 async function restAfter(page) {
@@ -952,7 +957,7 @@ async function exitsCheck(page) {
     bad.push(...restBad(s1, fov0, { band: false }));
     await page.evaluate(() => window._store.getState().deselect());
     const s2 = await restAfter(page);
-    if (s2.band !== 2) bad.push(`after closing the card ${s2.band} home band buttons on screen`);
+    if (s2.band !== BAND_PRIMARIES) bad.push(`after closing the card ${s2.band} home band primary buttons on screen, not ${BAND_PRIMARIES}`);
     return { bad, note: picked == null ? '' : `selected ${ve.names[picked]}` };
   });
   const badAll = out.filter((x) => x.bad.length);
@@ -1015,11 +1020,11 @@ async function reducedCheck() {
 async function v1Check(page) {
   await settleHome(page);
   const r = await playWhole(page, 'edge', 200);
-  if (!r.pressed || r.startAt == null) { check('l', 'version 1: the "Fly to the edge" play started', false, r.pressed ? 'never started' : 'no button'); return null; }
+  if (!r.pressed || r.startAt == null) { check('l', 'version 1: the "Fly to the edge" play started through window.__minute', false, r.pressed ? 'never started' : 'window.__minute.seek returned false'); return null; }
   const S = r.samples;
   const kindBad = S.find((s) => s.kind !== 'edge');
   const onAt = S.find((s) => s.cine.on);
-  check('l', 'version 1: "Fly to the edge" plays kind edge to its end, sceneRefs.cine.on false throughout', !kindBad && !onAt && r.endAt != null,
+  check('l', 'version 1: "Fly to the edge" (through window.__minute) plays kind edge to its end, sceneRefs.cine.on false throughout', !kindBad && !onAt && r.endAt != null,
     `${S.length} frames over ${f2(r.endAt == null ? null : (r.endAt - r.startAt) / 1000)} s; ${kindBad ? `kind ${kindBad.kind} at ${f2(kindBad.t)} s` : 'kind edge throughout'}; ${onAt ? `cine.on true at ${f2(onAt.t)} s` : 'cine.on false throughout'}`);
   return r.dts;
 }
