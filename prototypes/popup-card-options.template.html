@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MedGalaxy pop-up card: three options</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink: #e2e8f0; --ink2: #cbd5e1; --mute: #94a3b8; --faint: #64748b;
+    --glass: rgba(10, 16, 30, 0.94); --line: rgba(255, 255, 255, 0.10); --hair: rgba(255, 255, 255, 0.08);
+    --paper: #dbe4f0; --ember: #ffb057;
+    --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: #04060c; }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--mono); font-size: 13px; line-height: 1.5;
+    background: radial-gradient(1200px 700px at 50% -10%, #101a33 0%, #070b16 45%, #04060c 100%) no-repeat #04060c;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1340px; margin: 0 auto; padding: 28px 24px 64px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+  .lede { color: var(--mute); max-width: 940px; margin: 0 0 18px; font-size: 13px; }
+  .bar-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 26px; }
+  .bar-top .lab { color: var(--mute); margin-right: 4px; }
+  .pill, select {
+    font: inherit; color: var(--ink2); background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 13px; cursor: pointer;
+  }
+  .pill:hover { background: rgba(255, 255, 255, 0.09); }
+  .pill.on { color: #04060c; background: var(--ink); border-color: var(--ink); }
+  select { border-radius: 8px; padding: 6px 10px; }
+  select option { color: #111; }
+
+  .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; align-items: start; }
+  @media (max-width: 1280px) { .cols { grid-template-columns: minmax(0, 1fr); justify-items: center; } .col { width: 100%; max-width: 420px; } }
+  .col h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .col h2 span { color: var(--mute); font-weight: 400; }
+  .col .what { color: var(--mute); font-size: 12.5px; margin: 0 0 14px; min-height: 57px; }
+  .col .verdict { margin: 14px 2px 0; color: var(--mute); font-size: 12.5px; }
+  .col .verdict b { color: var(--ink2); font-weight: 600; }
+
+  /* ── the card (shared) ─────────────────────────────────────────── */
+  .card {
+    width: 380px; max-width: 100%; background: var(--glass); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px 20px 18px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); color: var(--ink);
+  }
+  .hd { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+  .orb {
+    flex: none; width: 22px; height: 22px; border-radius: 50%; margin-top: 1px;
+    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 50%, #fff) 0%, var(--c) 48%, color-mix(in srgb, var(--c) 45%, #000) 100%);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--c) 55%, transparent);
+  }
+  .nm { font-size: 16px; font-weight: 600; line-height: 1.3; }
+  .gl { font-size: 13px; color: var(--ink2); margin-top: 3px; line-height: 1.45; }
+  .h1 { font-size: 15px; font-weight: 600; line-height: 1.45; }
+  .note { font-size: 12px; color: var(--mute); line-height: 1.5; }
+  .rule { height: 1px; background: var(--hair); margin: 14px 0; }
+  .facts { display: grid; gap: 10px; }
+  .fact b { font-size: 19px; font-weight: 600; margin-right: 8px; white-space: nowrap; }
+  .fact span { color: var(--ink2); }
+  .fact em { display: block; font-style: normal; font-size: 12px; margin-top: 1px; }
+  .up { color: #4ade80; } .down { color: #f87171; } .flat { color: var(--mute); }
+  .links { margin-top: 14px; }
+  .links .lab { font-size: 12px; color: var(--mute); margin-bottom: 7px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 12.5px; color: var(--ink2);
+    background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px;
+    margin: 0 6px 6px 0; cursor: pointer;
+  }
+  .chip:hover { background: rgba(255, 255, 255, 0.09); color: var(--ink); }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+
+  /* ── option 1: the picture ─────────────────────────────────────── */
+  .pic { display: grid; gap: 11px; margin: 12px 0 9px; }
+  .piclab { font-size: 12px; color: var(--mute); margin-bottom: 6px; }
+  .icons { display: flex; flex-wrap: wrap; gap: 4px; }
+  .icons svg { width: 12px; height: 15px; flex: none; animation: pop 320ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--k) * 14ms + 150ms); }
+  .icons.sm { gap: 3px; } .icons.sm svg { width: 9px; height: 11px; animation-delay: calc(var(--k) * 6ms + 150ms); }
+  .icons.lg { gap: 7px; } .icons.lg svg { width: 20px; height: 25px; animation-delay: calc(var(--k) * 45ms + 150ms); }
+  .icons .pg { color: var(--paper); } .icons .pp { color: var(--ember); }
+  @keyframes pop { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: scale(1); } }
+
+  /* ── option 2: side by side ────────────────────────────────────── */
+  .blk + .blk { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+  .kick { font-size: 12px; color: var(--mute); margin-bottom: 3px; }
+  .say { font-size: 14px; font-weight: 600; line-height: 1.45; margin-bottom: 8px; }
+  .row { display: block; padding: 5px 6px; margin: 0 -6px; border-radius: 6px; }
+  .row.go { cursor: pointer; } .row.go:hover { background: rgba(255, 255, 255, 0.05); }
+  .rt { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; }
+  .rt .n { color: var(--mute); } .row.sel .rt .n { color: var(--ink); }
+  .rt .v { color: var(--ink2); white-space: nowrap; }
+  .rt .n small { display: block; font-size: 12px; color: var(--faint); margin-top: 1px; }
+  .track { height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.07); margin-top: 5px; overflow: hidden; }
+  .track i { display: block; height: 100%; border-radius: 4px; background: var(--c); width: var(--w); transform-origin: left center; animation: grow 620ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--k) * 60ms + 200ms); }
+  @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+  /* ── option 3: the line-up ─────────────────────────────────────── */
+  .lineup { margin: 12px 0 6px; }
+  .lineup svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .lineup .dot { fill: #7c8ba6; opacity: 0.8; cursor: pointer; animation: pop 300ms ease-out both; animation-delay: calc(var(--k) * 4ms + 120ms); transform-box: fill-box; transform-origin: center; }
+  .lineup .dot:hover { fill: #fff; opacity: 1; }
+  .lineup .me { animation: pop 420ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: 560ms; transform-box: fill-box; transform-origin: center; }
+  .lineup text { font-family: var(--mono); font-size: 12px; fill: var(--mute); }
+  .lineup text.who { fill: var(--ink); font-weight: 600; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .pair b { display: block; font-size: 18px; font-weight: 600; white-space: nowrap; }
+  .pair span { color: var(--ink2); font-size: 12.5px; }
+
+  /* ── today's card, for comparison ──────────────────────────────── */
+  .today-wrap { margin-top: 46px; padding-top: 26px; border-top: 1px solid var(--hair); }
+  .today-wrap h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .today-wrap p { color: var(--mute); margin: 0 0 14px; font-size: 12.5px; }
+  .old { width: 320px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); }
+  .old .ob + .ob { margin-top: 13px; padding-top: 11px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+  .old .ok { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }
+  .old .ok span:first-child { font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 2px; color: var(--faint); }
+  .old .ok span:last-child { font-size: 9px; color: var(--faint); }
+  .old .or { display: grid; grid-template-columns: 104px 1fr 72px; gap: 10px; align-items: center; padding: 4px; margin: 0 -4px; }
+  .old .or span { font-size: 10px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .old .or span.s { color: var(--ink); } .old .or span.v { text-align: right; }
+  .old .ot { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+  .old .ot i { display: block; height: 100%; border-radius: 3px; background: var(--c); width: var(--w); }
+
+  .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="page" viewBox="0 0 12 15"><path d="M1.2 0h6.3L12 4.4v9.4c0 .7-.5 1.2-1.2 1.2H1.2C.5 15 0 14.5 0 13.8V1.2C0 .5.5 0 1.2 0z" fill="currentColor"/><path d="M7.5 0v3.2c0 .7.5 1.2 1.2 1.2H12z" fill="#04060c" opacity="0.35"/></symbol>
+  <symbol id="person" viewBox="0 0 12 15"><circle cx="6" cy="3.3" r="3.1" fill="currentColor"/><path d="M0 15c0-4.3 2.5-7.3 6-7.3s6 3 6 7.3z" fill="currentColor"/></symbol>
+</svg>
+
+<div class="wrap">
+  <h1>Pop-up card: three options</h1>
+  <p class="lede">The card that opens beside a sphere when it is clicked. Each option is drawn with the site's real figures. Pick a disease to see how each one copes. Names, chips and dots inside the cards can be clicked too.</p>
+  <div class="bar-top" id="picker"></div>
+
+  <div class="cols">
+    <section class="col">
+      <h2>Option 1 <span>· The picture</span></h2>
+      <p class="what">One disease by itself. Research papers are drawn against deaths, one symbol each, so the gap can be seen before a number is read.</p>
+      <div class="card" id="c1"></div>
+      <p class="verdict"><b>Strong:</b> the quickest to take in. <b>Weak:</b> says nothing about other diseases.</p>
+    </section>
+    <section class="col">
+      <h2>Option 2 <span>· Side by side</span></h2>
+      <p class="what">The disease against two named others, as full sentences with bars. The same comparisons as today's card, in plain words.</p>
+      <div class="card" id="c2"></div>
+      <p class="verdict"><b>Strong:</b> names other diseases to jump to. <b>Weak:</b> the most reading of the three.</p>
+    </section>
+    <section class="col">
+      <h2>Option 3 <span>· The line-up</span></h2>
+      <p class="what">The disease among all the others. One dot for each disease, lined up from the least research for its deaths to the most.</p>
+      <div class="card" id="c3"></div>
+      <p class="verdict"><b>Strong:</b> shows where the disease stands, and every dot is a way to another disease. <b>Weak:</b> the line needs a moment to read.</p>
+    </section>
+  </div>
+
+  <div class="today-wrap">
+    <h2>Today's card, at today's size</h2>
+    <p>For comparison: the card as the live site draws it now (type of 8 to 10 pixels, names cut off).</p>
+    <div class="old" id="c0"></div>
+  </div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const { rows, line, quick } = DATA;
+const byId = new Map(rows.map((r) => [r.id, r]));
+const nf = new Intl.NumberFormat('en-US');
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+// "6.7", "12", "2": how many times one figure is of another.
+const times = (a, b) => { const r = a / b; const s = r >= 10 ? nf.format(Math.round(r)) : r.toFixed(1); return s.endsWith('.0') ? s.slice(0, -2) : s; };
+// Past this many times over, the two figures are stated instead of a multiple.
+const FAR = 100;
+const pct = (v, max) => (max > 0 ? Math.max(1.5, Math.min(1, v / max) * 100) : 0).toFixed(1) + '%';
+
+if (new URLSearchParams(location.search).get('still') === '1') document.documentElement.classList.add('still');
+
+function head(d) {
+  return `<div class="hd"><span class="orb" style="--c:${d.color}"></span><div><div class="nm">${esc(d.label)}</div><div class="gl">${esc(cap(d.gloss))}.</div></div></div>`;
+}
+function trendLine(d) {
+  if (!d.trend) return '';
+  const cls = d.trendDir > 0 ? 'up' : d.trendDir < 0 ? 'down' : 'flat';
+  const arrow = d.trendDir > 0 ? '↑' : d.trendDir < 0 ? '↓' : '→';
+  return `<em class="${cls}">${arrow} ${esc(d.trend)}</em>`;
+}
+function deathsFact(d) {
+  if (d.deaths > 0) return `<div class="fact"><b>${d.dw}</b><span>deaths each year</span>${d.group === 1 ? '<em class="flat">not a worldwide count</em>' : ''}</div>`;
+  return `<div class="fact"><span>${esc(cap(d.per))}.</span></div>`;
+}
+function chips(d, lab) {
+  if (!d.links.length) return '';
+  return `<div class="links"><div class="lab">${lab}</div>${d.links.map((l) => {
+    const o = rows[l.i];
+    return `<button class="chip" data-go="${o.id}" style="--c:${o.color}"><i></i>${esc(o.name)}</button>`;
+  }).join('')}</div>`;
+}
+
+// ── option 1: the picture ───────────────────────────────────────────
+function icons(kind, count) {
+  let s = '';
+  for (let k = 0; k < count; k++) s += `<svg class="${kind === 'page' ? 'pg' : 'pp'}" style="--k:${k}"><use href="#${kind}"/></svg>`;
+  return `<div class="icons${count > 60 ? ' sm' : count <= 14 ? ' lg' : ''}">${s}</div>`;
+}
+function opt1(d) {
+  let top;
+  if (d.n != null) {
+    const pages = d.side === 'papers' ? d.n : 1, people = d.side === 'deaths' ? d.n : 1;
+    top = `<div class="h1">${esc(cap(d.per))}</div>
+      <div class="pic">
+        <div><div class="piclab">${pages === 1 ? '1 research paper' : nf.format(pages) + ' research papers'}</div>${icons('page', pages)}</div>
+        <div><div class="piclab">${people === 1 ? '1 death' : nf.format(people) + ' deaths'}</div>${icons('person', people)}</div>
+      </div>
+      <div class="note">Research papers from all years, against deaths in one year.</div>`;
+  } else {
+    top = `<div class="h1">${esc(cap(d.per))}</div>
+      <div class="note" style="margin-top:6px">Without a worldwide death count, its research papers cannot be drawn against its deaths.</div>`;
+  }
+  return `${head(d)}${top}<div class="rule"></div>
+    <div class="facts">
+      <div class="fact"><b>${d.pf}</b><span>research papers</span>${trendLine(d)}</div>
+      ${d.deaths > 0 ? deathsFact(d) : ''}
+    </div>
+    ${chips(d, 'Most often studied together with')}`;
+}
+
+// ── option 2: side by side ──────────────────────────────────────────
+function row(o, value, text, max, sel, k) {
+  const go = sel ? '' : ` go" data-go="${o.id}`;
+  const bar = value == null ? '' : `<div class="track"><i style="--c:${o.color};--w:${pct(value, max)};--k:${k}"></i></div>`;
+  return `<div class="row${sel ? ' sel' : ''}${go}"><div class="rt"><span class="n">${esc(o.name)}${o.short && !sel ? `<small>${esc(o.gloss)}</small>` : ''}</span><span class="v">${text}</span></div>${bar}</div>`;
+}
+function opt2(d) {
+  const blocks = [];
+  let k = 0;
+  if (d.more != null) {
+    const o = rows[d.more];
+    blocks.push(`<div class="blk"><div class="kick">More research</div>
+      <div class="say">${o.papers / d.papers >= FAR ? `${esc(o.name)} has ${o.pf} research papers. ${esc(d.name)} has ${d.pf}.` : `${esc(o.name)} has ${times(o.papers, d.papers)} times as many research papers.`}</div>
+      ${row(d, d.papers, d.pf, o.papers, true, k++)}${row(o, o.papers, o.pf, o.papers, false, k++)}</div>`);
+  }
+  if (d.deadlier != null) {
+    const o = rows[d.deadlier];
+    const say = d.selNoNum
+      ? `${esc(o.name)} kills ${o.dw} people each year.`
+      : o.deaths / d.deaths >= FAR
+        ? `${esc(o.name)} kills ${o.dw} people each year. ${esc(d.name)} kills ${d.dw}.`
+        : `${esc(o.name)} kills ${times(o.deaths, d.deaths)} times as many people each year.`;
+    const mine = d.selNoNum
+      ? row(d, null, d.selNoEst ? 'no worldwide death count' : 'none counted worldwide', 0, true, k++)
+      : row(d, d.deaths, d.dw, o.deaths, true, k++);
+    blocks.push(`<div class="blk"><div class="kick">More deaths</div><div class="say">${say}</div>${mine}${row(o, o.deaths, o.dw, o.deaths, false, k++)}</div>`);
+  }
+  if (d.links.length) {
+    const max = d.links[0].sp;
+    blocks.push(`<div class="blk"><div class="kick">Studied together most</div>
+      <div class="say">Research papers that name both diseases.</div>
+      ${d.links.map((l) => row(rows[l.i], l.sp, l.spf, max, false, k++)).join('')}</div>`);
+  }
+  if (!blocks.length) blocks.push('<div class="note">No other disease on the map compares closely with this one.</div>');
+  return head(d) + blocks.join('');
+}
+
+// ── option 3: the line-up ───────────────────────────────────────────
+function lineup(d) {
+  const W = 340, PAD = 7, BIN = 7, STEP = 7;
+  const lo = Math.log10(line[0].r), hi = Math.log10(line[line.length - 1].r);
+  const bin = (r) => Math.round((PAD + ((Math.log10(r) - lo) / (hi - lo)) * (W - 2 * PAD)) / BIN);
+  const stacks = new Map();
+  const mine = line.find((p) => p.i === d.i) || null;
+  if (mine) stacks.set(bin(mine.r), 1); // the selected dot always sits on the line
+  const placed = [];
+  for (const p of line) {
+    if (mine && p.i === d.i) continue;
+    const b = bin(p.r), k = stacks.get(b) || 0;
+    stacks.set(b, k + 1);
+    placed.push({ p, b, k });
+  }
+  const tall = Math.max(...stacks.values());
+  const top = 20, base = top + tall * STEP + 4, H = base + (mine ? 30 : 8);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Every disease with a worldwide death count, from the least research for its deaths to the most">`;
+  s += `<text x="0" y="11">Less research</text><text x="${W}" y="11" text-anchor="end">More research</text>`;
+  s += `<line x1="0" y1="${base}" x2="${W}" y2="${base}" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>`;
+  placed.forEach(({ p, b, k }, n) => {
+    const o = rows[p.i];
+    s += `<circle class="dot" style="--k:${n}" data-go="${o.id}" cx="${b * BIN}" cy="${base - 4 - k * STEP}" r="2.7"><title>${esc(o.name)}: ${esc(o.per)}</title></circle>`;
+  });
+  if (mine) {
+    const x = bin(mine.r) * BIN;
+    // The name sits under its dot, pushed inward where it would leave the card
+    // (about 7.3 px a letter at this size).
+    const half = (d.name.length * 7.3) / 2;
+    const anchor = 'middle';
+    const tx = Math.min(Math.max(x, half), W - half);
+    s += `<line x1="${x}" y1="${base}" x2="${x}" y2="${base + 9}" stroke="${d.color}" stroke-width="1.5"/>`;
+    s += `<circle class="me" cx="${x}" cy="${base - 5}" r="5.5" fill="${d.color}" stroke="#fff" stroke-width="1.5"/>`;
+    s += `<text class="who" x="${tx}" y="${base + 24}" text-anchor="${anchor}">${esc(d.name)}</text>`;
+  }
+  return s + '</svg>';
+}
+function opt3(d) {
+  const first = rows[line[0].i], last = rows[line[line.length - 1].i];
+  const at = line.findIndex((p) => p.i === d.i);
+  let say;
+  if (at >= 0) {
+    const less = at, more = line.length - 1 - at;
+    const a = less === 0 ? 'No disease here gets less research for its deaths.'
+      : less === 1 ? '1 disease gets less research for its deaths.'
+      : `${less} diseases get less research for their deaths.`;
+    const b = more === 0 ? 'None gets more.' : more === 1 ? '1 gets more.' : `${more} get more.`;
+    say = `${a} ${b}`;
+  } else if (d.deaths > 0) {
+    say = 'Its death figure is not a worldwide count, so it has no place on this line.';
+  } else {
+    say = 'It has no place on this line, which needs a worldwide death count.';
+  }
+  return `${head(d)}<div class="h1">${esc(cap(d.per))}</div>
+    <div class="gl" style="margin-top:4px">${say}</div>
+    <div class="lineup">${lineup(d)}</div>
+    <div class="note">Each dot is one of the ${line.length} diseases with a worldwide death count. Far left: ${esc(first.name)}, ${esc(first.per)}. Far right: ${esc(last.name)}, ${esc(last.per)}.</div>
+    <div class="rule"></div>
+    <div class="pair">
+      <div>${d.deaths > 0 ? `<b>${d.dw}</b><span>deaths each year</span>` : `<b>No count</b><span>of deaths each year</span>`}</div>
+      <div><b>${d.pf}</b><span>research papers</span></div>
+    </div>`;
+}
+
+// ── today's card ────────────────────────────────────────────────────
+function opt0(d) {
+  const r = (o, v, max, sel) => `<div class="or"><span class="${sel ? 's' : ''}">${esc(o.label)}</span><div class="ot"><i style="--c:${o.color};--w:${pct(v, max)}"></i></div><span class="v">${nf.format(v)}</span></div>`;
+  const b = [];
+  if (d.more != null) { const o = rows[d.more]; b.push(`<div class="ob"><div class="ok"><span>Gets more attention</span><span>PubMed papers</span></div>${r(d, d.papers, o.papers, true)}${r(o, o.papers, o.papers)}</div>`); }
+  if (d.deadlier != null) {
+    const o = rows[d.deadlier];
+    const mine = d.selNoNum
+      ? `<div class="or" style="grid-template-columns:104px 1fr"><span class="s">${esc(d.label)}</span><span class="v" style="font-size:9px;color:var(--faint)">${d.selNoEst ? 'no global estimate' : 'N/A'}</span></div>`
+      : r(d, d.deaths, o.deaths, true);
+    b.push(`<div class="ob"><div class="ok"><span>Higher mortality</span><span>deaths/yr</span></div>${mine}${r(o, o.deaths, o.deaths)}</div>`);
+  }
+  if (d.links.length) { const max = d.links[0].sp; b.push(`<div class="ob"><div class="ok"><span>Strongest research links</span><span>shared papers</span></div>${d.links.map((l) => r(rows[l.i], l.sp, max)).join('')}</div>`); }
+  return b.join('') || '<div class="ok"><span>No card shown</span><span></span></div>';
+}
+
+// ── picker and wiring ───────────────────────────────────────────────
+let current = null;
+function show(id, push) {
+  const d = byId.get(id) || byId.get(quick[0]);
+  current = d.id;
+  document.getElementById('c1').innerHTML = opt1(d);
+  document.getElementById('c2').innerHTML = opt2(d);
+  document.getElementById('c3').innerHTML = opt3(d);
+  document.getElementById('c0').innerHTML = opt0(d);
+  document.querySelectorAll('#picker .pill').forEach((b) => b.classList.toggle('on', b.dataset.go === d.id));
+  document.getElementById('all').value = d.id;
+  if (push) history.replaceState(null, '', '#' + d.id);
+}
+const picker = document.getElementById('picker');
+picker.innerHTML = '<span class="lab">Try it with</span>'
+  + quick.map((id) => `<button class="pill" data-go="${id}">${esc(byId.get(id).label)}</button>`).join('')
+  + `<select id="all" aria-label="Any disease">${rows.slice().sort((a, b) => a.label.localeCompare(b.label)).map((r) => `<option value="${r.id}">${esc(r.label)}</option>`).join('')}</select>`;
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-go]');
+  if (el) show(el.dataset.go, true);
+});
+document.getElementById('all').addEventListener('change', (e) => show(e.target.value, true));
+window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
+show(location.hash.slice(1) || quick[0], false);
+</script>
+</body>
+</html>

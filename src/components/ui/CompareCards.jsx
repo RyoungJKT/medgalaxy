@@ -1,22 +1,129 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import * as THREE from 'three';
 import useStore from '../../store';
 import { CC } from '../../utils/constants';
 import { nR, isMob } from '../../utils/helpers';
-import { fmtFull } from '../../utils/captions';
-import { isNoGlobalEstimate } from '../../utils/mortalityLabel';
-import { DUR, EASE, CARD_BARS } from '../../utils/motion';
+import { glossOf, plainName } from '../../content/plainWords';
+import { isShortName } from '../../content/shortNames';
+import { DUR, CARD_PICTURE } from '../../utils/motion';
+import { cardModel, topLinks, selectedLabelHalfWidth } from '../../utils/cardPicture';
+import { CARD_W, TOP_CLEAR, BOTTOM_CLEAR, cardWidth, cardPlace, widthAim, steadyWidth } from '../../utils/cardPlace';
+import { IDLE_REACH, withinIdle } from '../../utils/idle';
+import { Symbols, PAGE, PERSON, PAPER, EMBER } from './PictureSymbols';
+// The card's words are in IBM Plex Sans and its figures in IBM Plex Mono.
+import { SANS, MONO } from '../../utils/type';
 import { sceneRefs } from '../../sceneRefs';
 
-const pv = new THREE.Vector3();
+// The card that opens beside a selected disease ("The picture"). It compares
+// one disease with itself: its research papers from all years drawn against
+// its deaths in one year, one symbol each, under the sentence that says the
+// same thing, then the two figures and the diseases it is most often studied
+// together with. What it says comes from utils/cardPicture.js.
 
-const CARD_W = 320;
-// Edge clearances for the vertical clamp: the header's two rows end ~76px
-// down, the story-chip band starts at innerHeight-84. Both plus a margin.
-const TOP_CLEAR = 84;
-const BOTTOM_CLEAR = 92;
-// Estimated card height for the one render before the ref can be measured.
-const H_ESTIMATE = 166;
+const pv = new THREE.Vector3();
+const pr = new THREE.Vector3();
+
+// The tallest card at its full width is about 520 px (the 148 symbols of
+// Leprosy). In a window with little more room than that, the card drops its
+// name, which the sphere's own label and the side panel already show, and
+// closes up its spacing.
+const COMPACT_BELOW = 540;
+const ROOMY = { pad: '18px 20px', picture: '12px 0 9px', rows: 11, rule: '14px 0', facts: 10, links: 14 };
+const TIGHT = { pad: '14px 20px', picture: '8px 0 6px', rows: 8, rule: '10px 0', facts: 6, links: 10 };
+// The gap between the card and the sphere, or the sphere's own label where
+// that reaches further left.
+const GAP = 16;
+
+const INK = '#e2e8f0';
+const INK2 = '#cbd5e1';
+const MUTE = '#94a3b8';
+const NOTE = { fontSize: 13, color: MUTE, lineHeight: 1.5, textWrap: 'balance' };
+const TREND = { 1: '#4ade80', '-1': '#f87171', 0: MUTE };
+
+// The two rows of symbols. They count in together each time the card opens on
+// a disease: one clock, read off the first frame's own timestamp, that writes
+// to the rows only on a frame where another symbol appears. Nothing here is
+// React state, and the card's own re-renders (it follows the sphere while the
+// camera moves) pass this by.
+const Picture = React.memo(function Picture({ picture, still, wait, margin, rows }) {
+  const papersRef = useRef(null);
+  const deathsRef = useRef(null);
+  // The wait before the count is the one this picture was opened with.
+  const [hold] = useState(wait);
+  const most = Math.max(picture.papers, picture.deaths);
+  useEffect(() => {
+    if (still) return undefined;
+    // Whole numbers throughout: a fraction of the count can round one symbol up.
+    const show = (step) => {
+      if (papersRef.current) papersRef.current.style.setProperty('--n', String(Math.ceil(step * picture.papers / most)));
+      if (deathsRef.current) deathsRef.current.style.setProperty('--n', String(Math.ceil(step * picture.deaths / most)));
+    };
+    const total = Math.min(CARD_PICTURE.max, CARD_PICTURE.min + most * CARD_PICTURE.perSymbol);
+    let raf = 0;
+    let t0 = null;
+    let last = -1;
+    const tick = (t) => {
+      if (t0 === null) t0 = t;
+      const p = Math.min(1, Math.max(0, (t - t0 - hold) / total));
+      const step = Math.ceil(p * most);
+      if (step !== last) { last = step; show(step); }
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [picture, most, still, hold]);
+  const label = { ...NOTE, marginBottom: 6 };
+  return (
+    <div role="img" aria-label={picture.alt} style={{ display: 'grid', gap: rows, margin }}>
+      <div>
+        <div style={label}>{picture.papersLabel}</div>
+        <Symbols shape={PAGE} color={PAPER} count={picture.papers} still={still} rowRef={papersRef} />
+      </div>
+      <div>
+        <div style={label}>{picture.deathsLabel}</div>
+        <Symbols shape={PERSON} color={EMBER} count={picture.deaths} still={still} rowRef={deathsRef} />
+      </div>
+    </div>
+  );
+});
+
+function Fact({ figure, label, children }) {
+  return (
+    <div>
+      <b style={{ fontFamily: MONO, fontSize: 20, fontWeight: 600, marginRight: 8, whiteSpace: 'nowrap' }}>{figure}</b>
+      <span style={{ color: INK2 }}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+// IBM Plex Sans is used nowhere else, so the browser would fetch it only when
+// the first card opens, and that card would show a fallback font first. This
+// unseen text asks for it as soon as the site's font stylesheet lands.
+const WARM = (
+  <span aria-hidden="true" style={{ position: 'fixed', left: -9999, top: 0, opacity: 0, pointerEvents: 'none', fontFamily: SANS }}>
+    <span style={{ fontWeight: 400 }}>a</span><span style={{ fontWeight: 600 }}>a</span>
+  </span>
+);
+
+// The card's place is written straight to the element, once a frame, as a
+// transform from a fixed left 0 / top 0, the way the spheres' own names are
+// placed (NodeLabels.jsx). Moving it is then a composite-only change that
+// keeps its fractions of a pixel, in step with the sphere. Passing the place
+// through React state rounded it to whole pixels and moved the card a frame
+// late: beside a sphere that idles a few pixels a second, the card stood
+// still for several frames, then jumped one. Places: utils/cardPlace.js.
+let placedEl = null;
+let placedAt = '';
+function placeCard(el, anchor) {
+  if (!el || !anchor) return;
+  const p = cardPlace(anchor.ax, anchor.ay, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
+  const at = `translate3d(${Math.round(p.left * 100) / 100}px,${Math.round(p.top * 100) / 100}px,0)`;
+  if (el === placedEl && at === placedAt) return;
+  el.style.transform = at;
+  placedEl = el;
+  placedAt = at;
+}
 
 export default function CompareCards() {
   const selectedNode = useStore(s => s.selectedNode);
@@ -24,11 +131,25 @@ export default function CompareCards() {
   const displayEdges = useStore(s => s.displayEdges);
   const selectDisease = useStore(s => s.selectDisease);
   const storyActive = useStore(s => s.storyActive);
-  const [pos, setPos] = useState({ x: 0, y: 0, visible: false });
-  const [grown, setGrown] = useState(false);
+  // React holds only what changes the card's layout: whether it is up, and
+  // its width. Its place never passes through here (see placeCard).
+  const [shown, setShown] = useState(false);
+  const [width, setWidth] = useState(CARD_W);
   const [interactive, setInteractive] = useState(false);
   const rafRef = useRef(null);
   const cardRef = useRef(null);
+  // Whether the card was already on screen at the last commit, and whether a
+  // link on it was just used (see the two effects below).
+  const openRef = useRef(false);
+  const refocusRef = useRef(false);
+  const linksId = useId();
+  // Where the tracker last saw the sphere: the x the card's right edge aims
+  // for and the y its middle aims for, unrounded. Null until it is found.
+  const anchorRef = useRef(null);
+  // What the tracker last handed to React: a frame that changes neither sets
+  // no state, so the card does not render while it follows.
+  const stateRef = useRef({ shown: false, width: CARD_W });
+  const [, onResize] = useState(0);
 
   const reducedMotion = useMemo(
     () => typeof window !== 'undefined' && !!window.matchMedia &&
@@ -36,18 +157,23 @@ export default function CompareCards() {
     [],
   );
 
-  // Track selected node screen position — anchor to left
+  // Track the selected sphere on screen. The card's right edge sits left of
+  // the sphere, or of the sphere's own name and description where that label
+  // is the wider of the two.
   useEffect(() => {
     if (!selectedNode) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      setPos(p => ({ ...p, visible: false }));
+      anchorRef.current = null;
+      stateRef.current.shown = false;
+      setShown(false);
       return;
     }
+    const labelHalf = selectedLabelHalfWidth(selectedNode.disease);
     function track() {
       const camera = sceneRefs.camera;
       const canvas = sceneRefs.canvasElement;
       if (!camera || !canvas) { rafRef.current = requestAnimationFrame(track); return; }
-      const curPos = useStore.getState().curPos;
+      const { curPos, catPos } = useStore.getState();
       const idx = selectedNode.index;
       if (!curPos[idx]) { rafRef.current = requestAnimationFrame(track); return; }
       pv.set(curPos[idx][0], curPos[idx][1], curPos[idx][2]);
@@ -60,7 +186,28 @@ export default function CompareCards() {
         const screenR = nodeR * rc.height / (2 * nodeDist * tanHalfFov);
         const sx = (pv.x * 0.5 + 0.5) * rc.width;
         const sy = (-pv.y * 0.5 + 0.5) * rc.height;
-        setPos({ x: sx - screenR - 16, y: sy + screenR * 0.5 + 20, visible: true });
+        const a = anchorRef.current || (anchorRef.current = { ax: 0, ay: 0 });
+        a.ax = sx - Math.max(screenR, labelHalf) - GAP;
+        a.ay = sy + screenR * 0.5 + 20;
+        // The width: from the furthest left the sphere's idle carries it,
+        // so it holds while the sphere idles, and in steps, so it holds
+        // while the camera breathes (utils/cardPlace.js).
+        const rest = catPos ? catPos[idx] : null;
+        const idling = withinIdle(curPos[idx], rest);
+        let restAx = 0;
+        let reachPx = 0;
+        if (idling) {
+          pr.set(rest[0], rest[1], rest[2]);
+          const perUnit = rc.height / (2 * pr.distanceTo(camera.position) * tanHalfFov);
+          pr.project(camera);
+          restAx = (pr.x * 0.5 + 0.5) * rc.width - Math.max(nodeR * perUnit, labelHalf) - GAP;
+          reachPx = IDLE_REACH * perUnit;
+        }
+        const st = stateRef.current;
+        const w = steadyWidth(st.width, cardWidth(widthAim(a.ax, restAx, reachPx, idling), window.innerWidth));
+        if (w !== st.width) { st.width = w; setWidth(w); }
+        if (!st.shown) { st.shown = true; setShown(true); }
+        placeCard(cardRef.current, a);
       }
       rafRef.current = requestAnimationFrame(track);
     }
@@ -68,206 +215,153 @@ export default function CompareCards() {
     return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
   }, [selectedNode]);
 
-  // Bars draw in from zero each time the card appears or the selection
-  // changes: the reset commit renders width 0 with no transition (so reused
-  // bar DOM snaps clean instead of retargeting mid-delay), then the timer
-  // re-arms the transition. The card only takes pointer events once its own
-  // fade has begun, so the still-invisible card never swallows a click.
-  // Layout effect: the width-0 reset must land before the browser paints the
-  // re-selection commit, or reused bars flash one frame of the old widths.
+  // The card only takes pointer events and the keyboard once its own fade has
+  // begun, so the still-invisible card never swallows a click. A card that is
+  // already open and moves to another disease (a link on it was used) does
+  // not fade again, so it waits for nothing.
   useLayoutEffect(() => {
-    setGrown(false);
+    const showing = !!selectedNode && shown && !storyActive;
+    if (!showing) { openRef.current = false; setInteractive(false); return undefined; }
+    if (openRef.current) { setInteractive(true); return undefined; }
+    openRef.current = true;
     setInteractive(false);
-    if (!selectedNode || !pos.visible) return;
-    const t1 = setTimeout(() => setGrown(true), 40);
-    const t2 = setTimeout(() => setInteractive(true), CARD_BARS.base);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [selectedNode, pos.visible]);
+    const t = setTimeout(() => setInteractive(true), CARD_PICTURE.base);
+    return () => clearTimeout(t);
+  }, [selectedNode, shown, storyActive]);
 
-  // Compute comparison blocks. Each block is one proportional mini-chart:
-  // rows share a unit, bars are linear within the block, every bar is
-  // labeled with its exact figure.
-  const blocks = useMemo(() => {
-    if (!selectedNode) return [];
-    const disease = selectedNode.disease;
-    const idx = selectedNode.index;
-    const out = [];
-    const used = new Set([idx]);
-    const pick = (fn) => {
-      let best = null, bestScore = -Infinity;
-      for (let i = 0; i < diseases.length; i++) {
-        if (used.has(i)) continue;
-        const score = fn(diseases[i], i);
-        if (score !== null && score > bestScore) { best = i; bestScore = score; }
-      }
-      if (best !== null) used.add(best);
-      return best;
-    };
+  // Using a link replaces the links, so the keyboard's place would fall back
+  // to the page. It goes to the card, from where Tab reaches the new links.
+  useEffect(() => {
+    if (!refocusRef.current) return;
+    refocusRef.current = false;
+    if (cardRef.current) cardRef.current.focus({ preventScroll: true });
+  }, [selectedNode]);
 
-    // Block 1: Gets More Attention — similar mortality, way more papers
-    if (disease.mortality > 0) {
-      const selM = disease.mortality, selP = disease.papers;
-      const i1 = pick((d) => {
-        if (d.mortality <= 0) return null;
-        const mRatio = d.mortality / selM;
-        if (mRatio < 0.2 || mRatio > 5) return null;
-        if (d.papers <= selP) return null;
-        return d.papers / selP;
-      });
-      if (i1 !== null) {
-        const d1 = diseases[i1];
-        out.push({
-          kicker: 'Gets more attention', unit: 'PubMed papers',
-          rows: [
-            { d: disease, value: disease.papers, max: d1.papers, sel: true, click: null },
-            { d: d1, value: d1.papers, max: d1.papers, sel: false, click: i1 },
-          ],
-        });
-      }
-    }
-
-    // Block 2: Higher Mortality — similar papers, way more deaths. A disease
-    // whose source says no global estimate exists never anchors a deaths
-    // comparison, and a selected disease without a citable global figure
-    // never has a number invented for it: no-estimate rows say so, and
-    // boundary-zero rows (risk factors, double-counting boundaries) print
-    // N/A exactly as the sidebar does.
-    if (disease.papers > 0) {
-      const selP = disease.papers, selM = disease.mortality;
-      const selNoEst = isNoGlobalEstimate(disease.mortalitySource);
-      const selNoNum = selNoEst || !(selM > 0);
-      const i2 = pick((d) => {
-        if (d.mortality <= 0) return null;
-        if (isNoGlobalEstimate(d.mortalitySource)) return null;
-        const pRatio = d.papers / selP;
-        if (pRatio < 0.2 || pRatio > 5) return null;
-        if (selM > 0 && d.mortality <= selM) return null;
-        if (selM === 0 && d.mortality <= 0) return null;
-        return selM > 0 ? d.mortality / selM : d.mortality;
-      });
-      if (i2 !== null) {
-        const d2 = diseases[i2];
-        out.push({
-          kicker: 'Higher mortality', unit: 'deaths/yr',
-          rows: [
-            {
-              d: disease, value: selNoNum ? null : selM, max: d2.mortality, sel: true, click: null,
-              noNum: selNoNum, noText: selNoEst ? 'no global estimate' : 'N/A',
-            },
-            { d: d2, value: d2.mortality, max: d2.mortality, sel: false, click: i2 },
-          ],
-        });
-      }
-    }
-
-    // Block 3: Strongest Research Links — top shared publications
-    // A pair whose one search term contains the other is never called a
-    // strongest link: its count is the smaller term's whole count, not a
-    // measured overlap (processData, src/utils/helpers.js).
-    const conns = displayEdges
-      .filter(e => !e.termOverlap)
-      .filter(e => e.si === idx || e.ti === idx)
-      .map(e => ({ oi: e.si === idx ? e.ti : e.si, sp: e.sharedPapers }))
-      .sort((a, b) => b.sp - a.sp)
-      .filter(cn => !used.has(cn.oi))
-      .slice(0, 2);
-    if (conns.length > 0) {
-      conns.forEach(cn => used.add(cn.oi));
-      const max = conns[0].sp;
-      out.push({
-        kicker: conns.length > 1 ? 'Strongest research links' : 'Strongest research link',
-        unit: 'shared papers',
-        rows: conns.map(cn => ({ d: diseases[cn.oi], value: cn.sp, max, sel: false, click: cn.oi })),
-      });
-    }
-
-    return out;
-  }, [selectedNode, diseases, displayEdges]);
-
-  if (isMob() || storyActive || !selectedNode || !pos.visible || blocks.length === 0) return null;
-
-  // Keep the card fully on screen: never past the left edge, and — measured
-  // against its real rendered height, since it runs one to three blocks —
-  // never over the header rows or the story-chip band. The card re-renders
-  // every tracked frame, so the ref-measured height self-corrects right
-  // after first paint.
-  const right = Math.min(
-    Math.max(12, window.innerWidth - pos.x),
-    window.innerWidth - CARD_W - 12
+  const model = useMemo(
+    () => (selectedNode ? cardModel(selectedNode.disease) : null),
+    [selectedNode],
   );
-  const cardH = cardRef.current ? cardRef.current.offsetHeight : H_ESTIMATE;
-  const topMin = TOP_CLEAR + cardH / 2;
-  const topMax = window.innerHeight - BOTTOM_CLEAR - cardH / 2;
-  const top = topMax >= topMin
-    ? Math.min(Math.max(pos.y, topMin), topMax)
-    : (TOP_CLEAR + window.innerHeight - BOTTOM_CLEAR) / 2;
+  const links = useMemo(
+    () => (selectedNode ? topLinks(selectedNode.index, displayEdges) : []),
+    [selectedNode, displayEdges],
+  );
 
-  let rowSeq = 0;
+  // A card that has just been drawn, or drawn again at another width or
+  // height, is placed before it is painted, not a frame later.
+  useLayoutEffect(() => { placeCard(cardRef.current, anchorRef.current); });
+
+  // The card's room (its greatest height, and whether it closes up) is read
+  // off the window when the card is drawn, and a card that only follows its
+  // sphere is not drawn again: a window that changes size asks for it.
+  useEffect(() => {
+    const on = () => onResize((v) => v + 1);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+
+  if (isMob()) return null;
+  if (storyActive || !selectedNode || !shown || !model) return WARM;
+
+  // The card is kept fully on screen by its place (utils/cardPlace.js). Where
+  // the window is narrow it narrows before it covers the sphere's label;
+  // where it is short it closes up, and scrolls only if that is still not
+  // enough.
+  const room = Math.max(160, window.innerHeight - TOP_CLEAR - BOTTOM_CLEAR);
+  const compact = room < COMPACT_BELOW;
+  const sp = compact ? TIGHT : ROOMY;
+
+  const disease = selectedNode.disease;
+  const color = CC[disease.category];
+  const shortLinks = links.filter((l) => isShortName(diseases[l.i]));
 
   return (
-    <div ref={cardRef} style={{
+    <div ref={cardRef} data-mg-card="" role="region" aria-label={`${model.name}: research papers against deaths`} tabIndex={-1} style={{
       position: 'fixed',
-      right, top,
-      transform: 'translateY(-50%)',
+      left: 0, top: 0,
+      // Placed by placeCard, on its own layer so a move repaints nothing.
+      willChange: 'transform',
       zIndex: 45,
-      width: CARD_W,
-      background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(12px)',
+      width, maxHeight: room, overflowY: 'auto',
+      background: 'rgba(10,16,30,0.96)',
       border: '1px solid rgba(255,255,255,0.10)',
-      borderRadius: 10, padding: '14px 16px',
+      borderRadius: 12, padding: sp.pad,
       boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-      fontFamily: 'IBM Plex Mono,monospace', color: '#e2e8f0',
+      fontFamily: SANS, fontSize: 15, lineHeight: 1.5, color: INK,
       opacity: 0, animation: 'fadeIn 0.5s ease 0.3s forwards',
       pointerEvents: interactive ? 'auto' : 'none',
     }}>
-      {blocks.map((block, bi) => (
-        <div key={block.kicker} style={bi > 0 ? { marginTop: 13, paddingTop: 11, borderTop: '1px solid rgba(255,255,255,0.07)' } : undefined}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 3 }}>
-            <span style={{ fontSize: 8, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 2, color: '#64748b' }}>{block.kicker}</span>
-            <span style={{ fontSize: 9, color: '#64748b' }}>{block.unit}</span>
-          </div>
-          {block.rows.map((row, ri) => {
-            const delay = CARD_BARS.base + (rowSeq++) * CARD_BARS.step;
-            const pct = row.noNum || !(row.max > 0) ? 0 : Math.min(1, row.value / row.max) * 100;
-            return (
-              <div
-                key={ri}
-                onClick={row.click !== null ? () => selectDisease(row.click) : undefined}
-                onMouseEnter={row.click !== null ? (e => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }) : undefined}
-                onMouseLeave={row.click !== null ? (e => { e.currentTarget.style.background = 'transparent'; }) : undefined}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: row.noNum ? '104px 1fr' : '104px 1fr 72px',
-                  gap: 10, alignItems: 'center',
-                  padding: '4px 4px', margin: '0 -4px', borderRadius: 5,
-                  cursor: row.click !== null ? 'pointer' : 'default',
-                }}
-              >
-                <span title={row.d.label} style={{
-                  fontSize: 10, color: row.sel ? '#e2e8f0' : '#94a3b8',
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>{row.d.label}</span>
-                {row.noNum ? (
-                  <span style={{ fontSize: 9, color: '#64748b', textAlign: 'right' }}>{row.noText}</span>
-                ) : (
-                  <>
-                    <div style={{ height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.06)', position: 'relative', overflow: 'hidden' }}>
-                      <div style={{
-                        position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3,
-                        background: CC[row.d.category],
-                        width: (grown || reducedMotion) ? pct + '%' : '0%',
-                        transition: (grown && !reducedMotion)
-                          ? `width ${DUR.slow}ms ${EASE.ui} ${delay}ms`
-                          : 'none',
-                      }} />
-                    </div>
-                    <span style={{ fontSize: 10, color: '#94a3b8', textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtFull(row.value)}</span>
-                  </>
-                )}
-              </div>
-            );
-          })}
+      {!compact && (
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 14 }}>
+          {/* The plain colour stands where a browser cannot mix colours. */}
+          <span style={{
+            flex: 'none', width: 22, height: 22, borderRadius: '50%',
+            backgroundColor: color,
+            backgroundImage: `radial-gradient(circle at 35% 30%, color-mix(in srgb, ${color} 50%, #fff) 0%, ${color} 48%, color-mix(in srgb, ${color} 45%, #000) 100%)`,
+            boxShadow: `0 0 14px color-mix(in srgb, ${color} 55%, transparent)`,
+          }} />
+          <div style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.3 }}>{model.name}</div>
         </div>
-      ))}
+      )}
+
+      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4 }}>{model.headline}</div>
+      {model.picture && (
+        <Picture
+          key={disease.id} picture={model.picture} still={reducedMotion}
+          wait={openRef.current ? 0 : CARD_PICTURE.base} margin={sp.picture} rows={sp.rows}
+        />
+      )}
+      <div style={model.picture ? NOTE : { ...NOTE, marginTop: 6 }}>{model.note}</div>
+
+      <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: sp.rule }} />
+
+      <div style={{ display: 'grid', gap: sp.facts }}>
+        <Fact figure={model.papers.figure} label={model.papers.label}>
+          {model.papers.trend && (
+            <div style={{ fontSize: 13, marginTop: 1, color: TREND[model.papers.trend.dir] }}>
+              {model.papers.trend.arrow} {model.papers.trend.text}
+            </div>
+          )}
+        </Fact>
+        {model.deaths && (
+          <Fact figure={model.deaths.figure} label={model.deaths.label}>
+            {model.deaths.flag && <div style={{ fontSize: 13, marginTop: 1, color: MUTE }}>{model.deaths.flag}</div>}
+          </Fact>
+        )}
+      </div>
+
+      {links.length > 0 && (
+        <div style={{ marginTop: sp.links }}>
+          <div id={linksId} style={{ ...NOTE, marginBottom: 7 }}>Most often studied together with</div>
+          <div role="group" aria-labelledby={linksId} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {links.map((l) => {
+              const o = diseases[l.i];
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  tabIndex={interactive ? 0 : -1}
+                  onClick={() => { refocusRef.current = true; selectDisease(l.i); }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.09)'; e.currentTarget.style.color = INK; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; e.currentTarget.style.color = INK2; }}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 7,
+                    font: 'inherit', fontSize: 14, color: INK2, textAlign: 'left',
+                    background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)',
+                    borderRadius: 999, padding: '5px 11px', cursor: 'pointer',
+                  }}
+                >
+                  <i style={{ flex: 'none', width: 8, height: 8, borderRadius: '50%', background: CC[o.category] }} />
+                  {plainName(o)}
+                </button>
+              );
+            })}
+          </div>
+          {/* A name that is a bare abbreviation carries its plain description. */}
+          {shortLinks.map((l) => (
+            <div key={l.i} style={{ ...NOTE, marginTop: 6 }}>{plainName(diseases[l.i])}: {glossOf(diseases[l.i])}.</div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

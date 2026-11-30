@@ -43,6 +43,172 @@ Verification for the final fix wave (2026-09-11): the full suite is green at 408
 
 ---
 
+## Recut and relight (2026-11-22 to 2026-11-24, local branch, not live)
+
+Branch `feat/recut-relight`, local only, never pushed or deployed. Design:
+`docs/superpowers/specs/2026-11-22-recut-and-relight-design.md`. Every
+measurement: `docs/perf/recut-relight.md`. The 9.26 certification is not
+re-scored by this work.
+
+**Stage 0, a clean starting line.** On the live code 403 of 408 tests passed.
+The five failures (an old credit line, and four tour captions compared with
+numbers typed into the tests) were fixed with no change to `src/`. The
+stand-in measurement, `tools/perf-standin.mjs`, was added and recorded the
+starting numbers: a window of 4.5 times the pixels as an estimate of a base
+M1, where home at rest read 54.3 frames a second.
+
+**Stage 1, speed work (668775d).** The canvas and the scene are always one
+size, so the film and the tour are drawn at the full pixel ratio, and bloom
+and depth of field do no work when they have nothing to show. Draw calls in
+the fly-in fell from 59 to 9. On the stand-in, home at rest held pixel ratio
+1.5 at 88 frames a second.
+
+**Stage 2, the look (62ab406).** Depth haze, a ring for every disease in the
+Mortality view, motes (1 per 1,000 papers) and embers (1 per 10,000 deaths a
+year). After the owner's review the spheres kept the live site's fixed key
+light (the light from the centre stays as an option), and the selection blur
+now focuses on the selected disease.
+
+**Stage 3, the film (3d31305).** The opening is one film of 25 seconds: the
+fly-in plays behind the title, the film travels to Sepsis and holds while it
+ignites, and the tour no longer starts by itself. Every phase was above 60
+frames a second on the stand-in.
+
+**Stage 4, home, stories, Time Machine (1396384).** A home band with the tour
+button and the story row "Stories in the data", self-playing stories, a push
+and burst at 2020 in the tour, and a new story, "One minute". Every phase was
+above 60 frames a second on the stand-in; the entry file was 584.82 kB.
+
+**Stage 5, the M1 check and close (gate on the build of 151e5d6).** A kit
+that serves the built site to a real M1 over the local network and runs the
+whole measured visit after one click (`npm run m1`, guide in
+`docs/perf/m1-run.md`). The load governor no longer gives up quality on a
+display capped below 55 frames a second. One command runs the gate's 43 steps
+(`node tools/gate.mjs`), and a timer compares when the title appears.
+
+**The stories, for everyone (during stage 5, at the owner's request).** The
+owner's words: "you have to label and put names so viewers can understand
+the context... Do not assume audience understand... most of our audience are
+not scientist and doctors". Every self-playing piece (the film, the tour, the
+six stories and both cinematic stories) now names its spheres, and each
+disease it points at carries a plain description; all 153 are in
+`docs/content/plain-words.md`. "One minute" was rewritten with a short lesson
+first that explains the ring, the flash and the spark. A third story, "To the
+edge", flies from the most studied disease at the centre of the map to the
+least studied at its rim. Home has a third button for it.
+
+### The gate (design section 6)
+
+| Line | What it asks | Result |
+|---|---|---|
+| 1 | Stand-in: 60 fps or better in every phase | PASS by comparison (2026-11-24): measured back to back, this build is as fast as the stage 4 build in all 11 phases both have (0.997 to 1.021 times), and stage 4 passed on a valid reading. No direct reading on a quiet machine yet: with another app drawing, Sepsis selected read 59.5 (the stage 4 build 58.2 and 59.3 in the same minutes) |
+| 2 | Normal window: no phase slower than the live site | PASS (2026-11-24): measured back to back with the limiter off, 1.28 to 1.58 times as fast as the starting point's build in every phase both have; 144 in every phase with the limiter on |
+| 3 | A real M1: 55 fps or better in every phase | OPEN: needs a person with an M1 (`npm run m1`) |
+| 4 | Every test and browser check passes | FAIL on one check: the suite passes (1602 tests) and 42 of 43 gate steps passed; `r6fix-hiv-pause` is unstable on this code and on the stage 4 code alike |
+| 5 | First file no larger, title no later | PASS: 633767 bytes (limit 921000), 203243 gzipped (limit 277000); the title 1 ms earlier unthrottled, 396 ms earlier throttled (allowance 50 ms) |
+| 6 | Phone and reduced-motion frames change only as listed | Not clean: home's field is drawn larger, names collide or are cut, the phone hover card has no right margin |
+| 7 | The owner accepts each stage's visual review | The owner's: stages 0 to 4 reviewed; the stories rewrite and "To the edge" not yet |
+
+### Open at close
+
+To finish the stage:
+
+- A direct stand-in reading: one run of about 5 minutes with the display on and no other app drawing (check with `node tools/gpu-by-app.mjs`). Line 1 is met by comparison with the stage 4 build; this run would meet it directly. The command is in `docs/perf/recut-relight.md`.
+- The Safari reading on this Mac: no result arrived in 12 minutes. Look at the Safari window and run the kit again with it in front.
+- The real M1 run, in Chrome and in Safari: `npm run m1`, see `docs/perf/m1-run.md`.
+- The unstable `r6fix-hiv-pause` check: start the tour from a camera at rest in the check, or make the pause's seat independent of where the camera's orbit stands.
+
+For the owner to decide:
+
+- The film still does not say what the ring around its hero means. Saying it needs about 4 more seconds of film.
+- The tour's cards are on screen for less time than they take to read (3.5 s against 5.9 s at the 1996 pause, before this work).
+- "Attention" in the film's first caption ("Where the world's attention goes.") and in the tour's HIV fade card. Proposed for the card: "HIV research peaked in {year} and has fallen since."
+- Three buttons on home, where the design had one.
+- The two stories' lengths: "One minute" about 100 s with its lesson, "To the edge" about 82 s.
+- Home's larger field, with spheres and names under the header, the chips, the buttons and the footer (the same since the stage 4 preview).
+- "Tuberculosis and malaria hit poorer countries hardest.": the site's own text says low-income countries for tuberculosis, but for malaria it names sub-Saharan Africa, not poorer countries.
+- Three rows counted as worldwide on thin sources: cystic fibrosis (its 1,000 deaths come from a national registry, and two stories build on it), Duchenne, and West Nile (a United States average).
+- Ovarian Cancer's description, "a cancer around the ovaries", hedges for a cancer the site says mostly starts in the fallopian tube.
+- The 153 plain descriptions in `docs/content/plain-words.md`, to skim.
+- A bare abbreviation can still show in the clock's tally line ("+1 research paper: NAFLD") and in the context names of wide shots.
+- One story source line names a researcher: Norovirus in "Silent" reads "modelled, Lopman 2016".
+- On a phone, one caption of "One minute" shows seven lines at once.
+- The em dash in the page titles.
+- The film's hero is a fixed disease (Sepsis) while the ignition's hero is computed. Today both are Sepsis; after a large data change the film could caption Sepsis while COPD ignites. A test is the tripwire.
+
+Known small faults, left open:
+
+Stories and names
+- In the look back of "To the edge", Guinea Worm is named for about 5 s beside a ball too small to see.
+- A subject's name can step a few pixels in one frame when its ring stops being drawn.
+- In the finale some context names touch a pinned name.
+- On a phone: a small sphere is drawn over the minute's counter line; 15 s into "To the edge" the Heart Disease sphere is cut by the screen edge; COPD's sphere shows a faceted outline.
+- Dengue and Chikungunya have descriptions of nearly the same shape.
+- The film's counter says "deaths every year" where the stories say "deaths a year"; the stories and the tour print the raw label where the name layer prints the plain name (the same text today).
+- After a data refresh, a source line could carry citation shorthand ("et al.", "dashboard export").
+- The film's hero name is cut at beat 3, not faded; during the film the name layer keeps a default clock band it does not need.
+- The film's names object does not re-arm its subject's hold on a second play.
+- A rotation in the first seconds of "One minute" jumps the camera; a rotation or large resize in "To the edge" rebuilds its whole plan in one frame (0.6 to 0.9 s in Node, likely longer on a phone).
+- If "One minute" starts during the glide home of "To the edge", the lowered nearest camera distance can last after the story.
+- In reduced motion, a held frame of "To the edge" reached before that part of the plan is built may show the frame before it (not checked).
+- The example search's last pass checks neither the example's size on screen nor that its ring is drawn.
+- The finale's focused name sits above the time rail's 28 px ring, a value copied with no test.
+- Story names carry a seven-layer text shadow on up to 27 moving labels; the name layer's cap scan runs against every sphere (about 23k cheap checks); watch both on phones.
+- `src/components/MinuteStory.jsx` is about 2,400 lines and still branches on which script plays; the band block and the edge plan could move out, and the name layer's keep-out code out of `src/components/NodeLabels.jsx`; `NodeLabels.jsx` imports the engine module for two constants; `actAt` and `nextActTime` are used only by tests; `isZeroEstimate` repeats the group rule.
+
+The tour
+- On a phone the footer overlaps the "skip tour" pill.
+- A two-line tour subject can stay on the card on a short phone.
+- The tour reads reduced motion only at mount, while the home button follows the change.
+
+Home
+- Names collide with other names and spheres at home; on a phone some are cut at the screen edges or drawn into the footer, and a few sit under the home band.
+- On a phone the hover card runs to the right edge of the screen with no margin.
+- On a phone the two story buttons are 6 px apart, so a focus ring may touch the neighbour.
+- In the deaths view a name can label a ring with no sphere.
+
+The load governor
+- The return to level 0 on a capped display can land inside the opening film (one buffer change, all particles back at once).
+- The governor counts frames that carry the edge plan's slices as evidence; no step was seen, but watch it on the M1.
+- Left open from the stage: a stutter while dragging the window edge at a lowered level, a darker picture after a lost graphics context, and the brightness step when the animated surface stops (to be looked for on the M1).
+
+The M1 kit
+- The upload token sits in the page, so a client on the same network that fetches the page could post a result.
+- The early-click reason is also given when something else started the film while the panel said to wait.
+- The probe counts every window error event; a harmless one (a ResizeObserver notice) would turn a good run into "not a PASS". Watch it in Safari.
+- The probe and the camera-at-rest wait allocate small arrays per frame; the camera-at-rest wait stops counting its 15 s limit while the page is hidden.
+- Programs built during the two stories are counted under rest; the kit drops the count of frames in no phase.
+- A phase passes on any number of frames above zero, and up to half a second hidden after the click is still valid.
+- The minute's button is found by its words, the edge's by its role.
+- `--once` exits on the first saved result, valid or not; a refused upload is not explained on the panel and not retried, and no option imports a copied result.
+- The first address printed can be a tunnel or virtual interface; a host name not ending in `.local` gives a wrong address by name.
+- The kit's own check can leave `.m1-kit/verify-results` behind after a crash; the wake lock is asked for only on the title's click, and a browser without it gets no panel line; the phase cut needs the state log in time order, which only the upload check enforces.
+- Overlay comments still type the stories' lengths.
+
+The gate and checks
+- A child killed by a signal is reported as 129, whatever the signal; after a stop signal a stale kill timer remains.
+- The size step reads the entry file only, while the page also loads other chunks first.
+- `tools/measure-title.mjs` turns the cache off inside a run too; its header should say so.
+- `verify-wave2`'s tour check follows the played length, so it cannot catch a tour that grows through longer holds.
+- `verify-wave2`: `ghosts` asks for one shell where its heading says three, `ghostCloseup` accepts any disease's shell, `microAndSettle` does not assert the 360 ms label dwell, `panelAndFlick` checks dimming as blur only; `verify-wave4`'s `hiv` accepts any growth; `verify-wave3`'s `reduced` compares with the mesh count, not the data's total.
+- The star check in `verify-wave4`: the bound 1.078 is 1.07787 rounded up, its stillness threshold is looser than the breathing step, it leaves the page changed with no comment, and no try and finally closes the browser on a throw.
+- `verify-minute`'s names-finale allowance has no bound (strict, it fails one run in two at 1280 by 720).
+- `verify-edge`: the reduced-motion bound is on the whole hold's spread, and `out.faded` is dead code; the 0.2 s and 0.25 s tolerances in the two story checks are typed in.
+- Shared rules are copied across many tools (the Chrome path in 17 files, launch flags, the seen mark, story time limits).
+- `tableText` pads the composer column, so old rows gain trailing spaces; the refresh estimate takes the lower median for an even count.
+- One long comment line in `src/sceneRefs.js`.
+
+Tests
+- The "research paper first" test checks only the first occurrence.
+- The focus test for the third home button marks the starter itself.
+- Under the test clock hook `r.beginMs` mixes two clocks.
+- One test compares the minute's three ring keys with themselves; one kit test would pass without calling `verdict()`.
+- The tour's "every pause" test is weak, and the kept caption rectangle has no unit test.
+- The `it.fails` test of the two hero rules should name the two other things that must change with them; the seat check's allowance path has no case that runs it.
+- `HomeBand` calls its change handler once inside the effect.
+
+---
+
 ## Round 4 record (superseded)
 
 **Verdict: SHIP at 9.06 / 10** (ship bar: 9.0). Round 4 final, 2026-08-12, branch `next/showcase`.

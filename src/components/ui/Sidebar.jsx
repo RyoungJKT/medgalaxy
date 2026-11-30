@@ -1,18 +1,21 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import useStore from '../../store';
 import { CC, CL } from '../../utils/constants';
 import { fmt, isMob, seriesExceedsTotal } from '../../utils/helpers';
 import Sparkline from './Sparkline';
-import insights from '../../../data/disease-insights.json';
 import { pubmedTermFor } from '../../utils/pubmedTerms';
-import { deathsStatLabel } from '../../utils/mortalityLabel';
-import { ratioStr } from '../../utils/captions';
+import { ratioStr, fmtFull } from '../../utils/captions';
+import { perDeath, decadeTrend } from '../../utils/storyTiming';
+import { glossOf } from '../../content/plainWords';
+import { isShortName } from '../../content/shortNames';
+import { deathsRow, sentence, studiedWith } from '../../utils/panelWords';
 import { DUR, EASE } from '../../utils/motion';
+import { SANS, MONO } from '../../utils/type';
 
 // Select (DIRECTION section 4): "sidebar slides in 280ms expo.out with a
 // 40ms per-section content stagger." 280/40 are the paragraph's own explicit
 // values, not the general sanctioned-constant list, so they stay local here
-// rather than joining DUR — EASE.ui is still the shared curve.
+// rather than joining DUR; EASE.ui is still the shared curve.
 const ENTRANCE_MS = 280;
 const SECTION_STAGGER_MS = 40;
 const sectionAnim = (i) => ({
@@ -20,24 +23,100 @@ const sectionAnim = (i) => ({
   animationDelay: `${i * SECTION_STAGGER_MS}ms`,
 });
 
-function SB({ l, v, s, vc, span }) {
+// Type scale for the panel. Its words are in IBM Plex Sans and its figures in
+// IBM Plex Mono, as on the card beside the sphere (utils/type.js). No words
+// in it are smaller than 13px.
+const BODY = { fontSize: 15, lineHeight: 1.6, color: '#cbd5e1' };
+const NOTE = { fontSize: 13, lineHeight: 1.5, color: '#94a3b8' };
+const FAINT = { fontSize: 13, lineHeight: 1.5, color: '#64748b' };
+const HEAD = { fontSize: 15, fontWeight: 600, color: '#e2e8f0', margin: '0 0 10px' };
+// A figure standing on its own keeps the site's font.
+const FIGURE = { fontFamily: MONO };
+const LINE = '1px solid rgba(255,255,255,0.06)';
+const dot = (color) => ({ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 });
+
+// One row of "In numbers": a figure, a label beside it, notes under it.
+// `mono` is for a figure that is a number; one written in words ("No count")
+// stays in the panel's own font.
+function NumberRow({ figure, mono, figureStyle, label, children, first }) {
   return (
-    <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 6, padding: '8px 10px', border: '1px solid rgba(255,255,255,0.04)', ...(span ? { gridColumn: '1 / -1' } : null) }}>
-      <div style={{ color: '#94a3b8', fontSize: 11, marginBottom: 2 }}>{l}</div>
-      <div style={{ fontSize: 16, fontWeight: 600, color: vc || '#e2e8f0' }}>{v} {s && <span style={{ fontSize: 12, fontWeight: 400 }}>{s}</span>}</div>
+    <div style={{ padding: '14px 0', borderTop: first ? 'none' : LINE }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 2 }}>
+        <span style={{ fontSize: 22, fontWeight: 600, color: '#e2e8f0', lineHeight: 1.25, ...(mono ? FIGURE : null), ...figureStyle }}>{figure}</span>
+        {label && <span style={{ ...BODY }}>{label}</span>}
+      </div>
+      {children}
     </div>
   );
 }
 
-const SH = { fontSize: 11, color: '#3399ff', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 };
-const SP = { color: '#94a3b8', fontSize: 13, lineHeight: 1.55 };
-const SD = { padding: '0 16px 10px' };
+// The collapsible insight sections. Which ones are open is kept for as long
+// as the page is open, so it holds across a new selection (the panel remounts
+// on each one).
+const INSIGHTS = [
+  { key: 'whatItIs', title: 'What it is' },
+  { key: 'whyItMatters', title: 'Why it matters' },
+  { key: 'whyNeglected', title: 'Why it may be neglected' },
+  { key: 'mismatchInsight', title: 'Does the research match the deaths?' },
+  { key: 'top3Reasons', title: 'The three diseases it is most linked to' },
+  { key: 'memorableFact', title: 'A fact to remember' },
+  { key: 'questionRaised', title: 'A question it raises' },
+  { key: 'burdenAnswer', title: 'Why does the research not match the harm it does?' },
+  { key: 'accelerateAnswer', title: 'Could research on related diseases help here?' },
+];
+const openSections = new Set(['whatItIs', 'whyItMatters']);
+
+function Chevron({ open }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"
+      style={{ flexShrink: 0, transform: open ? 'rotate(0deg)' : 'rotate(-90deg)', transition: `transform ${DUR.ui}ms ${EASE.ui}` }}>
+      <path d="M3 5l4 4 4-4" fill="none" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function InsightSection({ title, open, onToggle, children }) {
+  return (
+    <div style={{ borderTop: LINE }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+          width: '100%', padding: '14px 20px', background: 'none', border: 'none', cursor: 'pointer',
+          fontFamily: 'inherit', fontSize: 15, fontWeight: 600, color: '#e2e8f0', textAlign: 'left', lineHeight: 1.4,
+        }}
+      >
+        <span>{title}</span>
+        <Chevron open={open} />
+      </button>
+      {open && <div style={{ padding: '0 20px 16px' }}>{children}</div>}
+    </div>
+  );
+}
+
+const CONN_SHOWN = 6;
+
+// The per-disease insight text is a separate chunk, fetched the first time a
+// disease is selected on desktop and kept here for every later selection.
+// A failed load leaves the insight sections out and is not retried.
+let insightsCache = null;
+let insightsPromise = null;
+function loadInsights() {
+  if (!insightsPromise) {
+    insightsPromise = import('../../../data/disease-insights.json')
+      .then((m) => { insightsCache = m.default; return insightsCache; })
+      .catch(() => null);
+  }
+  return insightsPromise;
+}
+
 
 export default function Sidebar() {
   const selectedNode = useStore(s => s.selectedNode);
   const diseases = useStore(s => s.diseases);
   const displayEdges = useStore(s => s.displayEdges);
-  const connCounts = useStore(s => s.connCounts);
   const deselect = useStore(s => s.deselect);
   const selectDisease = useStore(s => s.selectDisease);
   const storyActive = useStore(s => s.storyActive);
@@ -48,6 +127,23 @@ export default function Sidebar() {
   const swipeRef = useRef({ startY: 0, curY: 0, swiping: false, startH: 60 });
 
   const onClose = useCallback(() => { deselect(); }, [deselect]);
+
+  // "Show all" on the studied-together list, for the disease it was pressed on.
+  const [allConnsFor, setAllConnsFor] = useState(null);
+  const [, bumpOpen] = useState(0);
+  const toggleSection = useCallback((key) => {
+    if (openSections.has(key)) openSections.delete(key); else openSections.add(key);
+    bumpOpen((v) => v + 1);
+  }, []);
+
+  const [insights, setInsights] = useState(insightsCache);
+  const wantsInsights = !!selectedNode && !mob;
+  useEffect(() => {
+    if (!wantsInsights || insights) return undefined;
+    let live = true;
+    loadInsights().then((d) => { if (live && d) setInsights(d); });
+    return () => { live = false; };
+  }, [wantsInsights, insights]);
 
   const onSwipeStart = useCallback((e) => {
     if (!mob) return;
@@ -98,13 +194,15 @@ export default function Sidebar() {
   const disease = selectedNode.disease;
   const idx = selectedNode.index;
   const c = CC[disease.category];
-  const cc = connCounts.get(idx);
   const t = disease.trend;
-  const trendSurged = Math.abs(t) >= 999;
   const ar = t > 0 ? '\u2191' : t < 0 ? '\u2193' : '\u2192';
   const tc = t > 0 ? '#22c55e' : t < 0 ? '#ef4444' : '#94a3b8';
+  const trendLine = sentence(decadeTrend(t, 'research papers'));
   const ppdVal = disease.mortality > 0 ? disease.papers / disease.mortality : null;
   const ppdStr = ratioStr(ppdVal);
+  const deaths = deathsRow(disease);
+  const yearStart = disease.yearStart ?? 2015;
+  const series = disease.yearlyPapers;
 
   const conns = displayEdges
     .filter(e => e.si === idx || e.ti === idx)
@@ -114,7 +212,8 @@ export default function Sidebar() {
     })
     .sort((a, b) => b.sp - a.sp);
 
-  const deathsLabel = deathsStatLabel(disease.mortality, disease.mortalitySource, disease.mortalityYear);
+  const showAllConns = allConnsFor === disease.id;
+  const shownConns = showAllConns ? conns : conns.slice(0, CONN_SHOWN);
 
   // The 1990-2024 series and the all-time total are separate PubMed queries,
   // so for a handful of diseases the windowed series sums slightly above the
@@ -127,8 +226,8 @@ export default function Sidebar() {
 
 
   const panelStyle = mob
-    ? { position: 'absolute', bottom: 0, left: 0, right: 0, height: panelH + 'vh', maxHeight: panelH + 'vh', background: 'rgba(10,16,30,0.96)', backdropFilter: 'blur(16px)', borderTop: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px 16px 0 0', fontFamily: 'IBM Plex Mono,monospace', color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 11 }
-    : { position: 'absolute', top: 75, right: 0, width: 333, height: 'calc(100% - 75px)', background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)', borderLeft: '1px solid rgba(255,255,255,0.06)', fontFamily: 'IBM Plex Mono,monospace', color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 13 };
+    ? { position: 'absolute', bottom: 0, left: 0, right: 0, height: panelH + 'vh', maxHeight: panelH + 'vh', background: 'rgba(10,16,30,0.96)', backdropFilter: 'blur(16px)', borderTop: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px 16px 0 0', fontFamily: MONO, color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 11 }
+    : { position: 'absolute', top: 75, right: 0, width: 'clamp(333px, 28vw, 400px)', height: 'calc(100% - 75px)', background: 'rgba(10,16,30,0.94)', backdropFilter: 'blur(16px)', borderLeft: '1px solid rgba(255,255,255,0.06)', fontFamily: SANS, color: '#e2e8f0', overflowY: 'auto', overflowX: 'hidden', zIndex: 50, fontSize: 15 };
 
   return (
     <>
@@ -144,121 +243,138 @@ export default function Sidebar() {
             <div style={{ width: 40, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.3)' }} />
           </div>
         )}
-        {/* Header */}
-        <div style={{ padding: '16px 16px 8px', borderBottom: '1px solid rgba(255,255,255,0.06)', ...sectionAnim(0) }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 4 }}>{disease.label}</div>
-              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 4, background: c + '22', color: c }}>{CL[disease.category]}</span>
-            </div>
-            <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: '0 4px' }}>&times;</button>
+        {/* Header: the name, what it is in plain words, its category */}
+        <div style={{ padding: '18px 20px 16px', borderBottom: LINE, ...sectionAnim(0) }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: 1.3, color: '#e2e8f0', overflowWrap: 'break-word', minWidth: 0 }}>{disease.label}</h2>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              style={{ width: 32, height: 32, margin: '-4px -8px 0 0', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 22, lineHeight: 1, padding: 0, fontFamily: 'inherit' }}
+            >&times;</button>
+          </div>
+          <p style={{ ...BODY, margin: '6px 0 10px' }}>{sentence(glossOf(disease))}</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1' }}>
+            <span style={dot(c)} />
+            <span>{CL[disease.category]}</span>
           </div>
         </div>
-        {/* Description */}
-        <div style={{ padding: '10px 16px', color: '#94a3b8', lineHeight: 1.5, fontSize: 13, ...sectionAnim(1) }}>{disease.description}</div>
-        {/* Stats */}
-        <div style={{ padding: '0 16px 12px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, ...sectionAnim(2) }}>
-          <SB l="Publications" v={fmt(disease.papers)} s={trendSurged ? <span style={{ color: '#22c55e' }}>new</span> : <span style={{ color: tc }}>{ar}{Math.abs(t)}%</span>} />
-          <SB l="Connections" v={cc} />
-          <SB span l={deathsLabel} v={disease.mortality > 0 ? fmt(disease.mortality) : 'N/A'} />
-          {/* The authored funding-gap label is kept in the data file but no
-              longer shown: unlike every other tile here it names no source. */}
-          <SB l="Papers/Death" v={ppdStr} />
+        {/* The data file's own description, kept word for word */}
+        <div style={{ padding: '14px 20px 4px', fontSize: 14, lineHeight: 1.55, color: '#94a3b8', ...sectionAnim(1) }}>
+          In medical terms: {disease.description}
         </div>
-        {/* Sparkline */}
-        <div style={{ padding: '0 16px 12px', ...sectionAnim(3) }}>
-          <div style={{ color: '#94a3b8', fontSize: 11, marginBottom: 4 }}>{`Publication Trend (${disease.yearStart ?? 2015}-2024)`}</div>
-          <Sparkline data={disease.yearlyPapers} color={c} yearStart={disease.yearStart ?? 2015} yearEnd={2024} />
+        {/* In numbers */}
+        <section style={{ padding: '14px 20px 6px', ...sectionAnim(2) }}>
+          <h3 style={{ ...HEAD, margin: 0 }}>In numbers</h3>
+          <NumberRow first mono figure={fmtFull(disease.papers)} label="research papers">
+            <div style={{ ...NOTE, marginTop: 4 }}>All years, counted on PubMed, the public index of medical research.</div>
+            {trendLine && <div style={{ ...NOTE, color: tc, marginTop: 4 }}>{ar} {trendLine}</div>}
+          </NumberRow>
+          <NumberRow mono={/^\d/.test(deaths.figure)} figure={deaths.figure} label={deaths.label}>
+            {deaths.note && <div style={{ ...NOTE, marginTop: 4 }}>{deaths.note}</div>}
+          </NumberRow>
+          {disease.mortality > 0 && (
+            <NumberRow figure={sentence(perDeath(disease, true)).replace(/\.$/, '')} figureStyle={{ fontSize: 17, lineHeight: 1.4 }}>
+              <div style={{ ...NOTE, marginTop: 4 }}>
+                Research papers from all years, against deaths in one year. As a ratio: {ppdStr} papers per death.
+              </div>
+            </NumberRow>
+          )}
+        </section>
+        {/* Research papers each year */}
+        <section style={{ padding: '14px 20px 16px', borderTop: LINE, ...sectionAnim(3) }}>
+          <h3 style={HEAD}>Research papers published each year</h3>
+          <Sparkline data={series} color={c} w={292} yearStart={yearStart} yearEnd={2024} />
+          {series.length > 0 && (
+            <div style={{ ...NOTE, marginTop: 8 }}>
+              From {fmtFull(series[0])} in {yearStart} to {fmtFull(series[series.length - 1])} in 2024.
+            </div>
+          )}
           {windowExceedsTotal && (
-            <div style={{ color: '#64748b', fontSize: 10, lineHeight: 1.45, marginTop: 5 }}>
+            <div style={{ ...FAINT, marginTop: 6 }}>
               This series sums to {fmt(windowSum)}, above the {fmt(disease.papers)} total above. The two are separate PubMed queries, and a record carrying more than one publication date is counted in each year it names.
             </div>
           )}
-        </div>
+        </section>
         {/* PubMed link */}
-        <div style={{ padding: '0 16px 12px', ...sectionAnim(4) }}>
+        <div style={{ padding: '0 20px 14px', ...sectionAnim(4) }}>
           <a
             href={`https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(pubmedTermFor(disease.id, disease.label))}&sort=date`}
             target="_blank" rel="noopener noreferrer"
-            style={{ display: 'block', textAlign: 'center', padding: '8px 0', borderRadius: 6, background: c + '22', color: c, textDecoration: 'none', fontSize: 13, fontWeight: 500 }}
-          >View on PubMed &rarr;</a>
+            style={{ display: 'block', textAlign: 'center', padding: '10px 0', borderRadius: 6, background: c + '22', color: c, textDecoration: 'none', fontSize: 15, fontWeight: 600 }}
+          >See these research papers on PubMed &rarr;</a>
         </div>
-        {/* Connections */}
-        <div style={{ padding: '0 16px 16px', ...sectionAnim(5) }}>
-          <div style={{ color: '#94a3b8', fontSize: 11, marginBottom: 2 }}>Connections ({conns.length})</div>
-          <div style={{ color: '#64748b', fontSize: 11, marginBottom: 6 }}>Diseases that appear together in published medical research, suggesting shared biology, risk factors, or clinical overlap. The count beside each is PubMed's own all-time result count for the two disease terms searched together.</div>
-          <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-            {conns.map((cn, i) => {
+        {/* Studied together */}
+        <section style={{ padding: '14px 20px 16px', borderTop: LINE, ...sectionAnim(5) }}>
+          <h3 style={{ ...HEAD, marginBottom: 6 }}>
+            {studiedWith(conns.length)}
+          </h3>
+          <p style={{ fontSize: 14, lineHeight: 1.55, color: '#94a3b8', margin: '0 0 10px' }}>
+            Diseases that appear in the same research papers, which can mean shared causes, risks or care. The number beside each is how many results PubMed gives, across all years, when the two disease names are searched together.
+          </p>
+          <div>
+            {shownConns.map((cn, i) => {
               const cc2 = CC[cn.d.category];
               return (
                 <div
                   key={i}
                   onClick={() => selectDisease(cn.oi)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 6px', cursor: 'pointer', borderRadius: 4, borderBottom: '1px solid rgba(255,255,255,0.03)' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 32, padding: '4px 6px', margin: '0 -6px', cursor: 'pointer', borderRadius: 4, borderBottom: '1px solid rgba(255,255,255,0.03)' }}
                   onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
                   onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
                 >
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: cc2, flexShrink: 0 }} />
-                  <span style={{ flex: 1, color: '#cbd5e1' }}>{cn.d.label}</span>
-                  <span style={{ color: '#94a3b8', fontSize: 12 }}>{fmt(cn.sp)}</span>
-                  {/* One term contains the other, so this count is the smaller
-                      term's whole count rather than a measured overlap. It
-                      stays in the list because it is the honest result of the
-                      stated query, but the reader is told what it is. */}
-                  {cn.termOverlap && <span style={{ color: '#64748b', fontSize: 9 }}>term overlap</span>}
+                  <span style={dot(cc2)} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: 15, lineHeight: 1.4, color: '#cbd5e1' }}>{cn.d.label}</span>
+                    {/* A bare abbreviation (ALS, COPD) gets its plain description
+                        under it, as the stories do. */}
+                    {isShortName(cn.d) && <span style={{ display: 'block', ...NOTE }}>{glossOf(cn.d)}</span>}
+                    {/* One term contains the other, so this count is the smaller
+                        term's whole count rather than a measured overlap. It
+                        stays in the list because it is the honest result of the
+                        stated query, but the reader is told what it is. */}
+                    {cn.termOverlap && <span style={{ display: 'block', ...FAINT }}>one name contains the other</span>}
+                  </span>
+                  <span style={{ ...FIGURE, color: '#94a3b8', fontSize: 13, whiteSpace: 'nowrap' }}>{fmtFull(cn.sp)}</span>
                 </div>
               );
             })}
           </div>
-        </div>
+          {conns.length > CONN_SHOWN && (
+            <button
+              type="button"
+              aria-expanded={showAllConns}
+              onClick={() => setAllConnsFor(showAllConns ? null : disease.id)}
+              style={{ marginTop: 10, padding: '8px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)', borderRadius: 6, color: '#cbd5e1', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14 }}
+            >{showAllConns ? 'Show fewer' : `Show all ${conns.length}`}</button>
+          )}
+        </section>
         {/* Insights */}
         {(() => {
-          const ins = insights[disease.id];
+          const ins = insights && insights[disease.id];
           if (!ins) return null;
           return (
-            <div style={sectionAnim(6)}>
-              <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', margin: '4px 0 0' }} />
-              <div style={{ ...SD, paddingTop: 12 }}>
-                <div style={SH}>What It Is</div>
-                <div style={SP}>{ins.whatItIs}</div>
-              </div>
-              <div style={SD}>
-                <div style={SH}>Why It Matters</div>
-                <div style={SP}>{ins.whyItMatters}</div>
-              </div>
-              <div style={SD}>
-                <div style={SH}>Why It May Be Neglected</div>
-                <div style={SP}>{ins.whyNeglected}</div>
-              </div>
-              <div style={SD}>
-                <div style={{ ...SH, color: '#ffd500' }}>Mismatch Insight</div>
-                <div style={{ ...SP, color: '#cbd5e1', fontStyle: 'italic' }}>{ins.mismatchInsight}</div>
-              </div>
-              <div style={SD}>
-                <div style={SH}>Top 3 Connected Diseases</div>
-                {Object.entries(ins.top3Reasons).map(([did, reason]) => (
-                  <div key={did} style={{ marginBottom: 6 }}>
-                    <div style={{ fontSize: 12, color: '#e2e8f0', fontWeight: 500 }}>{diseases.find(d => d.id === did)?.label || did}</div>
-                    <div style={{ fontSize: 11, color: '#64748b', lineHeight: 1.4 }}>{reason}</div>
-                  </div>
-                ))}
-              </div>
-              <div style={SD}>
-                <div style={{ ...SH, color: '#22c55e' }}>Memorable Fact</div>
-                <div style={SP}>{ins.memorableFact}</div>
-              </div>
-              <div style={SD}>
-                <div style={SH}>Question This Node Raises</div>
-                <div style={{ ...SP, fontStyle: 'italic' }}>{ins.questionRaised}</div>
-              </div>
-              <div style={{ ...SD, background: 'rgba(255,255,255,0.02)', borderRadius: 6, margin: '0 12px 10px', padding: '8px 10px' }}>
-                <div style={{ fontSize: 11, color: '#ffd500', fontWeight: 600, marginBottom: 4 }}>Why is this burden not matched by attention?</div>
-                <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>{ins.burdenAnswer}</div>
-              </div>
-              <div style={{ ...SD, background: 'rgba(255,255,255,0.02)', borderRadius: 6, margin: '0 12px 16px', padding: '8px 10px' }}>
-                <div style={{ fontSize: 11, color: '#3399ff', fontWeight: 600, marginBottom: 4 }}>Could related disease research accelerate progress here?</div>
-                <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>{ins.accelerateAnswer}</div>
-              </div>
+            <div style={{ paddingBottom: 16, ...sectionAnim(6) }}>
+              {INSIGHTS.map(({ key, title }) => {
+                const val = ins[key];
+                if (!val) return null;
+                const open = openSections.has(key);
+                return (
+                  <InsightSection key={key} title={title} open={open} onToggle={() => toggleSection(key)}>
+                    {key === 'top3Reasons' ? (
+                      Object.entries(val).map(([did, reason]) => (
+                        <div key={did} style={{ marginBottom: 12 }}>
+                          <div style={{ fontSize: 15, fontWeight: 600, color: '#e2e8f0', lineHeight: 1.5 }}>{diseases.find(d => d.id === did)?.label || did}</div>
+                          <div style={{ fontSize: 14, color: '#94a3b8', lineHeight: 1.6 }}>{reason}</div>
+                        </div>
+                      ))
+                    ) : (
+                      <p style={{ ...BODY, margin: 0 }}>{val}</p>
+                    )}
+                  </InsightSection>
+                );
+              })}
             </div>
           );
         })()}

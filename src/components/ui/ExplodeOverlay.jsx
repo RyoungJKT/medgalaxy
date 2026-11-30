@@ -47,7 +47,7 @@ export default function ExplodeOverlay() {
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#94a3b8',
           cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: '4px 8px', fontFamily: 'inherit',
         }}>&#x2715; Close</button>
-        <div style={{ fontSize: mob ? 14 : 18, fontWeight: 600, color: '#e2e8f0', marginBottom: 4 }}>Research Intensity</div>
+        <div style={{ fontSize: mob ? 14 : 18, fontWeight: 600, color: '#e2e8f0', marginBottom: 4 }}>Research Gap</div>
         <div style={{ fontSize: mob ? 9 : 12, color: '#64748b', marginBottom: mob ? 16 : 24 }}>
           Papers published per reported death, showing where research attention and disease burden diverge
         </div>

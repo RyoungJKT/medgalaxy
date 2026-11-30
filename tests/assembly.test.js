@@ -4,6 +4,7 @@ import {
 } from '../src/utils/assembly';
 import { arrival, arrivalRate } from '../src/utils/motion';
 import { T_DONE } from '../src/components/IntroSequence';
+import { FILM } from '../src/utils/filmTimeline';
 import { processData, nR } from '../src/utils/helpers';
 import { computeLayouts } from '../src/utils/layout';
 import { CATS } from '../src/utils/constants';
@@ -239,9 +240,11 @@ describe('assembly: timing', () => {
   it('the budget is 5.2 s and IntroSequence ends on it', () => {
     expect(ASM.total).toBe(5.2);
     expect(T_DONE).toBe(5.2);
-    // New total from landing dismissal to release end: 21.7 s, under the
-    // 5.5 s assembly ceiling the addendum sets for beat 0.
-    expect(ASM.total + 16.5).toBeCloseTo(21.7, 10);
+    // The fly-in and the film are timed separately now: the fly-in plays
+    // behind the title (ASM.total, under the addendum's 5.5 s ceiling) and the
+    // film runs FILM.END from the title click, at most 25 s.
+    expect(FILM.END).toBe(25.0);
+    expect(FILM.END).toBeLessThanOrEqual(25);
     expect(ASM.total).toBeLessThanOrEqual(5.5);
   });
 });

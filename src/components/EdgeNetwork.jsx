@@ -6,19 +6,44 @@ import { CC } from '../utils/constants';
 import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { AMBIENT, edgeBreathe } from '../utils/motion';
+import { edgesLive } from '../utils/edgesLive';
+import { sharpShare, sharpWanted, worldPerPx, sharpHalfWidth, VIGNETTE } from '../utils/sharpLinks';
+import { FLAGS } from '../utils/urlFlags';
 import edgeVert from '../shaders/edge.vert.glsl?raw';
 import edgeFrag from '../shaders/edge.frag.glsl?raw';
 
 // ── Config ──
 const SEGS = 10;             // segments per curve
-const MIN_W = 0.15;          // ribbon width at endpoints
-const MAX_W = 0.8;           // ribbon width at midpoint
+const MIN_W = 0.1;           // ribbon width at endpoints
+const MAX_W = 0.5;           // ribbon width at midpoint
 const CURVE_AMOUNT = 0.12;   // arc offset as fraction of edge length
+// Standing alpha of every link at rest, only with ?links=1 (an option the
+// owner chooses between by still). A floor under the hover alpha, never added.
+const REST_ALPHA = 0.035;
 
 // ── Helpers ──
 const _v = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _right = new THREE.Vector3(1, 0, 0);
+
+// Scratch arrays for the ribbon rebuild, shared so a frame allocates nothing.
+const _pt = [0, 0, 0];
+const _tan = [0, 0, 0];
+const _perp = [0, 0, 0];
+const _ctrl = [0, 0, 0];
+const _pv = [0, 0, 0];
+const _s0 = [0, 0, 0]; // an edge's endpoints with the 2020 push added
+const _t0 = [0, 0, 0];
+const _cam = new THREE.Vector3(); // the camera's place, for the facing ribbons
+const _view = [0, 0, 0];
+
+// True when any vertex of the visibility attribute is above zero. Visibility
+// is written by HighlightSystem through sceneRefs.edgeMeta, not here, so the
+// mesh reads it back only when that attribute's version moves.
+function anyAbove0(arr) {
+  for (let i = 0; i < arr.length; i++) if (arr[i] > 0) return true;
+  return false;
+}
 
 // Deterministic hash for per-edge offset direction
 function edgeHash(i) {
@@ -154,9 +179,11 @@ export default function EdgeNetwork() {
         // one wavelength long, which is what it looks like at rest anyway.
         uR0: { value: 600 },
         uFilmAlpha: { value: 0 },
+        uRestAlpha: { value: 0 },
         uWave: { value: TIER === 'LOW' ? 0 : 1 },
         uWaveSpeed: { value: AMBIENT.edge.waveSpeed },
         uWaveLength: { value: AMBIENT.edge.waveLength },
+        uMix: { value: 1 },
       },
       vertexShader: edgeVert,
       fragmentShader: edgeFrag,
@@ -166,6 +193,31 @@ export default function EdgeNetwork() {
       vertexColors: true,
     });
   }, []);
+
+  // The sharp copy (SharpLinks below): the same ribbons and the same shader,
+  // drawn over the finished frame while a disease is selected, so the depth
+  // of field that blurs everything out of focus leaves the links crisp. It
+  // shares every uniform of the scene's copy except its own share (uMix).
+  const sharpMat = useMemo(() => {
+    return new THREE.ShaderMaterial({
+      defines: { SHARP: '' },
+      uniforms: {
+        ...mat.uniforms,
+        uMix: { value: 0 },
+        uDepth: { value: null },
+        uRes: { value: new THREE.Vector2(1, 1) },
+        uVig: { value: new THREE.Vector2(VIGNETTE.offset, VIGNETTE.darkness) },
+      },
+      vertexShader: edgeVert,
+      fragmentShader: edgeFrag,
+      transparent: true,
+      premultipliedAlpha: true,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+  }, [mat]);
 
   // Expose to HighlightSystem
   const metaRef = useRef();
@@ -179,17 +231,15 @@ export default function EdgeNetwork() {
     }
   });
 
-  // Temp arrays for bezier computation
-  const _pt = [0, 0, 0];
-  const _tan = [0, 0, 0];
-  const _perp = [0, 0, 0];
-  const _ctrl = [0, 0, 0];
-
   const edgeOpacityRef = useRef(0);
   // How much of the film's shimmer is live, 0..1, eased rather than switched so
   // beat 2's arrival takes the net down with the palette instead of cutting it.
   const filmRef = useRef(0);
   const r0Ref = useRef(0);
+  // Whether any link is lit, re-read from the visibility attribute whenever
+  // its version changes (keyed by the attribute, which a geometry rebuild
+  // replaces).
+  const visSeenRef = useRef({ attr: null, version: -1, any: false });
 
   // Dev hook: the shimmer's live channel, for the wave-4 harness.
   React.useEffect(() => {
@@ -197,11 +247,14 @@ export default function EdgeNetwork() {
     window.__edges = {
       get film() { return filmRef.current; },
       get alpha() { return mat.uniforms.uFilmAlpha.value; },
+      get rest() { return mat.uniforms.uRestAlpha.value; },
       get wave() { return mat.uniforms.uWave.value; },
       get r0() { return mat.uniforms.uR0.value; },
+      // The sharp copy's share of the links, 0..1 (0 with nothing selected).
+      get sharp() { return sharpMat.uniforms.uMix.value; },
     };
     return () => { delete window.__edges; };
-  }, [mat]);
+  }, [mat, sharpMat]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
@@ -211,7 +264,6 @@ export default function EdgeNetwork() {
     // Intro gating: hidden until phase 4, then fade in
     const targetOpacity = introPhase >= 4 ? 1.0 : 0;
     edgeOpacityRef.current += (targetOpacity - edgeOpacityRef.current) * 0.06;
-    meshRef.current.visible = edgeOpacityRef.current > 0.01;
     mat.opacity = edgeOpacityRef.current;
 
     const now = state.clock.getElapsedTime();
@@ -228,6 +280,10 @@ export default function EdgeNetwork() {
     filmRef.current += (filmTarget - filmRef.current) * 0.06;
     if (filmRef.current < 0.002) filmRef.current = 0;
     mat.uniforms.uFilmAlpha.value = edgeBreathe(now, filmRef.current * edgeOpacityRef.current);
+    // The standing net: only with ?links=1, only after the film and while the
+    // Time Machine is closed; otherwise 0 and the mesh still rests.
+    mat.uniforms.uRestAlpha.value = FLAGS.links === 1 && store.overtureDone && store.tmPhase === 'idle'
+      ? REST_ALPHA : 0;
     if (!r0Ref.current && curPos && curPos.length) {
       let m = 0;
       for (let i = 0; i < curPos.length; i++) {
@@ -238,10 +294,60 @@ export default function EdgeNetwork() {
       if (m > 1) { r0Ref.current = m; mat.uniforms.uR0.value = m; }
     }
 
+    // ── Rest: nothing lit, nothing drawn, nothing rebuilt ──────────────────
+    // With no link visible and the film's net at 0 the shader discards every
+    // fragment, so the mesh is hidden and its ribbons are left as they are.
+    // The first live frame rebuilds them below before this frame is drawn.
+    const visAttr = geo.getAttribute('aVis');
+    const seen = visSeenRef.current;
+    if (seen.attr !== visAttr || seen.version !== visAttr.version) {
+      seen.attr = visAttr;
+      seen.version = visAttr.version;
+      seen.any = anyAbove0(visArr);
+    }
+    const live = edgesLive({
+      opacity: edgeOpacityRef.current,
+      filmAlpha: mat.uniforms.uFilmAlpha.value,
+      restAlpha: mat.uniforms.uRestAlpha.value,
+      anyVisible: seen.any,
+    });
+    meshRef.current.visible = live;
+    // How the links are shared between the two copies: all in the scene's
+    // copy until the depth of field starts to blur, then handed to the sharp
+    // one as the blur comes in (sceneRefs.postfx.sharpLinks forces a share,
+    // for checks only).
+    const forced = sceneRefs.postfx.sharpLinks;
+    const share = TIER === 'LOW' ? 0 : (forced != null ? forced : sharpShare(sceneRefs.postfx.bokeh));
+    mat.uniforms.uMix.value = 1 - share;
+    sharpMat.uniforms.uMix.value = live ? share : 0;
+    if (!live || !curPos || !curPos.length) return;
+
+    // One disease selected (sharpWanted): the ribbons face the camera and keep
+    // a least width on screen, because nothing blurs them then and a flat
+    // ribbon seen from its edge breaks into dots. Otherwise they lie flat as
+    // they always have (hover, the film's net, the stories).
+    const facing = sharpWanted(store);
+    let perPx = 0;
+    if (facing) {
+      state.camera.getWorldPosition(_cam);
+      perPx = worldPerPx(state.camera.fov, state.size.height);
+    }
+
+    // The Time Machine's 2020 push (sceneRefs.nodeOffset, null otherwise):
+    // the ribbons end where the spheres are drawn, through two reused
+    // endpoints. The ribbons are rebuilt on every live frame anyway.
+    const nodeOff = sceneRefs.nodeOffset;
+    const offOk = !!nodeOff && nodeOff.length >= curPos.length * 3;
     for (let ei = 0; ei < eC; ei++) {
       const e = displayEdges[ei];
-      const s = curPos[e.si];
-      const t = curPos[e.ti];
+      let s = curPos[e.si];
+      let t = curPos[e.ti];
+      if (offOk) {
+        const a = e.si * 3, b = e.ti * 3;
+        _s0[0] = s[0] + nodeOff[a]; _s0[1] = s[1] + nodeOff[a + 1]; _s0[2] = s[2] + nodeOff[a + 2];
+        _t0[0] = t[0] + nodeOff[b]; _t0[1] = t[1] + nodeOff[b + 1]; _t0[2] = t[2] + nodeOff[b + 2];
+        s = _s0; t = _t0;
+      }
       const m = edgeMeta[ei];
 
       // Edge direction and length
@@ -282,14 +388,27 @@ export default function EdgeNetwork() {
         bezierTangent(_tan, s, _ctrl, t, u);
 
         // Perpendicular to tangent for ribbon width
-        cross(_perp, _tan, [perpX, perpY, perpZ]);
+        _pv[0] = perpX; _pv[1] = perpY; _pv[2] = perpZ;
+        cross(_perp, _tan, _pv);
         const pL = Math.sqrt(_perp[0] * _perp[0] + _perp[1] * _perp[1] + _perp[2] * _perp[2]) || 1;
         _perp[0] /= pL; _perp[1] /= pL; _perp[2] /= pL;
 
         // Taper: sin curve for width
         const taper = Math.sin(u * Math.PI);
         const width = MIN_W + (MAX_W - MIN_W) * taper;
-        const halfW = width * 0.5;
+        let halfW = width * 0.5;
+
+        if (facing) {
+          // Across the ribbon: at right angles to its run and to the line of
+          // sight. Looking straight down its run there is no such direction;
+          // the flat one above stays.
+          _view[0] = _pt[0] - _cam.x; _view[1] = _pt[1] - _cam.y; _view[2] = _pt[2] - _cam.z;
+          const dist = Math.sqrt(_view[0] * _view[0] + _view[1] * _view[1] + _view[2] * _view[2]);
+          cross(_pv, _tan, _view);
+          const fL = Math.sqrt(_pv[0] * _pv[0] + _pv[1] * _pv[1] + _pv[2] * _pv[2]);
+          if (fL > 1e-4 * dist) { _perp[0] = _pv[0] / fL; _perp[1] = _pv[1] / fL; _perp[2] = _pv[2] / fL; }
+          halfW = sharpHalfWidth(halfW, dist, perPx);
+        }
 
         const v0 = (vBase + si * 2) * 3;
         posArr[v0]     = _pt[0] + _perp[0] * halfW;
@@ -305,6 +424,38 @@ export default function EdgeNetwork() {
   });
 
   return (
-    <mesh ref={meshRef} geometry={geo} material={mat} renderOrder={-1} />
+    <>
+      <mesh ref={meshRef} geometry={geo} material={mat} renderOrder={-1} />
+      {TIER !== 'LOW' && <SharpLinks geo={geo} mat={sharpMat} />}
+    </>
   );
+}
+
+// After the effects have drawn the frame (the composer renders at priority 1,
+// PostFX.jsx): the sharp copy of the lit links, straight to the screen. One
+// draw call, and only while a disease is selected and the depth of field is
+// in. Not mounted on a phone, which has no effects and so no blur.
+const SHARP_PRIORITY = 2;
+function SharpLinks({ geo, mat }) {
+  const scene = useMemo(() => {
+    const s = new THREE.Scene();
+    const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    s.add(m);
+    return s;
+  }, [geo, mat]);
+  useFrame((state) => {
+    const composer = sceneRefs.composer;
+    const depth = composer ? composer.depthTexture : null;
+    if (!(mat.uniforms.uMix.value > 0) || !depth) return;
+    const gl = state.gl;
+    mat.uniforms.uDepth.value = depth;
+    gl.getDrawingBufferSize(mat.uniforms.uRes.value);
+    const autoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.setRenderTarget(null);
+    gl.render(scene, state.camera);
+    gl.autoClear = autoClear;
+  }, SHARP_PRIORITY);
+  return null;
 }

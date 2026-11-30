@@ -31,34 +31,14 @@ export default function IntroSequence() {
   const doneRef = useRef(false);
   const startTimeRef = useRef(null);
 
-  // Reduced motion: skip intro immediately
+  // Reduced motion: skip intro immediately. Otherwise the fly-in plays out
+  // behind the title; only the title click lands it early (startFilm() calls
+  // skipIntro()), so no other input is listened for here.
   useEffect(() => {
     if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       useStore.getState().skipIntro();
       doneRef.current = true;
-      return;
     }
-
-    // Skip on any user input during the cinematic intro (after landing dismissed)
-    const skip = () => {
-      if (doneRef.current) return;
-      const s = useStore.getState();
-      if (!s.introStarted || s.introPhase >= 5) return;
-      s.skipIntro();
-      doneRef.current = true;
-    };
-
-    window.addEventListener('mousedown', skip);
-    window.addEventListener('touchstart', skip);
-    window.addEventListener('keydown', skip);
-    window.addEventListener('wheel', skip);
-
-    return () => {
-      window.removeEventListener('mousedown', skip);
-      window.removeEventListener('touchstart', skip);
-      window.removeEventListener('keydown', skip);
-      window.removeEventListener('wheel', skip);
-    };
   }, []);
 
   useFrame((state) => {

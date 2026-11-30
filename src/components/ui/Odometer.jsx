@@ -3,6 +3,8 @@ import { DUR, EASE } from '../../utils/motion';
 
 // Unit-label crossfade duration (sanctioned time constant).
 const UNIT_MS = DUR.ui;
+// Stage-colour glow around the glyphs (contrast over bright spheres); not a box.
+const GLOW = '0 0 3px rgba(3, 4, 9, 0.9), 0 0 14px rgba(3, 4, 9, 0.85)';
 
 // ─── Digit decomposition ──────────────────────────────────────────────────────
 // Splits a number into an ordered array of single characters: digits '0'-'9'
@@ -64,7 +66,7 @@ function UnitLabel({ unit }) {
     <span
       style={{
         position: 'relative', display: 'inline-block', marginLeft: 8,
-        whiteSpace: 'nowrap', fontSize: 11, fontWeight: 400, color: '#94a3b8',
+        whiteSpace: 'nowrap', fontSize: 'clamp(12px, 1.2vw, 15px)', fontWeight: 400, color: '#cbd5e1', textShadow: GLOW,
       }}
     >
       <span
@@ -103,13 +105,17 @@ export default function Odometer({ value, unit }) {
         fontFamily: "'IBM Plex Mono', monospace",
       }}
     >
-      <span style={{ display: 'inline-flex', fontWeight: 600, color: '#ffffff', fontSize: 'clamp(22px, 3.4vw, 36px)', lineHeight: 1 }}>
+      <span style={{ display: 'inline-flex', fontWeight: 600, color: '#ffffff', fontSize: 'clamp(26px, 3.6vw, 44px)', lineHeight: 1, textShadow: GLOW }}>
         {digits.map((ch, i) => {
           // Key by distance-from-the-right (place value) so the low-order
           // columns keep their identity as the digit count grows or shrinks.
           const place = n - 1 - i;
           return ch === ',' ? (
-            <span key={`c${place}`} style={{ display: 'inline-block', width: '0.3em', textAlign: 'center' }}>,</span>
+            // A monospace comma glyph is as wide as a digit but its ink is a small
+            // mark in the middle; a box narrower than the glyph made the ink
+            // overlap the next column. Centered in a flex box the glyph overflows
+            // only its empty sidebearings, so the ink keeps clear of both digits.
+            <span key={`c${place}`} style={{ display: 'inline-flex', justifyContent: 'center', width: '0.42em', lineHeight: '1em', height: '1em' }}>,</span>
           ) : (
             <DigitColumn key={`d${place}`} digit={ch} />
           );

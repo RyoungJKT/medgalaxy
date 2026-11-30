@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MedGalaxy pop-up card: option 1 in six type styles</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link id="fonts" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Nunito:wght@400;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink: #e2e8f0; --ink2: #cbd5e1; --mute: #94a3b8; --faint: #64748b;
+    --glass: rgba(10, 16, 30, 0.94); --line: rgba(255, 255, 255, 0.10); --hair: rgba(255, 255, 255, 0.08);
+    --paper: #dbe4f0; --ember: #ffb057;
+    --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: #04060c; }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--mono); font-size: 13px; line-height: 1.5;
+    background: radial-gradient(1200px 700px at 50% -10%, #101a33 0%, #070b16 45%, #04060c 100%) no-repeat #04060c;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1340px; margin: 0 auto; padding: 28px 24px 64px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+  .lede { color: var(--mute); max-width: 940px; margin: 0 0 18px; font-size: 13px; }
+  .bar-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .bar-top .lab { color: var(--mute); margin-right: 4px; }
+  .pill, select {
+    font: inherit; color: var(--ink2); background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 13px; cursor: pointer;
+  }
+  .pill:hover { background: rgba(255, 255, 255, 0.09); }
+  .pill.on { color: #04060c; background: var(--ink); border-color: var(--ink); }
+  select { border-radius: 8px; padding: 6px 10px; }
+  select option { color: #111; }
+  .tick { display: inline-flex; align-items: center; gap: 9px; color: var(--ink2); margin: 0 0 28px; cursor: pointer; }
+  .tick input { width: 16px; height: 16px; accent-color: #94a3b8; cursor: pointer; }
+
+  .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 30px; align-items: start; }
+  @media (max-width: 1280px) { .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); justify-items: center; } .col { width: 100%; max-width: 420px; } }
+  .col h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .col h2 span { color: var(--mute); font-weight: 400; }
+  .col .what { color: var(--mute); font-size: 12.5px; margin: 0 0 14px; min-height: 57px; }
+  .col .verdict { margin: 14px 2px 0; color: var(--mute); font-size: 12.5px; }
+  .col .verdict b { color: var(--ink2); font-weight: 600; }
+  .col .sizes { margin: 6px 2px 0; color: var(--faint); font-size: 12.5px; }
+
+  /* ── the card: option 1, "The picture" ─────────────────────────────
+     Every size and font is a variable, so a type style is one short rule. */
+  .card {
+    --f-text: var(--mono); --f-head: var(--mono); --f-num: var(--mono);
+    --s-name: 16px; --s-lead: 15px; --s-text: 13px; --s-note: 12px; --s-num: 19px; --s-chip: 12.5px;
+    --w-head: 600; --w-num: 600; --lh-lead: 1.45; --lh-text: 1.5;
+    width: 380px; max-width: 100%; background: var(--glass); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px 20px 18px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); color: var(--ink);
+    font-family: var(--f-text); font-size: var(--s-text); line-height: var(--lh-text);
+  }
+  .hd { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+  .orb {
+    flex: none; width: 22px; height: 22px; border-radius: 50%; margin-top: calc((var(--s-name) * 1.3 - 22px) / 2);
+    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 50%, #fff) 0%, var(--c) 48%, color-mix(in srgb, var(--c) 45%, #000) 100%);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--c) 55%, transparent);
+  }
+  .nm { font-family: var(--f-head); font-size: var(--s-name); font-weight: var(--w-head); line-height: 1.3; }
+  .gl { color: var(--ink2); margin-top: 3px; line-height: 1.45; text-wrap: balance; }
+  .h1 { font-family: var(--f-head); font-size: var(--s-lead); font-weight: var(--w-head); line-height: var(--lh-lead); }
+  .stand { color: var(--ink2); margin-top: 5px; text-wrap: balance; }
+  .note { font-size: var(--s-note); color: var(--mute); line-height: 1.5; text-wrap: balance; }
+  .rule { height: 1px; background: var(--hair); margin: 14px 0; }
+  .facts { display: grid; gap: 10px; }
+  .fact b { font-family: var(--f-num); font-size: var(--s-num); font-weight: var(--w-num); margin-right: 8px; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
+  .fact span { color: var(--ink2); }
+  .fact em { display: block; font-style: normal; font-size: var(--s-note); margin-top: 1px; }
+  .up { color: #4ade80; } .down { color: #f87171; } .flat { color: var(--mute); }
+  .links { margin-top: 14px; }
+  .links .lab { font-size: var(--s-note); color: var(--mute); margin-bottom: 7px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: var(--s-chip); color: var(--ink2);
+    background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px;
+    margin: 0 6px 6px 0; cursor: pointer;
+  }
+  .chip:hover { background: rgba(255, 255, 255, 0.09); color: var(--ink); }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+  .pic { display: grid; gap: 11px; margin: 12px 0 9px; }
+  .piclab { font-size: var(--s-note); color: var(--mute); margin-bottom: 6px; }
+  .icons { display: flex; flex-wrap: wrap; gap: 4px; }
+  .icons svg { width: 12px; height: 15px; flex: none; animation: pop 320ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--k) * 14ms + 150ms); }
+  .icons.sm { gap: 3px; } .icons.sm svg { width: 9px; height: 11px; animation-delay: calc(var(--k) * 6ms + 150ms); }
+  .icons.lg { gap: 7px; } .icons.lg svg { width: 20px; height: 25px; animation-delay: calc(var(--k) * 45ms + 150ms); }
+  .icons .pg { color: var(--paper); } .icons .pp { color: var(--ember); }
+  @keyframes pop { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: scale(1); } }
+
+  /* ── the type styles ───────────────────────────────────────────── */
+  /* A: the site's font for everything (the variables' defaults). */
+  /* B: Plex Sans for the words, Plex Mono kept for the figures. */
+  .f-sans {
+    --f-text: 'IBM Plex Sans', system-ui, sans-serif; --f-head: 'IBM Plex Sans', system-ui, sans-serif;
+    --s-name: 18px; --s-lead: 17px; --s-text: 15px; --s-note: 13px; --s-num: 20px; --s-chip: 14px; --lh-lead: 1.4;
+  }
+  /* C: Atkinson Hyperlegible for everything. */
+  .f-read {
+    --f-text: 'Atkinson Hyperlegible Next', system-ui, sans-serif; --f-head: 'Atkinson Hyperlegible Next', system-ui, sans-serif; --f-num: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+    --s-name: 19px; --s-lead: 17.5px; --s-text: 15px; --s-note: 13px; --s-num: 23px; --s-chip: 14px; --lh-lead: 1.4;
+  }
+  /* D: a serif for the name, the headline and the figures. */
+  .f-serif {
+    --f-text: 'IBM Plex Sans', system-ui, sans-serif; --f-head: 'Source Serif 4', Georgia, serif; --f-num: 'Source Serif 4', Georgia, serif;
+    --s-name: 21px; --s-lead: 20px; --s-text: 15px; --s-note: 13px; --s-num: 25px; --s-chip: 14px; --lh-lead: 1.3;
+  }
+  /* E: a rounded font for everything. */
+  .f-round {
+    --f-text: 'Nunito', system-ui, sans-serif; --f-head: 'Nunito', system-ui, sans-serif; --f-num: 'Nunito', system-ui, sans-serif;
+    --s-name: 19px; --s-lead: 18px; --s-text: 15px; --s-note: 13px; --s-num: 23px; --s-chip: 14px;
+    --w-head: 800; --w-num: 800; --lh-lead: 1.4;
+  }
+  /* F: a narrow display font for the name, the headline and the figures. */
+  .f-poster {
+    --f-text: 'Barlow', system-ui, sans-serif; --f-head: 'Barlow Condensed', 'Arial Narrow', sans-serif; --f-num: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    --s-name: 26px; --s-lead: 25px; --s-text: 15px; --s-note: 13px; --s-num: 32px; --s-chip: 14px; --lh-lead: 1.15;
+  }
+  .f-poster .nm { text-transform: uppercase; letter-spacing: 0.03em; line-height: 1.1; }
+  .f-poster .orb { margin-top: calc((var(--s-name) * 1.1 - 22px) / 2); }
+  .f-poster .piclab, .f-poster .links .lab { text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; font-weight: 500; }
+  .f-poster .fact b { line-height: 1.1; }
+
+  .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="page" viewBox="0 0 12 15"><path d="M1.2 0h6.3L12 4.4v9.4c0 .7-.5 1.2-1.2 1.2H1.2C.5 15 0 14.5 0 13.8V1.2C0 .5.5 0 1.2 0z" fill="currentColor"/><path d="M7.5 0v3.2c0 .7.5 1.2 1.2 1.2H12z" fill="#04060c" opacity="0.35"/></symbol>
+  <symbol id="person" viewBox="0 0 12 15"><circle cx="6" cy="3.3" r="3.1" fill="currentColor"/><path d="M0 15c0-4.3 2.5-7.3 6-7.3s6 3 6 7.3z" fill="currentColor"/></symbol>
+</svg>
+
+<div class="wrap">
+  <h1>Pop-up card, option 1: six type styles</h1>
+  <p class="lede">The same card, the same words and the same figures in each. Only the fonts and their sizes change. Style A is the card as you saw it. Pick a disease to see how each style copes with long names and large numbers.</p>
+  <div class="bar-top" id="picker"></div>
+  <label class="tick"><input type="checkbox" id="stand" /> Add one line saying where the disease stands among the others</label>
+  <div class="cols" id="cols"></div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const { rows, line, quick } = DATA;
+const byId = new Map(rows.map((r) => [r.id, r]));
+const nf = new Intl.NumberFormat('en-US');
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const params = new URLSearchParams(location.search);
+if (params.get('still') === '1') document.documentElement.classList.add('still');
+
+const STYLES = [
+  { k: 'mono', letter: 'A', name: 'As you saw it',
+    what: 'IBM Plex Mono for everything. It is the font the whole site uses today.',
+    strong: 'matches the rest of the site with no change.',
+    weak: 'every letter has the same width, which is slower to read in sentences, and the type has little room to grow.' },
+  { k: 'sans', letter: 'B', name: 'Clean',
+    what: 'IBM Plex Sans for the words. IBM Plex Mono is kept for the figures.',
+    strong: 'the two fonts were drawn as one family, so the card still belongs to the site, with larger words in the same space.',
+    weak: 'the least distinctive of the five new styles.' },
+  { k: 'read', letter: 'C', name: 'Easy to read',
+    what: 'Atkinson Hyperlegible for everything. The Braille Institute had it drawn so that letters are hard to mix up, such as I, l and 1.',
+    strong: 'the clearest letters, good on small screens and for tired eyes.',
+    weak: 'its zero has a stroke through it and a few letters have marked shapes, which some people find unusual.' },
+  { k: 'serif', letter: 'D', name: 'Magazine',
+    what: 'Source Serif 4 for the name, the headline and the figures. IBM Plex Sans for the rest.',
+    strong: 'reads like a feature article, and the headline carries weight.',
+    weak: 'the furthest from the site\'s technical look.' },
+  { k: 'round', letter: 'E', name: 'Friendly',
+    what: 'Nunito for everything. Its letters have rounded ends.',
+    strong: 'warm and informal, the least clinical of the six.',
+    weak: 'may feel too soft for a subject that counts deaths.' },
+  { k: 'poster', letter: 'F', name: 'Poster',
+    what: 'Barlow Condensed, a narrow font, for the name, the headline and the figures. Barlow for the rest.',
+    strong: 'the largest headline and figures of the six, like an infographic.',
+    weak: 'capitals and narrow letters are slower to read in long names.' },
+];
+
+function head(d) {
+  return `<div class="hd"><span class="orb" style="--c:${d.color}"></span><div><div class="nm">${esc(d.label)}</div><div class="gl">${esc(cap(d.gloss))}.</div></div></div>`;
+}
+function trendLine(d) {
+  if (!d.trend) return '';
+  const cls = d.trendDir > 0 ? 'up' : d.trendDir < 0 ? 'down' : 'flat';
+  const arrow = d.trendDir > 0 ? '↑' : d.trendDir < 0 ? '↓' : '→';
+  return `<em class="${cls}">${arrow} ${esc(d.trend)}</em>`;
+}
+function deathsFact(d) {
+  return `<div class="fact"><b>${d.dw}</b><span>deaths each year</span>${d.group === 1 ? '<em class="flat">not a worldwide count</em>' : ''}</div>`;
+}
+function chips(d, lab) {
+  if (!d.links.length) return '';
+  return `<div class="links"><div class="lab">${lab}</div>${d.links.map((l) => {
+    const o = rows[l.i];
+    return `<button class="chip" data-go="${o.id}" style="--c:${o.color}"><i></i>${esc(o.name)}</button>`;
+  }).join('')}</div>`;
+}
+function icons(kind, count) {
+  let s = '';
+  for (let k = 0; k < count; k++) s += `<svg class="${kind === 'page' ? 'pg' : 'pp'}" style="--k:${k}"><use href="#${kind}"/></svg>`;
+  return `<div class="icons${count > 60 ? ' sm' : count <= 14 ? ' lg' : ''}">${s}</div>`;
+}
+// Where the disease stands on the line of diseases with a worldwide death
+// count: the one sentence option 3 opened with.
+function standing(d) {
+  const at = line.findIndex((p) => p.i === d.i);
+  if (at < 0) return '';
+  const less = at, more = line.length - 1 - at;
+  const a = less === 0 ? 'No disease here gets less research for its deaths.'
+    : less === 1 ? '1 disease gets less research for its deaths.'
+    : `${less} diseases get less research for their deaths.`;
+  const b = more === 0 ? 'None gets more.' : more === 1 ? '1 gets more.' : `${more} get more.`;
+  return `<div class="stand">${a} ${b}</div>`;
+}
+function opt1(d, withStanding) {
+  let top;
+  if (d.n != null) {
+    const pages = d.side === 'papers' ? d.n : 1, people = d.side === 'deaths' ? d.n : 1;
+    top = `<div class="h1">${esc(cap(d.per))}</div>${withStanding ? standing(d) : ''}
+      <div class="pic">
+        <div><div class="piclab">${pages === 1 ? '1 research paper' : nf.format(pages) + ' research papers'}</div>${icons('page', pages)}</div>
+        <div><div class="piclab">${people === 1 ? '1 death' : nf.format(people) + ' deaths'}</div>${icons('person', people)}</div>
+      </div>
+      <div class="note">Research papers from all years, against deaths in one year.</div>`;
+  } else {
+    top = `<div class="h1">${esc(cap(d.per))}</div>
+      <div class="note" style="margin-top:6px">Without a worldwide death count, its research papers cannot be drawn against its deaths.</div>`;
+  }
+  return `${head(d)}${top}<div class="rule"></div>
+    <div class="facts">
+      <div class="fact"><b>${d.pf}</b><span>research papers</span>${trendLine(d)}</div>
+      ${d.deaths > 0 ? deathsFact(d) : ''}
+    </div>
+    ${chips(d, 'Most often studied together with')}`;
+}
+
+// The sizes printed under each card are read from the card itself.
+const px = (el) => { const v = parseFloat(getComputedStyle(el).fontSize); return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+function sizes(card) {
+  const q = (s) => card.querySelector(s);
+  const parts = [`Headline ${px(q('.h1'))} px`, `words ${px(q('.fact span') || q('.gl'))} px`, `notes ${px(q('.note'))} px`];
+  if (q('.fact b')) parts.push(`figures ${px(q('.fact b'))} px`);
+  return parts.join(', ') + `. Card ${Math.round(card.getBoundingClientRect().height)} px tall.`;
+}
+
+document.getElementById('cols').innerHTML = STYLES.map((s) => `<section class="col">
+  <h2>${s.letter} <span>· ${s.name}</span></h2>
+  <p class="what">${s.what}</p>
+  <div class="card f-${s.k}" id="f-${s.k}"></div>
+  <p class="verdict"><b>Strong:</b> ${s.strong} <b>Weak:</b> ${s.weak}</p>
+  <p class="sizes" id="z-${s.k}"></p>
+</section>`).join('');
+
+const standBox = document.getElementById('stand');
+standBox.checked = params.get('stand') === '1';
+function show(id, push) {
+  const d = byId.get(id) || byId.get(quick[0]);
+  for (const s of STYLES) document.getElementById('f-' + s.k).innerHTML = opt1(d, standBox.checked);
+  document.querySelectorAll('#picker .pill').forEach((b) => b.classList.toggle('on', b.dataset.go === d.id));
+  document.getElementById('all').value = d.id;
+  if (push) history.replaceState(null, '', location.search + '#' + d.id);
+  document.fonts.ready.then(() => { for (const s of STYLES) document.getElementById('z-' + s.k).textContent = sizes(document.getElementById('f-' + s.k)); });
+}
+const picker = document.getElementById('picker');
+picker.innerHTML = '<span class="lab">Try it with</span>'
+  + quick.map((id) => `<button class="pill" data-go="${id}">${esc(byId.get(id).label)}</button>`).join('')
+  + `<select id="all" aria-label="Any disease">${rows.slice().sort((a, b) => a.label.localeCompare(b.label)).map((r) => `<option value="${r.id}">${esc(r.label)}</option>`).join('')}</select>`;
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-go]');
+  if (el) show(el.dataset.go, true);
+});
+document.getElementById('all').addEventListener('change', (e) => show(e.target.value, true));
+standBox.addEventListener('change', () => show(document.getElementById('all').value, false));
+window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
+show(location.hash.slice(1) || quick[0], false);
+</script>
+</body>
+</html>

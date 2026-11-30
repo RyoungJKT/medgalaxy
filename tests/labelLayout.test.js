@@ -10,6 +10,13 @@ import {
   REST_CAP_MIN,
   REST_CAP_MAX,
   ROW_H,
+  TOUR_LABEL_CAP,
+  rectHitsDisc,
+  tourCaptionRect,
+  cullTourLabels,
+  labelHeight,
+  labelBlockHeight,
+  captionHasGloss,
 } from '../src/utils/labelLayout';
 
 // A label rect at a given center-x/top, sized like a real disease name.
@@ -146,5 +153,110 @@ describe('cullOverlaps', () => {
         expect(rectsOverlap(rects[a], rects[b])).toBe(false);
       }
     }
+  });
+});
+
+describe('the tour labels', () => {
+  // A crowded tour frame: 60 names scattered over a 1440 x 900 view, biggest
+  // first, the pause subject among the smallest so only the pin can save it.
+  const W = 1440, H = 900;
+  const field = () => {
+    const c = [];
+    for (let i = 0; i < 60; i++) {
+      const x = 60 + ((i * 197) % (W - 120));
+      const top = 100 + ((i * 131) % (H - 300));
+      c.push({ i, x, top, w: labelWidth(12, 9), h: ROW_H, pri: 100 - i, pinned: false });
+    }
+    return c;
+  };
+  const subject = 57;
+  // Placeholder copy the length of a real tour card (no data figures typed in).
+  const caption = { lines: ['x'.repeat(29), 'y'.repeat(45)] };
+  const band = tourCaptionRect(caption, W, H, false, true);
+  const disc = { x: 700, y: 420, r: 90 };
+
+  it('caps the tour at 12', () => {
+    expect(TOUR_LABEL_CAP).toBe(12);
+    const kept = cullTourLabels(field(), TOUR_LABEL_CAP, -1, null, null);
+    expect(kept.length).toBe(TOUR_LABEL_CAP);
+  });
+
+  it('keeps the pause subject among the 12, however small it is', () => {
+    const kept = cullTourLabels(field(), TOUR_LABEL_CAP, subject, disc, band);
+    expect(kept).toContain(subject);
+    expect(kept.length).toBeLessThanOrEqual(TOUR_LABEL_CAP);
+  });
+
+  it('counts hover and selection inside the 12', () => {
+    const c = field();
+    c[3].pinned = true; c[40].pinned = true;
+    const kept = cullTourLabels(c, TOUR_LABEL_CAP, subject, disc, band);
+    expect(kept.length).toBeLessThanOrEqual(TOUR_LABEL_CAP);
+    expect(kept).toContain(subject);
+    expect(kept).toContain(3);
+    expect(kept).toContain(40);
+  });
+
+  it("none overlaps the subject's disc or the caption band, or each other", () => {
+    const c = field();
+    const byI = new Map(c.map((r) => [r.i, { ...r }]));
+    const kept = cullTourLabels(c, TOUR_LABEL_CAP, subject, disc, band);
+    for (const i of kept) {
+      if (i === subject) continue;
+      expect(rectHitsDisc(byI.get(i), disc)).toBe(false);
+      expect(rectsOverlap(byI.get(i), band)).toBe(false);
+    }
+    for (let a = 0; a < kept.length; a++) {
+      for (let b = a + 1; b < kept.length; b++) {
+        expect(rectsOverlap(byI.get(kept[a]), byI.get(kept[b]))).toBe(false);
+      }
+    }
+  });
+
+  it('the caption band sits where the card is: above the rail, centred', () => {
+    expect(band).not.toBeNull();
+    expect(band.x).toBe(W / 2);
+    expect(band.top + band.h).toBeCloseTo(H - 178, 6);
+    expect(band.h).toBeGreaterThan(60);
+    expect(band.w).toBeGreaterThan(labelWidth(caption.lines[1].length, 13));
+    expect(band.w).toBeLessThanOrEqual(W * 0.76 + 16);
+    expect(tourCaptionRect(null, W, H, false, true)).toBeNull();
+    const phone = tourCaptionRect(caption, 375, 812, true, true);
+    expect(phone.top + phone.h).toBeCloseTo(812 - 150, 6);
+    expect(phone.w).toBeLessThanOrEqual(375 * 0.9 + 16);
+  });
+
+  it('a disc test that is a disc, not a box', () => {
+    const d = { x: 0, y: 0, r: 10 };
+    expect(rectHitsDisc({ x: 0, top: -2, w: 4, h: 4 }, d)).toBe(true);
+    // The box's corner region near (10, 10) is outside the circle.
+    expect(rectHitsDisc({ x: 11, top: 8, w: 4, h: 4 }, d)).toBe(false);
+    expect(rectHitsDisc({ x: 30, top: 0, w: 4, h: 4 }, d)).toBe(false);
+  });
+});
+
+describe('a name with its plain description under it', () => {
+  it('is one line box tall without a gloss', () => {
+    expect(labelBlockHeight(15, 0)).toBe(labelHeight(15));
+    expect(labelBlockHeight(9)).toBe(labelHeight(9));
+  });
+
+  it('stacks the gloss line box under the name line box', () => {
+    expect(labelBlockHeight(16, 12)).toBe(labelHeight(16) + labelHeight(12));
+    expect(labelBlockHeight(15, 11)).toBe(labelHeight(15) + labelHeight(11));
+  });
+});
+
+describe('does a tour card already hold the subject\'s plain description (whole review I1)', () => {
+  const g = 'a virus that weakens the body\'s defences';
+  it('in any of its lines, its small line or its micro line, whatever the first letter\'s case', () => {
+    expect(captionHasGloss({ lines: ['x'], micro: 'HIV/AIDS: a virus that weakens the body\'s defences.' }, g)).toBe(true);
+    expect(captionHasGloss({ lines: ['x'], data: 'A virus that weakens the body\'s defences.' }, g)).toBe(true);
+    expect(captionHasGloss({ lines: ['x', `It is ${g}.`] }, g)).toBe(true);
+  });
+  it('not when no line has it, nor with no card or no description', () => {
+    expect(captionHasGloss({ lines: ['Rheumatic heart disease never surged at all.'], data: 'Its best year: 3 papers.' }, g)).toBe(false);
+    expect(captionHasGloss(null, g)).toBe(false);
+    expect(captionHasGloss({ lines: ['x'] }, '')).toBe(false);
   });
 });

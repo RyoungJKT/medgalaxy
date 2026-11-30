@@ -61,7 +61,7 @@ describe('audio engine: gain math (mix discipline, DIRECTION section 5)', () => 
 
 describe('audio engine: name registry vs every call site in the app', () => {
   // Matches both the direct guard-call pattern (window.__mgAudio?.play?.('name', ...))
-  // used by TimeRail/TimeMachine/SupernovaReveal/GalaxyRoulette, and OvertureSequence's
+  // used by TimeRail/TimeMachine/SupernovaReveal, and OvertureSequence's
   // local playSound('name') wrapper around that same guard-call.
   const CALL_RE = /(?:__mgAudio\?\.play\?\.|playSound)\(\s*['"]([\w-]+)['"]/g;
 

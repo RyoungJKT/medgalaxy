@@ -2,6 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- A returning visitor (film seen in this browser, no film=1) goes
+         straight to home, so the loading shell is hidden before first paint.
+         The key matches FILM_SEEN_KEY in src/utils/filmSeen.js. -->
+    <script>try{if(localStorage.getItem('medgalaxy.opening.seen')==='1'&&!/[?&]film=1(&|$)/.test(location.search))document.documentElement.classList.add('mg-returning')}catch(e){}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <title>MedGalaxy — Interactive 3D Disease Research Visualization by Russell James Young</title>
     <meta name="description" content="MedGalaxy is an interactive 3D visualization of global disease research. A cinematic opening reveals which diseases are overlooked relative to their toll, and a Time Machine lets you scrub 35 years of the same data year by year. 153 diseases mapped by publication volume, mortality, and funding gaps. A data science project by Russell J. Young, British School Jakarta." />
@@ -67,11 +71,15 @@
          pre-React shell. media="print" keeps it out of the render-blocking
          set; the onload swap applies it once it lands. display=swap (and the
          monospace fallback in the font-family stack) means the shell paints
-         instantly in fallback monospace and swaps in place, no invisible text. -->
+         instantly in fallback monospace and swaps in place, no invisible text.
+         IBM Plex Sans is for the words on the card beside a selected disease,
+         in the side panel and in the box that follows the pointer
+         (src/utils/type.js); the browser fetches its file only where one of
+         those can show. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet" /></noscript>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body, #root {
@@ -108,6 +116,7 @@
         font-size: 11px; color: #64748b; letter-spacing: 0.04em;
         animation: mgPreshellPulse 2s ease-in-out infinite;
       }
+      .mg-returning .mg-preshell { display: none; }
       @keyframes mgPreshellPulse {
         0%, 100% { opacity: 1; }
         50% { opacity: 0.4; }

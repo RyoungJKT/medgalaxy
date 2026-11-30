@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import useStore from '../../store';
+import { useMinute } from '../../minuteStore';
 
 const TICKS = 3; // one per upcoming beat (attention, morph, release)
 const IN_DELAY = 500;  // visible from 0.5 s of the assembly (DIRECTION beat 0)
@@ -7,8 +8,10 @@ const IN_MS = 240;
 const OUT_MS = 400;
 
 // Quiet bottom-right skip control for the whole opening: the film first
-// ("skip intro", ticks filling as each beat completes), then the narrated
-// Time Machine tour that follows it ("skip tour"). The film's ticks read off
+// ("skip intro", ticks filling as each beat completes), then a narrated
+// Time Machine tour whenever a visitor starts one ("skip tour"), and the
+// cinematic stories ("skip story", which stops it; the opening story, kind
+// 'intro', says "skip intro", with no ticks). The film's ticks read off
 // overtureBeat: completedBeats = overtureBeat - 1 (clamped to 0) is how many
 // of the three upcoming beats have finished. The tour press asks the store
 // for the same exit choreography an untouched tour earns, fast-forwarded.
@@ -18,11 +21,20 @@ const OUT_MS = 400;
 export default function SkipPill() {
   const overtureActive = useStore((s) => s.overtureActive ?? false);
   const overtureBeat = useStore((s) => s.overtureBeat ?? 0);
+  const filmStarted = useStore((s) => s.filmStarted ?? false);
   const skipOverture = useStore((s) => s.skipOverture);
   const tmPhase = useStore((s) => s.tmPhase);
   const requestTmTourSkip = useStore((s) => s.requestTmTourSkip);
+  const minuteActive = useMinute((s) => s.active);
+  const minuteKind = useMinute((s) => s.kind);
+  // The story's kind, kept through the way out (the store clears it at the
+  // stop), so the words do not change while the button fades.
+  const kindRef = useRef(null);
+  if (minuteActive) kindRef.current = minuteKind;
 
-  const mode = overtureActive ? 'film' : tmPhase === 'tour' ? 'tour' : null;
+  // overtureActive is true from the start of the fly-in, which plays behind
+  // the title before the click; "skip intro" waits for the film itself.
+  const mode = overtureActive && filmStarted ? 'film' : tmPhase === 'tour' ? 'tour' : minuteActive ? 'minute' : null;
 
   // `shown` is the mode the button renders as, and it lags `mode` on the way
   // out: when the phase ends, the same DOM node stays mounted for OUT_MS in
@@ -64,6 +76,8 @@ export default function SkipPill() {
       if (typeof skipOverture === 'function') skipOverture();
     } else if (mode === 'tour') {
       if (typeof requestTmTourSkip === 'function') requestTmTourSkip();
+    } else if (mode === 'minute') {
+      useMinute.getState().stop();
     }
   };
 
@@ -82,7 +96,7 @@ export default function SkipPill() {
         transition: `opacity ${leaving ? OUT_MS : IN_MS}ms ease`,
       }}
     >
-      <span>{shown === 'film' ? 'skip intro' : 'skip tour'}</span>
+      <span>{shown === 'film' ? 'skip intro' : shown === 'minute' ? (kindRef.current === 'intro' ? 'skip intro' : 'skip story') : 'skip tour'}</span>
       {shown === 'film' && (
         <span style={{ display: 'flex', gap: 3 }}>
           {Array.from({ length: TICKS }).map((_, i) => (

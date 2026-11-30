@@ -4,9 +4,9 @@
 // Two components, both runtime-derived from data/diseases.json, never hand-picked:
 //
 //   1. Neglect intensity — deaths per paper (mortality / papers), normalized to
-//      the worst case. This is what makes sepsis the hero: 11,000,000 deaths
-//      against 248,989 papers is the highest toll-per-unit-of-attention in the
-//      file, so sepsis alone reaches 1.0 and the white-hot core.
+//      the worst case. This is what makes sepsis the hero: its deaths against
+//      its papers are the highest toll-per-unit-of-attention in the file, so
+//      sepsis alone reaches 1.0 and the white-hot core.
 //   2. Structural divergence — how far a disease's mortality rank outruns its
 //      papers rank, (paperRank - mortRank) / n, normalized so the biggest
 //      diverger reads 1. This is the direction doc's "mortality rank far exceeds

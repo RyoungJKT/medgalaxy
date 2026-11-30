@@ -10,9 +10,11 @@
 //   caption   r6fix-caption-leg  the 1996 card is gone by the 1996-2019 leg
 //   assembly  r6fix-assembly-16  beat 0 luminance at the four boarded marks
 //   ghosts    r6fix-ghosts-wide  shell legibility at the 1990-1996 overview
-//   mobile    r6fix-mobile-pulse the ending's affordance is visible on a phone
+//   mobile    r6fix-mobile-pulse RETIRED: the top bar has no Time Machine
+//                                button, so the ending has no cue pointing at one
 //   micro     mover micro-label suppression on the captioned node
-//   chiptap   r7-chip-tap        (round-6 gate, major) a REAL tap on the mobile
+//   chiptap   r7-chip-tap        RETIRED with the same button (no ending chip).
+//                                What it used to check: a REAL tap on the mobile
 //                                ending chip during the exit's un-landed window
 //                                opens the Time Machine instead of being eaten
 //                                by the any-input fast-forward. Always runs
@@ -35,9 +37,11 @@
 // the viewer is actually looking at rather than a layout number.
 import puppeteer from 'puppeteer-core';
 import { writeFileSync, mkdirSync } from 'node:fs';
+import { withFilm } from './lib/opening-film.mjs';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const URL = 'http://localhost:5280';
+// The film: behind ?opening=film since the opening story became the default.
+const URL = withFilm(process.env.MG_URL || 'http://localhost:5280');
 const OUT = 'docs/verify';
 const argv = process.argv.slice(2);
 const mobile = argv.includes('--mobile');
@@ -78,9 +82,17 @@ const SILHOUETTES = `((subject) => {
   };
 })`;
 
-async function open(page) {
-  await page.goto(URL, { waitUntil: 'networkidle2' });
+// Every page shares the browser's storage, so once a tour task has finished
+// the film the next load is a returning visitor and opens at home; the tour
+// tasks do not mind. `fresh` loads with ?film=1&hold=1 instead: the opening
+// plays again, the fly-in waits for __assembly.seek instead of starting by
+// itself, and the title is left alone (a click on it would land the fly-in).
+async function open(page, { fresh = false } = {}) {
+  const u = new globalThis.URL(URL);
+  if (fresh) { u.searchParams.set('film', '1'); u.searchParams.set('hold', '1'); }
+  await page.goto(u.href, { waitUntil: 'networkidle2' });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
+  if (fresh) return;
   await page.evaluate(() => {
     const el = document.querySelector('[style*="z-index: 200"], [style*="zIndex: 200"]');
     if (el) el.click(); else window._store.getState().setIntroStarted();
@@ -277,8 +289,18 @@ if (want('ghosts')) {
 if (want('assembly')) {
   console.log('\nr6fix-assembly-16: beat 0 luminance at the four boarded marks');
   const page = await makePage(browser);
-  await open(page);
+  await open(page, { fresh: true });
   await page.waitForFunction('window.__assembly !== undefined', { timeout: 20000 });
+  // The title now sits over the fly-in. These marks are about the fly-in's own
+  // light, as they were when the title was gone before it began, so the title
+  // is hidden for the reading (its scrim and words would move the frame mean),
+  // and so is the skip pill, whatever it does (it now waits for filmStarted, so
+  // a held fly-in has none; earlier it was in this frame).
+  await page.evaluate(() => {
+    for (const sel of ['[data-title-root]', '[data-mg-skip]']) {
+      for (const el of document.querySelectorAll(sel)) el.style.visibility = 'hidden';
+    }
+  });
   const marks = [0.0, 1.6, 3.2, 5.0];
   const lum = [];
   for (const t of marks) {
@@ -365,8 +387,14 @@ if (want('assembly')) {
   // round 6's own margin style (a hair below the reading, not the old
   // reference); `peak` is left exactly as round 6 set it, since the stage and
   // the stars do not touch the comets it measures.
+  // Stage 3: lit>12 re-based from 0.52 to 0.29, a hair under the 0.300 to
+  // 0.305 the fly-in alone reads. The old 0.52 counted the skip pill's pixels
+  // (about 0.25 percent of the frame), which sat in the bottom right of this
+  // frame until the pill began waiting for filmStarted. Proof both ways (pill
+  // hidden in the old tree 0.305, filmStarted set in the new tree 0.558) is in
+  // the stage 3 ledger, "Diagnosis of r6fix-assembly-16". Mean and peak stay.
   check('r6fix-assembly-16: the 1.6 s frame reads brighter than round 5',
-    at16.mean >= 4.5 && at16.peak >= 154 && at16.brightPct >= 0.52,
+    at16.mean >= 4.5 && at16.peak >= 154 && at16.brightPct >= 0.29,
     `mean ${at16.mean}/255 (was 0.227), comet peak ${at16.peak} (was 147), lit>12 ${at16.brightPct}%`);
   check('r6fix-assembly-16: brightness still climbs to the landing',
     lum[3].mean > lum[1].mean, lum.map((l) => `${l.t}:${l.mean}`).join(' '));
@@ -374,7 +402,9 @@ if (want('assembly')) {
 }
 
 // ── r6fix-mobile-pulse ──────────────────────────────────────────────────────
-if (want('mobile')) {
+const RETIRED = 'retired: the top bar has no Time Machine button, so the ending shows no cue or chip';
+if (want('mobile')) console.log(`\nr6fix-mobile-pulse: ${RETIRED}`);
+if (false) {
   console.log('\nr6fix-mobile-pulse: the ending affordance on a phone');
   const page = await makePage(browser);
   await open(page);
@@ -421,7 +451,8 @@ if (want('mobile')) {
 // reproduce it. Always runs on a mobile viewport regardless of --mobile: the
 // defect and the fix are both mobile-only (the desktop header button is never
 // conditionally mounted, so it never had a dead zone).
-if (want('chiptap')) {
+if (want('chiptap')) console.log(`\nr7-chip-tap: ${RETIRED}`);
+if (false) {
   console.log("\nr7-chip-tap: a real tap on the mobile ending chip during the exit's un-landed window");
   for (const off of [2.0, 2.3, 3.2]) {
     const page = await browser.newPage();

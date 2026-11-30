@@ -1,5 +1,5 @@
 // ─── Runtime-derived caption formatting ──────────────────────────────────────
-// Every numeral shown in story/spotlight/roulette captions is derived from
+// Every numeral shown in story/spotlight captions is derived from
 // live disease data through these helpers, so a weekly PubMed refresh can
 // never leave a stale number baked into a caption string.
 
@@ -37,7 +37,7 @@ export function deathsPerPaper(d) {
 }
 
 // One rounding rule for papers per death and deaths per paper, everywhere a
-// ratio is printed (sidebar, spotlight, roulette, stories). Spotlight used to
+// ratio is printed (sidebar, spotlight, stories). Spotlight used to
 // say "7 papers per death" for a row the sidebar printed as 6.6.
 export function ratioStr(val) {
   if (val == null || !Number.isFinite(val)) return 'N/A';

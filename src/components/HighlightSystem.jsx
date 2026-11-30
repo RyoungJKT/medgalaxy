@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import useStore from '../store';
@@ -7,6 +7,8 @@ import { neglectColor, nR, matchesSearch } from '../utils/helpers';
 import { sceneRefs } from '../sceneRefs';
 import { TIER } from '../utils/tiers';
 import { igniteWeights } from '../utils/igniteWeights';
+import { igniteColor, flashColor, storyRestore } from '../utils/igniteColor';
+import { GROUP, ringGroup } from '../utils/lookState';
 
 const _color = new THREE.Color();
 const _graphite = new THREE.Color();
@@ -16,27 +18,16 @@ const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 
 // LOW tier (phones) renders nodes with MeshPhongMaterial, not the plasma/pulse
-// shaders — there is no per-instance emissive channel, so the overture's
-// beat 2 desat/ignite grade (plasma.frag.glsl section 8) does nothing there
-// today. The flat approximation below mirrors that shader math one step
-// simpler (instanceColor is one flat color per node, not the shader's radial
-// rim-to-core ramp): every node drains toward graphite by fx.desat, then
-// nodes with a nonzero ignite weight lerp further toward the same ember-red
-// DIRECTION uses elsewhere (TimeRail's EMBER, the shockwave ring), weighted
-// by fx.ignite * aIgnite[i].
-const EMBER_RED = '#ff4d1a';
-const _ember = new THREE.Color(EMBER_RED);
-// The hero's black-body signature, the same white-hot core the shader ramps to
-// (#fff3e0, DIRECTION section 1) and the same color the 2020 detonation flash
-// uses. On the shader path the core is reached only where temperature, i.e.
-// radial position TIMES the node's own ignite weight, approaches 1, which no
-// node but the 1.0-weight hero can do. This flat path has no radial term, so
-// the exclusivity is stated directly: only a weight of exactly 1.0 climbs past
-// ember, and it climbs on the shader's own temp^3 curve. Without it LOW tier's
-// thesis frame read as two similar red dots (review gate round 2, P1 #6).
-const WHITE_HOT = '#fff3e0';
-const _whiteHot = new THREE.Color(WHITE_HOT);
-const HERO_W = 0.999; // ignite weights are normalized: the hero alone hits 1.0
+// shaders, so the overture's desat/ignite grade (plasma.frag.glsl section 8)
+// is flattened onto instanceColor below: every node drains toward graphite by
+// fx.desat, then igniteColor (src/utils/igniteColor.js) ignites the hero alone
+// (weight >= HERO_W, the shaders' own rule) and carries the hold's pulse as
+// brightness, since phones have no bloom.
+// LOW tier, Mortality view: a sphere whose death figure is not a global
+// estimate is drawn at this fraction of its colour. The shader tiers dim it
+// in the shader instead (aDim, DiseaseNodes).
+const NOT_GLOBAL_LOW_DIM = 0.4;
+const maxChannel = (c) => (c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b));
 
 /**
  * Logic-only component that updates instanced mesh colors and edge
@@ -52,10 +43,9 @@ export default function HighlightSystem() {
   const connFocusIdx = useStore(s => s.connFocusIdx);
   const activeMode = useStore(s => s.activeMode);
   const sizeMode = useStore(s => s.sizeMode);
-  const roulettePhase = useStore(s => s.roulettePhase);
-  const rouletteWinner = useStore(s => s.rouletteWinner);
-  const rouletteEligible = useStore(s => s.rouletteEligible);
-  const rouletteRingNodes = useStore(s => s.rouletteRingNodes);
+  const storyView = useStore(s => s.storyView);
+  const tmPhase = useStore(s => s.tmPhase);
+  const shaderMode = useStore(s => s.shaderMode);
   const supernovaPhase = useStore(s => s.supernovaPhase);
   const supernovaTargetIdx = useStore(s => s.supernovaTargetIdx);
   const supernovaRevealedLinks = useStore(s => s.supernovaRevealedLinks);
@@ -68,12 +58,31 @@ export default function HighlightSystem() {
 
   // Ignite weights only matter on LOW tier (the only place this component
   // drives them), and only need recomputing when the disease list itself
-  // changes — same caching shape RouletteDust/SupernovaDust use for the same
+  // changes — same caching shape SupernovaDust uses for the same
   // function.
   const igniteArr = useMemo(
     () => (TIER === 'LOW' ? igniteWeights(diseases).ignite : null),
     [diseases]
   );
+
+  // The ring group of each disease, for the LOW-tier Mortality dim below.
+  const groups = useMemo(() => diseases.map(ringGroup), [diseases]);
+
+  // LOW tier: the colours the highlight pass last painted (linear), the base
+  // the story's per-frame flash and lit are applied over and what is put back
+  // when the story stops. null until the first paint; the category colours
+  // (catLinear) stand in for it until then.
+  const paintedRef = useRef(null);
+  const catLinear = useMemo(() => {
+    if (TIER !== 'LOW') return null;
+    const a = new Float32Array(diseases.length * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < diseases.length; i++) {
+      c.set(CC[diseases[i].category]);
+      a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b;
+    }
+    return a;
+  }, [diseases]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -112,13 +121,22 @@ export default function HighlightSystem() {
         ? new Set(supernovaRevealedLinks)
         : null;
 
-      const rouletteActive = roulettePhase !== 'idle';
-      const ringSet = rouletteActive ? new Set(rouletteRingNodes) : null;
+      // Each sphere's highlight factor, published for the rings and
+      // particles (sceneRefs.nodeDim, read through the node frame).
+      if (!sceneRefs.nodeDim || sceneRefs.nodeDim.length !== diseases.length) {
+        sceneRefs.nodeDim = new Float32Array(diseases.length).fill(1);
+      }
+      const nodeDim = sceneRefs.nodeDim;
+      // Sized by deaths: a story step's own sizing outranks the toggle, and
+      // with the Time Machine open the spheres are sized by that year's papers.
+      const lowDeaths = TIER === 'LOW' && tmPhase === 'idle' &&
+        (storyView ? storyView === 'deaths' : sizeMode === 'mortality');
 
       for (let i = 0; i < diseases.length; i++) {
         const d = diseases[i];
         const ppd = d.mortality > 0 ? d.papers / d.mortality : 0;
         _color.set(neg ? neglectColor(ppd) : CC[d.category]);
+        const before = maxChannel(_color);
 
         const catVis = activeCats.has(d.category);
         const searchMatch = matchesSearch(d, sq);
@@ -144,22 +162,6 @@ export default function HighlightSystem() {
             } else {
               _color.multiplyScalar(0.08);
             }
-          }
-        } else if (rouletteActive) {
-          // Roulette overrides all other highlight logic
-          if (!ringSet.has(i)) {
-            _color.multiplyScalar(0.02); // aggressively dim non-ring nodes
-            // Shrink non-ring nodes to near-invisible
-            iMesh.getMatrixAt(i, _m4);
-            _m4.decompose(_p, _q, _s);
-            _s.set(0.001, 0.001, 0.001);
-            _m4.compose(_p, _q, _s);
-            iMesh.setMatrixAt(i, _m4);
-          } else if (i === rouletteWinner && roulettePhase === 'reveal') {
-            _color.multiplyScalar(1.6); // strong hero brightness, category color preserved
-          } else {
-            // Ring non-winner: slightly dim to make winner stand out more
-            _color.multiplyScalar(0.55);
           }
         } else if (tmFocusIdx >= 0) {
           // Time Machine finale: one disease keeps its full color and the other
@@ -193,23 +195,15 @@ export default function HighlightSystem() {
           _color.multiplyScalar(0.15);
         }
 
+        const after = maxChannel(_color);
+        const k = before > 0 ? after / before : 1;
+        nodeDim[i] = k < 0 ? 0 : k > 1 ? 1 : k;
+        if (lowDeaths && groups[i] === GROUP.NOT_GLOBAL) _color.multiplyScalar(NOT_GLOBAL_LOW_DIM);
+
         iMesh.setColorAt(i, _color);
 
         // Shrink filtered-out nodes to near-invisible size
-        // (roulette non-ring shrinking handled above in the roulette block)
-        if (rouletteActive && ringSet.has(i)) {
-          // Ensure ring nodes have proper scale (restore if previously shrunk)
-          iMesh.getMatrixAt(i, _m4);
-          _m4.decompose(_p, _q, _s);
-          const r = nR(d.papers);
-          if (_s.x < 0.01) {
-            _s.set(r, r, r);
-            _m4.compose(_p, _q, _s);
-            iMesh.setMatrixAt(i, _m4);
-          }
-        } else if (rouletteActive) {
-          // Non-ring nodes already shrunk above — skip normal size logic
-        } else if (!neg && !catVis) {
+        if (!neg && !catVis) {
           iMesh.getMatrixAt(i, _m4);
           _m4.decompose(_p, _q, _s);
           _s.set(0.001, 0.001, 0.001);
@@ -230,6 +224,11 @@ export default function HighlightSystem() {
 
       iMesh.instanceColor.needsUpdate = true;
       iMesh.instanceMatrix.needsUpdate = true;
+      if (TIER === 'LOW') {
+        const a = iMesh.instanceColor.array;
+        if (!paintedRef.current || paintedRef.current.length !== a.length) paintedRef.current = new Float32Array(a.length);
+        paintedRef.current.set(a);
+      }
 
       // ── Edge highlighting (ribbon geometry) ──
       if (edgeMeta && displayEdges) {
@@ -253,8 +252,6 @@ export default function HighlightSystem() {
             } else {
               v = 0; // hide edges during prefocus/charge/burst
             }
-          } else if (rouletteActive) {
-            v = 0; // Hide all edges during roulette
           } else if (connMode && connFocusIdx >= 0 && sv && tv) {
             // Hub focused — only show edges connected to the focused node
             const isFocused = e.si === connFocusIdx || e.ti === connFocusIdx;
@@ -289,10 +286,11 @@ export default function HighlightSystem() {
     connFocusIdx,
     activeMode,
     sizeMode,
-    roulettePhase,
-    rouletteWinner,
-    rouletteEligible,
-    rouletteRingNodes,
+    storyView,
+    tmPhase,
+    // A switch between Plasma and Pulse remounts the sphere mesh in its full
+    // category colours; repaint so the spheres and sceneRefs.nodeDim agree.
+    shaderMode,
     supernovaPhase,
     supernovaTargetIdx,
     supernovaRevealedLinks,
@@ -305,45 +303,75 @@ export default function HighlightSystem() {
     // firing is what restores every node's real color after the LOW-tier
     // ignite pass below has been overwriting instanceColor every frame.
     overtureActive,
+    groups,
   ]);
 
   // ── LOW tier only: beat 2's desat/ignite grade, driven onto instanceColor
   // every frame while the film owns it. HIGH/MEDIUM get this from the plasma/
   // pulse shader uniforms in DiseaseNodes instead (uniforms per fragment);
-  // this is the same two-stage blend (desat toward graphite, then ignite
-  // toward ember-red) flattened to one color per instance. Follows the write
+  // this is the same two-stage blend (desat toward graphite, then the hero
+  // alone ignites) flattened to one color per instance. Follows the write
   // pattern of the main effect above (:142 in the pre-Task-17 file):
   // iMesh.setColorAt(i, _color) then a single instanceColor.needsUpdate flip.
+  const storyWasOn = useRef(false);
   useFrame(() => {
-    if (!overtureActive || TIER !== 'LOW') return;
+    if (TIER !== 'LOW') return;
     const iMesh = sceneRefs.instancedMesh;
     if (!iMesh || !iMesh.instanceColor || !igniteArr) return;
     const fx = sceneRefs.fx;
     const desat = fx.desat || 0;
     const ignite = fx.ignite || 0;
-    for (let i = 0; i < diseases.length; i++) {
-      const d = diseases[i];
-      _color.set(CC[d.category]);
-      if (desat > 0.001) {
-        const lum = _color.r * 0.299 + _color.g * 0.587 + _color.b * 0.114;
-        _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
-        _color.lerp(_graphite, Math.min(1, desat * 0.85));
-      }
-      const ig = ignite * igniteArr[i];
-      if (ig > 0.001) {
-        _color.lerp(_ember, Math.min(1, ig));
-        // temp^3, the shader's own white-hot mix (plasma.frag section 8), with
-        // core = 1 because a flat instance color has no rim-to-core ramp to
-        // ride. Everything under weight 1.0 stays ember-red at every ignite
-        // amount, so the phone frame has exactly one white node.
-        if (igniteArr[i] >= HERO_W) {
-          const t = Math.min(1, ig);
-          _color.lerp(_whiteHot, t * t * t);
+    const pulse = fx.pulse ?? 0;
+    if (overtureActive) {
+      for (let i = 0; i < diseases.length; i++) {
+        const d = diseases[i];
+        _color.set(CC[d.category]);
+        if (desat > 0.001) {
+          const lum = _color.r * 0.299 + _color.g * 0.587 + _color.b * 0.114;
+          _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
+          _color.lerp(_graphite, Math.min(1, desat * 0.85));
         }
+        // Only the hero changes with ignite; every other node keeps its colour.
+        igniteColor(_color, igniteArr[i], ignite, pulse, _color);
+        iMesh.setColorAt(i, _color);
       }
-      iMesh.setColorAt(i, _color);
+      iMesh.instanceColor.needsUpdate = true;
+      return;
     }
-    iMesh.instanceColor.needsUpdate = true;
+    // The self-playing story (sceneRefs.story): the shaders' two rules on the
+    // flat instance colour, over what the highlight pass painted. The same
+    // drain toward graphite, then ig = max(hero * ignite, lit) at the resting
+    // level (the pulse is the film hero's alone), then the flash toward ember
+    // red at 0.84. When the story stops the painted colours go back, once.
+    const story = sceneRefs.story;
+    const arr = iMesh.instanceColor.array;
+    const painted = paintedRef.current;
+    const base = painted && painted.length === arr.length ? painted
+      : catLinear && catLinear.length === arr.length ? catLinear : null;
+    if (story.on) {
+      const lit = story.lit, flash = story.flash;
+      for (let i = 0; i < diseases.length; i++) {
+        if (base) _color.setRGB(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]);
+        else _color.set(CC[diseases[i].category]);
+        if (desat > 0.001) {
+          const lum = _color.r * 0.299 + _color.g * 0.587 + _color.b * 0.114;
+          _graphite.setRGB(lum * 0.72, lum * 0.78, lum * 0.92);
+          _color.lerp(_graphite, Math.min(1, desat * 0.85));
+        }
+        igniteColor(_color, igniteArr[i], ignite, pulse, _color, lit[i] || 0);
+        flashColor(_color, flash[i] || 0, _color);
+        iMesh.setColorAt(i, _color);
+      }
+      iMesh.instanceColor.needsUpdate = true;
+      storyWasOn.current = true;
+    } else if (storyWasOn.current) {
+      storyWasOn.current = false;
+      // The painted snapshot, or the category colours when the highlight pass
+      // has not painted yet (it bailed before the mesh existed): never left
+      // flashed, lit or drained until the next highlight change.
+      storyRestore(arr, painted, catLinear);
+      iMesh.instanceColor.needsUpdate = true;
+    }
   });
 
   return null;

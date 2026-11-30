@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "verify": "node tools/verify.mjs"
+    "verify": "node tools/verify.mjs",
+    "perf": "node tools/perf-standin.mjs",
+    "gate": "node tools/gate.mjs",
+    "m1": "node tools/m1-kit.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^9.122.0",

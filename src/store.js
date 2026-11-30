@@ -2,12 +2,16 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import diseasesData from '../data/diseases.json';
 import connectionsData from '../data/connections.json';
-import { processData, nR, isMob, matchesSearch } from './utils/helpers';
+import { processData, nR, isMob } from './utils/helpers';
 import { computeLayouts } from './utils/layout';
 import { CATS } from './utils/constants';
 import { sceneRefs } from './sceneRefs';
 import { TM_EXIT } from './utils/motion';
 import { groundFor } from './utils/stage';
+import { FLAGS } from './utils/urlFlags';
+import { selectionDistance } from './utils/framing';
+import { PLAY_FILM, writeFilmSeen } from './utils/filmSeen';
+import { sheetAtLoad } from './utils/opening';
 
 const TM_EXIT_TOTAL = TM_EXIT.total;
 
@@ -17,6 +21,76 @@ const { diseases, layoutEdges, displayEdges, neighbors, connCounts, idMap } = pr
 
 const { catPos, netPos, rawMax } = computeLayouts(diseases, layoutEdges);
 const curPos = catPos.map(p => [...p]); // mutable copy
+
+// ─── The opening ─────────────────────────────────────────────────────────────
+// A skip request inside the first SKIP_GRACE_MS of the film is ignored, so the
+// title click itself (and a double click on it) cannot skip what it starts.
+export const SKIP_GRACE_MS = 600;
+
+// A press at most this long before startFilm() is the one that started it.
+const PRESS_WINDOW_MS = 1000;
+
+// "One minute" (src/components/MinuteStory.jsx) plays over the whole scene.
+// Anything else that takes the scene, the camera or the story row ends it
+// first, so that the row's visibility it put aside is back before that
+// experience reads or snapshots it. The engine registers the hook.
+// `why` 'view': a view mode, which leaves the camera where it is.
+function endMinute(why) {
+  if (sceneRefs.minuteEnd) sceneRefs.minuteEnd(why);
+}
+
+// A story (src/components/StoryEngine.jsx) playing or in its 2.8 s leave
+// window ends at once when something else takes the scene, the camera or the
+// caption: its timers stop, its caption and selection clear and the row is
+// handed back before the newcomer snapshots it. Returns whether one was
+// playing or leaving. The engine registers the hook; without it (a test with
+// the store alone) the store does its own half.
+function endStory(get, set, opts) {
+  if (sceneRefs.storyEnd) return sceneRefs.storyEnd(opts);
+  const s = get();
+  if (!s.storyActive) return false;
+  set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0, storyView: null, storyVisible: true });
+  return true;
+}
+
+// The fly-in landed: what skipIntro() writes.
+const INTRO_DONE = { introStarted: true, introPhase: 5, introProgress: 1 };
+
+// The film handed over: the grade back at rest (no suppression, no burn, the
+// standing ember scar on the overlooked decile), the drift back to CameraRig's
+// resting rule, and the store fields finishOverture() leaves. Shared by
+// finishOverture() and by a returning visitor's first state, so the two
+// cannot drift apart.
+function settleFilm() {
+  sceneRefs.fx.morphOverride = null;
+  sceneRefs.fx.ignite = 0;
+  sceneRefs.fx.desat = 0;
+  sceneRefs.fx.ground = groundFor(false, 0);
+  sceneRefs.fx.ember = 1;
+  sceneRefs.fx.glowSuppress = 0;
+  sceneRefs.fx.pulse = 0;
+  sceneRefs.handover.speed = null;
+  return {
+    overtureActive: false,
+    overtureBeat: 3,
+    overtureCaption: null,
+    uiRevealed: true,
+    hintsShown: true,
+    overtureDone: true,
+    _overtureSkip: false,
+  };
+}
+
+// A returning visitor (the film seen in this browser, no ?film=1) starts at
+// home: the fly-in landed and the film already handed over.
+const RETURNING_STATE = PLAY_FILM ? null : { ...INTRO_DONE, ...settleFilm() };
+
+// A film visit (not reduced motion) opens under the film's sheet: until the
+// fly-in's first frame the scene would stand fully formed. Set here, before
+// anything mounts, so the sheet's first paint is already opaque.
+// The opening story opens under it with reduced motion too (sheetAtLoad).
+sceneRefs.filmDip.a = sheetAtLoad(PLAY_FILM, typeof window !== 'undefined' && !!window.matchMedia &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 const useStore = create(
@@ -44,6 +118,8 @@ const useStore = create(
 
     // ── Story ──
     storyActive: null,
+    storyView: null,   // null | 'papers' | 'deaths': the sizing the running story step shows
+    loadLevel: 0,      // the load governor's level, published by AdaptiveDpr
     storyStep: 0,
     storyCaption: '',
     storyProvenance: '',
@@ -69,14 +145,6 @@ const useStore = create(
     // ── Methodology panel (credibility layer) ──
     methodologyOpen: false,
 
-    // ── Galaxy Roulette (separate from activeMode to avoid conflicts) ──
-    roulettePhase: 'idle', // 'idle' | 'assembling' | 'spinup' | 'reveal'
-    rouletteWinner: null,
-    rouletteEligible: [],
-    rouletteRingNodes: [], // subset actually placed in orbital rings
-    rouletteCaption: '',
-    _rouletteSnapshot: null, // pre-roulette state for clean restore
-
     // ── Supernova Reveal ──
     supernovaPhase: 'idle', // 'idle' | 'prefocus' | 'charge' | 'burst' | 'linkwave' | 'settle' | 'complete'
     supernovaTargetIdx: -1,
@@ -89,7 +157,7 @@ const useStore = create(
     meshRef: null,
 
     // ── Intro ──
-    introStarted: false, // true after user clicks landing overlay
+    introStarted: false, // true once the fly-in has begun
     introPhase: 0,     // 0=dark, 1=hero, 2=constellation, 3=galaxy, 4=effects, 5=done
     introProgress: 0,  // continuous 0→1 for smooth interpolation
 
@@ -102,6 +170,14 @@ const useStore = create(
     hintsShown: false,
     hintsDismissed: new Set(),
     _overtureSkip: false,    // request flag; the FSM answers with the compressed morph
+    // The scene has drawn a steady run of frames (src/utils/sceneReady.js);
+    // on a first visit this is what starts the fly-in behind the title.
+    sceneReady: false,
+    // The visitor clicked the title; the film proper begins from here.
+    filmStarted: false,
+    filmStartedAt: 0,        // performance.now() of that click (its press)
+    filmStartedRanAt: 0,     // performance.now() when startFilm() ran
+    ...RETURNING_STATE,
 
     // ── Camera ──
     flyTarget: null,
@@ -110,9 +186,9 @@ const useStore = create(
     tmPhase: 'idle',  // 'idle' | 'tour' | 'scrub'
     tmCaption: null,  // overtureCaption shape plus one field: { lines: string[], data?: string, micro?: string }
     tmFocusIdx: -1,   // -1 = inactive; >=0 isolates one disease (the tour's flatline finale)
-    // Latched the first time a narrated tour is started, by anyone: the film's
-    // own auto-tour, the "Try the Time Machine" hint chip, or the header
-    // button. The header reads it to decide whether its next press owes the
+    // Latched the first time a narrated tour is started, by anyone: the "Try
+    // the Time Machine" hint chip or the header button (the film no longer
+    // starts a tour of its own). The header reads it to decide whether its next press owes the
     // viewer the decade story or just the scrubber (review gate F1c).
     tmTourSeen: false,
     _tmSnapshot: null, // pre-Time-Machine state for a clean restore
@@ -143,13 +219,17 @@ const useStore = create(
     tmIsoDim: 1, // 0.4 at the start of the release, 1 when it lands
 
     // ── Actions ──
-    selectDisease: (idx) => {
+    selectDisease: (idx, opts) => {
       const { diseases: ds, catPos: cp2 } = get();
       if (idx == null || idx < 0 || idx >= ds.length) return;
+      endMinute();
+      // A pick during a story (the header search, the sidebar) ends it first;
+      // the story's own selection of its subject passes keepStory.
+      if (!(opts && opts.keepStory)) endStory(get, set);
       const pos = cp2[idx];
-      // Consistent zoom: camera stops at nodeRadius * multiplier from center
-      const nodeRadius = nR(ds[idx].papers);
-      const zoomDist = nodeRadius * (isMob() ? 12.0 : 5.0);
+      // The sphere as drawn in this view, and its papers ring when drawn,
+      // both in frame (src/utils/framing.js).
+      const zoomDist = selectionDistance(idx, ds[idx], isMob());
       set({
         selectedNode: { index: idx, disease: ds[idx] },
         flyTarget: { position: [pos[0], pos[1], pos[2]], radius: zoomDist },
@@ -193,6 +273,7 @@ const useStore = create(
     setActiveMode: (mode) => {
       const s = get();
       if (s.tmPhase !== 'idle') s.stopTimeMachine();
+      if (mode) { endMinute('view'); endStory(get, set, { flyHome: true }); }
       set({ activeMode: mode });
     },
     setNeglectMode: (v) => set({ neglectMode: v }),
@@ -200,18 +281,51 @@ const useStore = create(
     setStoryCaption: (v) => set({ storyCaption: v }),
     setStoryProvenance: (v) => set({ storyProvenance: v }),
     setConnFocusIdx: (v) => set({ connFocusIdx: v }),
-    setSpotlightActive: (v) => set({ spotlightActive: v }),
+    setSpotlightActive: (v) => {
+      if (v) { endMinute(); endStory(get, set, { flyHome: true }); }
+      set({ spotlightActive: v });
+    },
     setSpotlightCaption: (v) => set({ spotlightCaption: v }),
     setMethodologyOpen: (v) => set({ methodologyOpen: v }),
     setMeshRef: (ref) => set({ meshRef: ref }),
     setFlyTarget: (v) => set({ flyTarget: v }),
     setCurPos: (v) => set({ curPos: v }),
-    setStoryActive: (v) => set({ storyActive: v }),
+    setStoryActive: (v) => { if (v) endMinute(); set({ storyActive: v }); },
+    setStoryView: (v) => set({ storyView: v }),
+    setLoadLevel: (n) => set({ loadLevel: n }),
     setStoryStep: (v) => set({ storyStep: v }),
     setIntroStarted: () => set({ introStarted: true }),
     setIntroPhase: (v) => set({ introPhase: v }),
     setIntroProgress: (v) => set({ introProgress: v }),
-    skipIntro: () => set({ introStarted: true, introPhase: 5, introProgress: 1 }),
+    skipIntro: () => set({ ...INTRO_DONE }),
+
+    // Once only. On a first visit (and unless ?hold=1) it also begins the
+    // fly-in, which then plays behind the title until the click.
+    markSceneReady: () => {
+      const s = get();
+      if (s.sceneReady) return;
+      const patch = { sceneReady: true };
+      if (PLAY_FILM && !FLAGS.hold && !s.introStarted) patch.introStarted = true;
+      set(patch);
+    },
+
+    // The title click. Lands a fly-in still in progress, then starts the film
+    // clock the skip grace is measured from.
+    startFilm: () => {
+      const s = get();
+      if (s.filmStarted || s.overtureDone) return;
+      // One write: a subscriber to introPhase (CameraRig's fly-in landing)
+      // sees filmStarted on the same notification, so a click that cuts the
+      // fly-in short never gets the landing tween; the film takes the camera
+      // from where it is.
+      // From the press that started it (a click lands on release, a human
+      // press is about 100 ms), when that press is recent.
+      const now = performance.now();
+      const press = sceneRefs.pressAt;
+      const at = press > 0 && now - press >= 0 && now - press < PRESS_WINDOW_MS ? press : now;
+      const patch = { filmStarted: true, filmStartedAt: at, filmStartedRanAt: now };
+      set(s.introPhase < 5 ? { ...INTRO_DONE, ...patch } : patch);
+    },
 
     setOvertureBeat: (v) => set({ overtureBeat: v }),
     setOvertureCaption: (v) => set({ overtureCaption: v }),
@@ -226,12 +340,11 @@ const useStore = create(
     },
 
     // Opens the film. Tears down anything that could write the scene while it
-    // plays, in the same shape startRoulette uses for its own takeover.
+    // plays.
     startOverture: () => {
       const s = get();
       if (s.overtureDone || s.overtureActive) return;
       if (s.tmPhase !== 'idle') s.stopTimeMachine();
-      if (s.roulettePhase !== 'idle') s.stopRoulette();
       set({
         overtureActive: true,
         overtureBeat: 0,
@@ -243,7 +356,7 @@ const useStore = create(
         spotlightCaption: '',
         selectedNode: null,
       });
-      if (s.storyActive) set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
+      endStory(get, set);
     },
 
     // A request, not a teardown: the FSM reads this and plays the compressed
@@ -251,78 +364,25 @@ const useStore = create(
     skipOverture: () => {
       const s = get();
       if (!s.overtureActive || s._overtureSkip) return;
+      // The grace runs from when the film actually started, not from its
+      // press: a press held on the title is not part of the film.
+      if (!s.filmStarted || performance.now() - s.filmStartedRanAt < SKIP_GRACE_MS) return;
       set({ _overtureSkip: true });
     },
 
+    // Callable directly at any time (tools do). Records the film as seen, so
+    // the next load in this browser goes straight to home.
     finishOverture: () => {
-      // Hand the grade back to its resting state: no suppression, no burn, and
-      // the standing ember scar left on the overlooked decile.
-      sceneRefs.fx.morphOverride = null;
-      sceneRefs.fx.ignite = 0;
-      sceneRefs.fx.desat = 0;
-      sceneRefs.fx.ground = groundFor(false, 0);
-      sceneRefs.fx.ember = 1;
-      sceneRefs.fx.glowSuppress = 0;
-      sceneRefs.fx.igniteContrast = 1;
-      // Hand the drift back to CameraRig's resting rule, still turning.
-      sceneRefs.handover.speed = null;
-      set({
-        overtureActive: false,
-        overtureBeat: 3,
-        overtureCaption: null,
-        uiRevealed: true,
-        hintsShown: true,
-        overtureDone: true,
-        _overtureSkip: false,
-      });
+      writeFilmSeen();
+      set(settleFilm());
     },
 
-    setRoulettePhase: (v) => set({ roulettePhase: v }),
-    setRouletteWinner: (v) => set({ rouletteWinner: v }),
-    setRouletteCaption: (v) => set({ rouletteCaption: v }),
-
-    startRoulette: () => {
-      const s0 = get();
-      if (s0.overtureActive) return;
-      if (s0.tmPhase !== 'idle') s0.stopTimeMachine();
-      const { diseases: ds, activeCats, searchQuery, spotlightActive, storyActive,
-              storyVisible, selectedNode } = get();
-      const sq = searchQuery.toLowerCase();
-      const eligible = [];
-      for (let i = 0; i < ds.length; i++) {
-        if (!activeCats.has(ds[i].category)) continue;
-        if (!matchesSearch(ds[i], sq)) continue;
-        eligible.push(i);
-      }
-      if (eligible.length < 6) return;
-      // Snapshot pre-roulette state for restore
-      const snapshot = { spotlightActive, storyActive, storyVisible, selectedNode };
-      set({
-        roulettePhase: 'assembling',
-        rouletteWinner: null,
-        rouletteEligible: eligible,
-        rouletteCaption: '',
-        _rouletteSnapshot: snapshot,
-        spotlightActive: false,
-        spotlightCaption: '',
-        storyVisible: false,
-      });
-      if (storyActive) {
-        set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
-      }
-    },
-
-    stopRoulette: () => {
-      const snapshot = get()._rouletteSnapshot;
-      set({
-        roulettePhase: 'idle',
-        rouletteWinner: null,
-        rouletteEligible: [],
-        rouletteRingNodes: [],
-        rouletteCaption: '',
-        _rouletteSnapshot: null,
-        storyVisible: snapshot ? snapshot.storyVisible : true,
-      });
+    // The opening story's hand over (src/utils/opening.js): the film's own
+    // settle, so nothing of the film blocks the story's start, but home's
+    // chrome and hints stay hidden and the browser is not yet marked.
+    // finishOverture() at the story's end brings them and writes the mark.
+    settleForOpeningStory: () => {
+      set({ ...settleFilm(), uiRevealed: false, hintsShown: false });
     },
 
     triggerSupernova: (idx, opts) => {
@@ -332,6 +392,7 @@ const useStore = create(
       // Allow re-trigger from 'complete' (e.g. story advancing to next supernova step)
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return;
       if (idx == null || idx < 0 || idx >= s.diseases.length) return;
+      endMinute();
 
       const keepStory = opts && opts.keepStory;
 
@@ -339,12 +400,7 @@ const useStore = create(
       if (s.spotlightActive) {
         set({ spotlightActive: false, spotlightCaption: '' });
       }
-      if (s.storyActive && !keepStory) {
-        set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
-      }
-      if (s.roulettePhase !== 'idle') {
-        s.stopRoulette();
-      }
+      if (!keepStory) endStory(get, set);
 
       // Cache ranked neighbor batches at trigger time
       const { displayEdges, diseases } = s;
@@ -412,15 +468,19 @@ const useStore = create(
     setTmCaption: (v) => set({ tmCaption: v }),
     setTmFocusIdx: (v) => set({ tmFocusIdx: v }),
 
-    // Takes over node radius from the papers/mortality morph, same teardown
-    // shape as startRoulette: refuses while another full-scene takeover (the
-    // overture, roulette, or a live supernova) owns the field, and parks the
-    // engine at the most recent year every time it starts fresh.
+    // Takes over node radius from the papers/mortality morph: refuses while
+    // another full-scene takeover (the overture or a live supernova) owns the
+    // field, and parks the engine at the most recent year every time it starts
+    // fresh.
     startTimeMachine: (auto) => {
       const s = get();
       if (s.overtureActive) return;
-      if (s.roulettePhase !== 'idle') return;
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') return;
+      endMinute();
+      // A story playing or in its leave window ends now: its leave timer can
+      // no longer fire under the instrument, and the row it had put aside is
+      // back before the snapshot below reads it (review I1).
+      const storyWas = endStory(get, set);
       const tm = sceneRefs.tm;
       // The one runtime-derived chip re-entry gets: "drag the rail. 1990 to
       // 2024." with both years read off the built table, never transcribed
@@ -447,7 +507,7 @@ const useStore = create(
         }
       }
       // The rail owns bottom center for as long as it is up, so the story chips
-      // stand down (same snapshot/restore shape roulette uses for its takeover),
+      // stand down (their visibility is snapshotted here and restored on exit),
       // and anything else that drives the camera or the caption slot stands down
       // with them.
       set({
@@ -458,7 +518,9 @@ const useStore = create(
         tmIsoDim: 1,
         tmSkipRequested: false,
         tmTourSeen: s.tmTourSeen || !!auto,
-        _tmSnapshot: s._tmSnapshot || { storyVisible: s.storyVisible },
+        // Read after endMinute() and endStory(): either may have just put the
+        // row back. A story that was playing or leaving wants it back after.
+        _tmSnapshot: s._tmSnapshot || { storyVisible: storyWas ? true : get().storyVisible },
         storyVisible: false,
         spotlightActive: false,
         spotlightCaption: '',
@@ -467,7 +529,6 @@ const useStore = create(
         // overlay stands down rather than running underneath it.
         activeMode: null,
       });
-      if (s.storyActive) set({ storyActive: null, storyCaption: '', storyProvenance: '', storyStep: 0 });
     },
 
     // Hands radius back to the normal morph. `sceneRefs.tm.active` stays true

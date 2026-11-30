@@ -1,70 +1,95 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import useStore from '../../store';
 import { isMob } from '../../utils/helpers';
+import { DUR } from '../../utils/motion';
+import { sceneRefs } from '../../sceneRefs';
+import { storyNext, subscribeStory, storySnapshot } from '../StoryEngine';
+import { cardModel } from '../../utils/cardPicture';
+import { storySymbolSize, STORY_ROW_MAX, STORY_ROW_MAX_PHONE } from '../../utils/storyPicture';
+import { Symbols, PAGE, PERSON, PAPER, EMBER } from './PictureSymbols';
 
-function endStory() {
-  useStore.getState().setStoryCaption('');
-  useStore.setState({ selectedNode: null, supernovaTargetIdx: -1 });
-  useStore.getState().setFlyTarget({ position: [0, 0, 0], radius: null, duration: 2.0 });
-  setTimeout(() => {
-    useStore.setState({ storyActive: null, storyStep: 0, storyVisible: true });
-  }, 1800);
+// The border breathes in a CSS animation, not in a frame loop. It animates
+// border-color, which is not a compositor property: the browser repaints the
+// caption box (a small layer) on each step of the cycle, with no layout and
+// no script. Its cycle is four world beats; reduced motion holds it still.
+const PULSE_MS = DUR.world * 4;
+const CSS = `
+@keyframes mgStoryPulse {
+  0%, 100% { border-color: rgba(255,255,255,0.15); }
+  50% { border-color: rgba(255,255,255,0.5); }
+}
+[data-story-caption] { animation: fadeIn ${DUR.mid}ms ease forwards, mgStoryPulse ${PULSE_MS}ms ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  [data-story-caption] { animation: fadeIn ${DUR.mid}ms ease forwards; }
+}
+`;
+
+// The story's picture: the disease's research papers drawn against its
+// deaths, one symbol each, with the count beside each row. The same symbols
+// and the same counts as the card beside a selected disease. On a computer
+// the counts stand to the left of their rows; on a phone, above them.
+function StoryPicture({ picture, mob }) {
+  const tag = { fontSize: mob ? 12 : 13, color: '#94a3b8', whiteSpace: 'nowrap', textAlign: mob ? 'center' : 'right' };
+  const row = { maxWidth: mob ? STORY_ROW_MAX_PHONE : STORY_ROW_MAX, justifyContent: mob ? 'center' : 'flex-start' };
+  return (
+    <div
+      role="img"
+      aria-label={picture.alt}
+      data-story-picture=""
+      style={{
+        display: 'grid', gridTemplateColumns: mob ? 'auto' : 'auto auto',
+        justifyContent: 'center', alignItems: 'center',
+        columnGap: 12, rowGap: mob ? 4 : 8, margin: mob ? '10px 0 2px' : '12px 0 2px',
+      }}
+    >
+      <div style={tag}>{picture.papersLabel}</div>
+      <Symbols shape={PAGE} color={PAPER} count={picture.papers} still size={storySymbolSize(picture.papers)} style={row} />
+      <div style={{ ...tag, marginTop: mob ? 6 : 0 }}>{picture.deathsLabel}</div>
+      <Symbols shape={PERSON} color={EMBER} count={picture.deaths} still size={storySymbolSize(picture.deaths)} style={row} />
+    </div>
+  );
 }
 
 export default function StoryCaption() {
   const storyCaption = useStore(s => s.storyCaption);
   const storyProvenance = useStore(s => s.storyProvenance);
-  const setStoryStep = useStore(s => s.setStoryStep);
-  const storyStep = useStore(s => s.storyStep);
-  const supernovaPhase = useStore(s => s.supernovaPhase);
+  const diseases = useStore(s => s.diseases);
+  const { step, steps, pic } = useSyncExternalStore(subscribeStory, storySnapshot);
   const boxRef = useRef(null);
-  const rafRef = useRef(null);
 
-  // JS-driven border pulse — bypasses CSS specificity issues
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el) return;
-    let t = 0;
-    const tick = () => {
-      t += 0.02; // ~3s full cycle at 60fps
-      const a = 0.15 + 0.35 * (0.5 + 0.5 * Math.sin(t));
-      el.style.borderColor = `rgba(255,255,255,${a.toFixed(3)})`;
-      rafRef.current = requestAnimationFrame(tick);
+  // Where the caption's top edge stands, for the scene to keep its sphere
+  // clear of it (StoryLift.jsx): measured when the caption lays out, when the
+  // window changes size and once the fonts are in, never per frame.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = boxRef.current;
+      if (!el) { sceneRefs.storyCaptionTop = -1; return; }
+      const p = el.offsetParent ? el.offsetParent.getBoundingClientRect() : { top: 0 };
+      sceneRefs.storyCaptionTop = el.getBoundingClientRect().top - p.top;
     };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
-  }, [storyCaption]);
-
-  useEffect(() => {
-    // Task 4 hardening, landed here with Task 3: the listener used to fire on
-    // every Escape in the session, flying the camera home and drawing the
-    // story chips 1.8 s later, over the Time Machine's rail if it had opened
-    // in between. It only means anything while a story is up.
-    const onKey = (e) => {
-      if (e.key !== 'Escape') return;
-      if (!useStore.getState().storyActive) return;
-      endStory();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    measure();
+    window.addEventListener('resize', measure);
+    let live = true;
+    if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => { if (live) measure(); });
+    }
+    return () => { live = false; window.removeEventListener('resize', measure); sceneRefs.storyCaptionTop = -1; };
+  }, [storyCaption, pic]);
 
   if (!storyCaption) return null;
   const mob = isMob();
-
-  const supernovaBusy = supernovaPhase !== 'idle' && supernovaPhase !== 'complete';
-
-  const handleClick = () => {
-    if (supernovaBusy) return; // wait for supernova to finish
-    setStoryStep(storyStep + 1);
-  };
+  const picture = pic >= 0 && diseases[pic] ? cardModel(diseases[pic]).picture : null;
 
   return (
     <div
+      key={storyCaption}
       ref={boxRef}
-      onClick={handleClick}
+      data-story-caption=""
+      onClick={() => storyNext()}
       style={{
-        position: 'absolute', bottom: mob ? 90 : 110, left: '50%', transform: 'translateX(-50%)',
+        // Low on the page, just above the key: a caption that carries a
+        // picture is taller, and it must not grow up into the sphere.
+        position: 'absolute', bottom: mob ? 64 : 56, left: '50%', transform: 'translateX(-50%)',
         zIndex: 46, background: 'rgba(10,16,30,0.95)', backdropFilter: 'blur(16px)',
         border: '1px solid rgba(255,255,255,0.15)', borderRadius: 12,
         padding: mob ? '14px 20px' : '18px 32px',
@@ -79,22 +104,34 @@ export default function StoryCaption() {
         fontFamily: 'IBM Plex Mono,monospace', fontSize: mob ? 18 : 22,
         color: '#f1f5f9', whiteSpace: mob ? 'normal' : 'nowrap',
         maxWidth: mob ? '92vw' : 'none', textAlign: 'center',
-        cursor: supernovaBusy ? 'default' : 'pointer', opacity: 0,
-        animation: 'fadeIn 0.4s ease forwards',
+        cursor: 'pointer', opacity: 0,
         letterSpacing: '0.01em', lineHeight: 1.5,
         pointerEvents: 'auto',
       }}
     >
+      <style>{CSS}</style>
       {storyCaption.split('\n').map((line, i) => (
         <div key={i} style={i === 0 ? { fontWeight: 600 } : { fontSize: mob ? 14 : 17, color: '#cbd5e1', marginTop: 4 }}>
           {line}
         </div>
       ))}
+      {picture && <StoryPicture picture={picture} mob={mob} />}
       {storyProvenance && (
         <div style={{ color: '#64748b', fontSize: 9, marginTop: 8, letterSpacing: '0.02em' }}>{storyProvenance}</div>
       )}
+      {steps > 1 && (
+        <div aria-hidden="true" data-story-dots="" style={{ display: 'flex', justifyContent: 'center', gap: 6, marginTop: 12 }}>
+          {Array.from({ length: steps }, (_, i) => (
+            <span key={i} data-on={i === step ? '1' : '0'} style={{
+              width: 6, height: 6, borderRadius: '50%', boxSizing: 'border-box',
+              border: '1px solid rgba(203,213,225,0.7)',
+              background: i === step ? '#cbd5e1' : 'transparent',
+            }} />
+          ))}
+        </div>
+      )}
       <div style={{ color: '#cbd5e1', fontSize: mob ? 13 : 15, marginTop: 10, letterSpacing: '0.03em' }}>
-        {supernovaBusy ? 'revealing connections\u2026' : `${mob ? 'tap' : 'click'} to continue \u00b7 esc to exit`}
+        {mob ? 'tap for next' : 'space for next, esc to exit'}
       </div>
     </div>
   );

@@ -15,6 +15,11 @@ import { AMBIENT } from '../utils/motion';
 // calls of points on HIGH.
 const S = AMBIENT.stars;
 
+// The display's ratio capped by the tier: the ratio load level 0 applies.
+const minPxDpr = () => (typeof window !== 'undefined'
+  ? Math.min(window.devicePixelRatio || 1, CFG.dprCap)
+  : 1);
+
 // HIGH and MEDIUM's twinkle. `pointsMaterial`'s own size attenuation is
 // `size * (scale / -mvPosition.z)` with `scale = 0.5 * viewportHeight`, so the
 // shader reproduces it exactly and a tier switch is not a size change.
@@ -96,11 +101,11 @@ export default function BackgroundParticles({ camDist }) {
     return out;
   }, [count, camDist]);
 
-  // Rest DPR (AdaptiveDpr's resting value, not the live one): `uMinPx` sizes
-  // in device pixels because gl_PointSize does, so the floor holds its CSS
-  // size on a Retina display. Computed once, not per frame; the buffer's own
-  // DPR dip during a tween is fine (Step 9, 2026-09-10 plan).
-  const dprNow = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, CFG.dprCap) : 1;
+  // `uMinPx` sizes in device pixels because gl_PointSize does, so the floor
+  // holds its CSS size on a Retina display. This is only its first value: it
+  // is written every frame below from the renderer's applied pixel ratio, which
+  // the load level lowers, so the floor keeps its CSS size at every level.
+  const dprNow = minPxDpr();
 
   // HIGH and MEDIUM's twinkle materials, one per shell (each owns its color
   // and size). LOW has zero particles, so the shader is never built there.
@@ -172,10 +177,17 @@ export default function BackgroundParticles({ camDist }) {
     }
     if (mats) {
       const t = state.clock.getElapsedTime();
-      const scale = state.size.height * 0.5 * state.gl.getPixelRatio();
+      const ratio = state.gl.getPixelRatio();
+      const scale = state.size.height * 0.5 * ratio;
+      // The floor in device pixels, from the same applied ratio as uScale. At
+      // load level 0 the applied ratio is the display's own capped by the tier,
+      // which is the value this used to be fixed at; the min() keeps that
+      // value on a display below 1x, where the renderer holds 1.
+      const floorDpr = Math.min(ratio, minPxDpr());
       for (let i = 0; i < mats.length; i++) {
         mats[i].uniforms.uTime.value = t;
         mats[i].uniforms.uScale.value = scale;
+        mats[i].uniforms.uMinPx.value = S.minPx[i] * floorDpr;
       }
     }
   });

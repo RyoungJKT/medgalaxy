@@ -34,10 +34,14 @@ import { fmtFull } from '../../utils/captions';
 // data line is papers, the same figure its beat-1 siblings carry: the caption
 // is already saying 11 million deaths, so the label completing the sentence
 // with the attention side of the ratio is the argument, not a repeat of it.
+// Beat 2's Sepsis label is gone (stage fix round): the hero caption already
+// names Sepsis and the counter carries the papers figure, and the design allows
+// two sentence lines and one data line on screen, so no micro-label is shown
+// while a caption with the hero line is up. Only beat 1's pair remains, and
+// only on a desktop.
 const MICRO = [
   { id: 'heart-disease', beat: 1, metric: 'papers' },
   { id: 'breast-cancer', beat: 1, metric: 'papers' },
-  { id: 'sepsis', beat: 2, metric: 'papers' },
 ];
 const FADE_MS = 300;
 const GAP = 12;                              // px between node rim and label
@@ -62,7 +66,7 @@ export default function OvertureMicroLabels() {
   const containerRef = useRef(null);
   const mob = isMob();
 
-  const entries = (mob ? MICRO.filter((m) => m.beat === 2) : MICRO)
+  const entries = (mob ? [] : MICRO)
     .map((m) => ({ ...m, idx: idMap && idMap[m.id] }))
     .filter((m) => m.idx !== undefined);
   const idxKey = entries.map((m) => `${m.idx}:${m.beat}`).join(',');
@@ -85,13 +89,41 @@ export default function OvertureMicroLabels() {
     // the sentence at the one moment that matters. Cached until the node goes
     // away (the caption unmounts between beats).
     let capEl = null;
-    const captionTop = (rc) => {
-      if (!capEl || !capEl.isConnected) capEl = document.querySelector('[data-mg-overture-caption]');
+    let capRect = null;
+    let capLookedAt = -1e9;
+    // Each label's width, read once when its text is set (and again when the
+    // fonts land), never per frame.
+    const widths = new Array(nodes.length).fill(200);
+    const measure = () => {
+      const kids0 = containerRef.current && containerRef.current.children;
+      if (!kids0) return;
+      for (let k = 0; k < nodes.length; k++) {
+        const el = kids0[k];
+        if (!el) continue;
+        const d = el.style.display, v = el.style.visibility;
+        el.style.display = ''; el.style.visibility = 'hidden';
+        widths[k] = el.offsetWidth || 200;
+        el.style.display = d; el.style.visibility = v;
+      }
+    };
+    measure();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (running) measure(); });
+    // Beat 1 is the only beat with anything to place. Once it has ended and the
+    // fade-out has run, nothing is read or written until it comes round again.
+    let idleSince = null;
+    // Returns the caption block's top edge in canvas coordinates, or null when
+    // no block is up (desktop). On a phone with no block yet, the fallback band.
+    const captionTop = (rc, phone) => {
+      capRect = null;
+      if ((!capEl || !capEl.isConnected) && performance.now() - capLookedAt > 250) {
+        capLookedAt = performance.now();
+        capEl = document.querySelector('[data-mg-overture-caption]');
+      }
       if (capEl) {
         const r = capEl.getBoundingClientRect();
-        if (r.height > 0) return r.top;
+        if (r.height > 0) { capRect = r; return r.top - rc.top; }
       }
-      return rc.height - MOB_CAPTION_BAND;
+      return phone ? rc.height - MOB_CAPTION_BAND : null;
     };
 
     function update() {
@@ -105,29 +137,37 @@ export default function OvertureMicroLabels() {
       }
 
       const st = useStore.getState();
-      // Beat 1's pair reads while the galaxy is still sized by papers. Beat 2's
-      // single label waits for the hero caption itself (the only caption that
-      // carries a `heroLine`), so the name and the sentence about it land in
-      // the same moment on both the full and the compressed film.
-      const heroUp = !!(st.overtureCaption && st.overtureCaption.heroLine != null);
-      const beatOn = (b) =>
-        st.overtureActive && (b === 1 ? st.overtureBeat === 1 : st.overtureBeat === 2 && heroUp);
+      // Beat 1's pair reads while the galaxy is still sized by papers.
+      const beatOn = (b) => st.overtureActive && b === 1 && st.overtureBeat === 1;
+      const live = st.overtureActive && st.overtureBeat === 1;
 
-      // Keep projecting through beats 2 and 3 so the 300 ms fade-out is not a
-      // frozen label sliding off a moving camera; idle once the film is over.
-      if (!st.overtureActive) {
-        for (let k = 0; k < nodes.length; k++) {
-          const el = container.children[k];
-          if (el && el.style.opacity !== '0') el.style.opacity = '0';
+      // Nothing to place outside beat 1 (the wait on the title and the fly-in
+      // are beat 0; the hold and the release have no label). Fade whatever is
+      // up out once, keep projecting for the 300 ms fade, then idle.
+      if (!live) {
+        const now = performance.now();
+        if (idleSince === null) {
+          idleSince = now;
+          for (let k = 0; k < nodes.length; k++) {
+            const el = container.children[k];
+            if (el && el.style.opacity !== '0') el.style.opacity = '0';
+          }
         }
-        requestAnimationFrame(update);
-        return;
+        if (now - idleSince > FADE_MS + 100) {
+          requestAnimationFrame(update);
+          return;
+        }
+      } else {
+        idleSince = null;
       }
 
       const curPos = st.curPos;
       const rc = canvas.getBoundingClientRect();
       const kids = container.children;
       const placed = [];
+      // The caption block is measured once per frame, before any label's style
+      // is written, so the loop below never forces a second layout.
+      const capTop = captionTop(rc, mob);
 
       for (let k = 0; k < nodes.length; k++) {
         const el = kids[k];
@@ -148,8 +188,15 @@ export default function OvertureMicroLabels() {
 
         const sx = (pv.x * 0.5 + 0.5) * rc.width;
         const sy = (-pv.y * 0.5 + 0.5) * rc.height;
-        const screenR = nR(diseases[i].papers) * rc.height / (2 * nodeDist * tanHalfFov);
-        const w = el.offsetWidth || 200;
+        // The radius the sphere is drawn with this frame (nodeFrame row 0), so
+        // the label clears a sphere that has grown to its deaths size. The
+        // papers radius is only the fallback before the sphere pass has
+        // written a frame.
+        const nf = sceneRefs.nodeFrame;
+        const drawn = nf && nf.data ? nf.data[i * 4 + 3] : 0;
+        const worldR = drawn > 0 ? drawn : nR(diseases[i].papers);
+        const screenR = worldR * rc.height / (2 * nodeDist * tanHalfFov);
+        const w = widths[k];
 
         // Sit beside the giant, reading outward from the middle of the frame:
         // two labels near the galactic core would otherwise run into each other
@@ -170,15 +217,40 @@ export default function OvertureMicroLabels() {
           if (!placed.some((p) => hits(p, c, sy, w))) { left = c; break; }
         }
         let top = sy - 7;
+        // Where the label would sit if it moved off the side: centred above the
+        // sphere, or below it when above would leave the frame.
+        const centreX = Math.max(12, Math.min(rc.width - 12 - w, sx - w / 2));
+        const aboveTop = sy - screenR - GAP - ROW;
+        const belowTop = sy + screenR + GAP;
+        // "No room" beside the sphere: both sides run past the frame's edge
+        // margin or onto another label. (The sides are outside the drawn disc by
+        // construction.) The label then goes above the sphere, centred.
         if (left === null) {
-          left = Math.max(12, Math.min(rc.width - 12 - w, outward[0]));
-          while (placed.some((p) => hits(p, left, top, w))) top += ROW;
+          left = centreX;
+          top = aboveTop >= 12 ? aboveTop : belowTop;
         }
-        // The phone's one rule: never on the sentence. A label whose node sits
-        // low in the frame rides up to the sheet's edge rather than over it.
-        if (mob) {
-          const ceilTop = captionTop(rc) - CAPTION_GAP - ROW;
-          if (top > ceilTop) top = ceilTop;
+        // Never on the words: where the label would touch the caption block
+        // (the sentence or the counter), it moves above its sphere, then below
+        // it, and if the sphere itself sits behind the words, up to the block's
+        // top edge.
+        if (capTop !== null) {
+          const cr = capRect;
+          const clash = (t, l) => cr
+            ? (l < cr.right - rc.left + GAP && l + w > cr.left - rc.left - GAP
+              && t + ROW > cr.top - rc.top - CAPTION_GAP && t < cr.bottom - rc.top)
+            : t + ROW > capTop - CAPTION_GAP;
+          if (clash(top, left)) {
+            left = centreX;
+            top = aboveTop;
+            if (top < 12 || clash(top, left)) top = belowTop;
+            if (top + ROW > rc.height - 12 || clash(top, left)) top = capTop - CAPTION_GAP - ROW;
+          }
+        }
+        // A label that was moved is checked again against the labels already
+        // placed; if it still collides, it is hidden for this frame.
+        if (placed.some((p) => hits(p, left, top, w))) {
+          el.style.display = 'none';
+          continue;
         }
 
         if (on) placed.push({ x: left, y: top, w });

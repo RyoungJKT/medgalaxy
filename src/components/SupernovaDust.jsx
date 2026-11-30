@@ -7,6 +7,8 @@ import { nR, neglectColor } from '../utils/helpers';
 import { CC } from '../utils/constants';
 import { ppd } from '../utils/captions';
 import { igniteWeights } from '../utils/igniteWeights';
+import { sceneRefs } from '../sceneRefs';
+import { revealOf } from '../utils/revealStyles';
 
 const PARTICLE_COUNT = TIER === 'HIGH' ? 200 : TIER === 'MEDIUM' ? 100 : 0;
 const ORBIT_SCALE = 4.0; // orbit radius as multiple of node radius (scales with node size)
@@ -31,10 +33,10 @@ export default function SupernovaDust() {
   const opacityRef = useRef(0);
   const diseases = useStore(s => s.diseases);
 
-  // Bottom-decile-of-papers-per-death membership (DIRECTION section 4:
-  // "dust particles tint by the revealed disease's papers-per-death color on
-  // the Attention Map scale, so a roulette landing on an overlooked disease
-  // throws ember-red dust" — the same rule applies to the supernova reveal).
+  // Bottom-decile-of-papers-per-death membership (DIRECTION section 4: the
+  // dust tints by the revealed disease's papers-per-death color on the
+  // Attention Map scale, so a supernova reveal on an overlooked disease
+  // throws ember-red dust).
   const ember = useMemo(() => igniteWeights(diseases).ember, [diseases]);
 
   // Fix (review): the tint string (neglectColor(ppd(...)) or the category
@@ -69,8 +71,13 @@ export default function SupernovaDust() {
     const storyHold = storyActive && supernovaTargetIdx >= 0;
     const active = storyHold || (supernovaPhase !== 'idle' && supernovaPhase !== 'complete' && supernovaTargetIdx >= 0);
 
+    // This dust belongs to the old reveal. Dust gathers (the reveal in hand,
+    // or the last one while a story holds on its subject) leaves it out: its
+    // own dots are the dust.
+    const orbiting = revealOf(sceneRefs.reveal.key).orbitDust;
+
     // Fade opacity — hide during prefocus (camera flying to new node), fade in during charge
-    const targetOpacity = (active && supernovaPhase === 'prefocus') ? 0 : (active ? 0.7 : 0);
+    const targetOpacity = (active && orbiting && supernovaPhase !== 'prefocus') ? 0.7 : 0;
     opacityRef.current += (targetOpacity - opacityRef.current) * 0.1;
     pointsRef.current.visible = opacityRef.current > 0.01;
     if (!pointsRef.current.visible) return;

@@ -184,8 +184,8 @@ function synthRelease(e, t0, opts) {
 // shout. Same core as ignition, no lead silence, heavier lowpass.
 const synthTmBoom = (e, t0) => synthIgnitionCore(e, t0, dbToGain(TMBOOM_DB), 320, 0);
 
-// ── Moment 5: reveal motif. The shared two-note rising fifth (supernova
-// burst + roulette reveal), nudged down a minor third when the disease sits
+// ── Moment 5: reveal motif. The two-note rising fifth of the supernova
+// burst, nudged down a minor third when the disease sits
 // in the overlooked decile — the sound design carries the thesis too.
 function synthReveal(e, t0, opts) {
   const ctx = e.ctx;

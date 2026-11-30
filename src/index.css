@@ -17,3 +17,92 @@ html, body, #root {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: none;
 }
+
+/* The legend bar on a computer is one line. What does not fit is left out in
+   the order of LEGEND_DROPS (src/components/ui/Legend.jsx): fitLegend puts
+   legend-d1 .. legend-dk on the bar for the first k steps. */
+.legend-d1 .legend-ctl-more,
+.legend-d2 .legend-src-more,
+.legend-d3 .legend-counts,
+.legend-d4 .legend-date-word,
+.legend-d5 .legend-date,
+.legend-d6 .legend-key-more,
+.legend-d7 .legend-replay,
+.legend-d8 .legend-ctl { display: none; }
+
+/* "Replay the opening" (legend bar and Methodology panel) is a button drawn
+   as the text link it reads as: no border, no background, the inherited
+   font, underlined, and an outline only on keyboard focus. */
+.mg-textlink {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mg-textlink:focus { outline: none; }
+.mg-textlink:focus-visible { outline: 1px solid #94a3b8; outline-offset: 2px; }
+
+/* Home's bottom band (src/components/ui/HomeBand.jsx): it fades in when home
+   arrives, and its filled "One minute" button lightens on hover and shows an
+   outline on keyboard focus. On a computer narrower than 1250px that button
+   drops its second line (what the story shows; it stays as the button's
+   title), so the button and the six story chips still fit on one line. */
+@keyframes homeBandIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 1249px) {
+  .home-band-line { display: none; }
+}
+/* A computer's story chips: their side padding narrows with the window (the
+   row is 1082px wide at 16px, 1022px at 11px and 986px at 8px), so the row is
+   one line from 1040px up. A phone's chips set their own padding. */
+.home-band-chip { padding: 8px 16px; }
+@media (max-width: 1179px) { .home-band-chip { padding: 8px 11px; } }
+@media (max-width: 1099px) { .home-band-chip { padding: 8px 8px; } }
+/* A touch screen's row (StoryChips.jsx). A phone upright: the filled button
+   across the full width, then the six chips three to a line. From 600px (a
+   phone held sideways, a small tablet): the button at its own width, centred,
+   then all six chips on one line. From 800px: the button and the six chips on
+   one line. */
+.home-band-touch { grid-template-columns: repeat(3, 1fr); }
+.home-band-touch .home-band-primary { grid-column: 1 / -1; }
+@media (min-width: 600px) {
+  .home-band-touch { grid-template-columns: repeat(6, 1fr); }
+  .home-band-touch .home-band-primary { justify-self: center; }
+}
+@media (min-width: 800px) {
+  .home-band-touch { grid-template-columns: max-content repeat(6, 1fr); }
+  .home-band-touch .home-band-primary { grid-column: auto; justify-self: stretch; }
+}
+.home-band-primary:hover { background: #ffffff !important; border-color: #ffffff !important; }
+.home-band-primary:focus { outline: none; }
+.home-band-primary:focus-visible { outline: 2px solid #94a3b8; outline-offset: 3px; }
+.home-band-chips button:focus { outline: none; }
+.home-band-chips button:focus-visible { outline: 1px solid #94a3b8; outline-offset: 2px; }
+
+/* "One minute": a new paper is rare, so "papers N" under the story clock
+   pulses once when it rises (StoryClock.jsx keys the span on the value).
+   Reduced motion: a brightness change only. */
+@keyframes mgPaperPulse {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+@keyframes mgPaperBright {
+  0% { filter: brightness(1); }
+  40% { filter: brightness(1.8); }
+  100% { filter: brightness(1); }
+}
+.mg-paper-pulse {
+  transform-origin: 50% 60%;
+  animation: mgPaperPulse 900ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-paper-pulse { animation: mgPaperBright 300ms ease-out; }
+}

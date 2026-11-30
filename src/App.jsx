@@ -5,6 +5,9 @@ import { TIER, CFG } from './utils/tiers';
 import { isMob } from './utils/helpers';
 import useStore from './store';
 import DiseaseNodes from './components/DiseaseNodes';
+import Rings from './components/Rings';
+import Sparks from './components/Sparks';
+import DataParticles from './components/DataParticles';
 import StageGround from './components/StageGround';
 import TimeMachine from './components/TimeMachine';
 import EdgeNetwork from './components/EdgeNetwork';
@@ -14,7 +17,7 @@ import IdleDrift from './components/IdleDrift';
 import BackgroundParticles from './components/BackgroundParticles';
 import HtmlOverlay from './components/HtmlOverlay';
 import HighlightSystem from './components/HighlightSystem';
-import StoryEngine from './components/StoryEngine';
+import StoryEngine, { leaveStory, isControl } from './components/StoryEngine';
 import ExplodeView from './components/ExplodeView';
 import ConnectionsView from './components/ConnectionsView';
 import VelocityMap from './components/VelocityMap';
@@ -24,14 +27,24 @@ import SelectionRipple from './components/SelectionRipple';
 import GhostShells from './components/GhostShells';
 import IntroSequence from './components/IntroSequence';
 import AssemblyFlight from './components/AssemblyFlight';
-import OvertureSequence from './components/OvertureSequence';
+import OvertureSequence, { skipGesture } from './components/OvertureSequence';
+import MinuteStory from './components/MinuteStory';
+import WarpStreaks from './components/cine/WarpStreaks';
+import ArrivalShock from './components/cine/ArrivalShock';
+import OrbitRings from './components/cine/OrbitRings';
+import RouteLine from './components/cine/RouteLine';
+import WaveFront from './components/cine/WaveFront';
+import HeroMark from './components/cine/HeroMark';
+import { useMinute } from './minuteStore';
 import AdaptiveDpr from './components/AdaptiveDpr';
+import SceneReady from './components/SceneReady';
 import GravityLens from './components/GravityLens';
-import GalaxyRoulette from './components/GalaxyRoulette';
-import RouletteDust from './components/RouletteDust';
 import SupernovaReveal from './components/SupernovaReveal';
+import StoryNearCam from './components/StoryNearCam';
+import StoryLift from './components/StoryLift';
 import SupernovaDust from './components/SupernovaDust';
 import { sceneRefs } from './sceneRefs';
+import { pickBlocked, doubleClickReset } from './utils/pickGate';
 
 export default function App() {
   const rawMax = useStore(s => s.rawMax);
@@ -49,8 +62,8 @@ export default function App() {
     // Only left click
     if (e.button !== 0) return;
     const s = useStore.getState();
-    if (s.overtureActive) return;
-    if (s.roulettePhase !== 'idle') return;
+    // The film or a story owns the camera.
+    if (pickBlocked(s, useMinute.getState(), sceneRefs.cine)) return;
     if (s.activeMode === 'connections') {
       s.setConnFocusIdx(-1);
       s.setActiveMode(null);
@@ -61,38 +74,23 @@ export default function App() {
   }, []);
 
   // Double-click to reset view (deselect + fly back to origin)
-  const handleDoubleClick = useCallback(() => {
-    const { deselect, setActiveMode, activeMode, selectedNode,
-      spotlightActive, setSpotlightActive, setSpotlightCaption,
-      storyActive, setStoryActive,
-      setStoryCaption, setStoryStep, setStoryVisible,
-      setNeglectMode, neglectMode, setConnFocusIdx,
-      roulettePhase, stopRoulette, overtureActive } = useStore.getState();
-    // The film owns the scene; a double-click there is a skip, nothing else
-    if (overtureActive) return;
-    // Cancel roulette if active
-    if (roulettePhase !== 'idle') { deselect(); stopRoulette(); return; }
-    // Stop spotlight
-    if (spotlightActive) { setSpotlightActive(false); setSpotlightCaption(''); }
-    // Stop story
-    if (storyActive) { setStoryActive(null); setStoryCaption(''); setStoryStep(0); setStoryVisible(true); }
-    // Close overlays
-    if (activeMode) setActiveMode(null);
-    // Exit neglect mode
-    if (neglectMode) setNeglectMode(false);
-    // Reset connection focus
-    setConnFocusIdx(-1);
-    // Deselect node and fly back
-    deselect();
-  }, []);
+  const handleDoubleClick = useCallback(() => doubleClickReset(useStore.getState(), useMinute.getState(), sceneRefs.cine), []);
 
   // Any input during the film asks to skip. Capture phase so it fires before
   // anything else can consume the event; never preventDefault, the gesture
   // still belongs to the page (and to OrbitControls).
+  // One gesture is one ask (skipGesture): a held key, a wheel stream, a
+  // double click and the two events of one touch each count once.
   useEffect(() => {
-    const ask = () => {
+    const st = {};
+    const ask = (e) => {
+      if (e.type !== 'wheel') sceneRefs.pressAt = performance.now();
       const s = useStore.getState();
-      if (s.overtureActive) s.skipOverture();
+      if (!s.overtureActive) return;
+      // A key pressed on a focused control (the home buttons that arrive in
+      // the film's last seconds) belongs to that control, not to the skip.
+      if (e.type === 'keydown' && isControl(e.target)) return;
+      if (skipGesture(e, st, performance.now())) s.skipOverture();
     };
     const opts = { capture: true, passive: true };
     window.addEventListener('pointerdown', ask, opts);
@@ -114,15 +112,15 @@ export default function App() {
       const s = useStore.getState();
       // Escape during the film asks to leave; it still gets the thesis
       if (s.overtureActive) { s.skipOverture(); return; }
+      // "One minute" leaves at once: the camera glides home, the channels
+      // ease to rest (MinuteStory.jsx answers the stop).
+      if (useMinute.getState().active) { useMinute.getState().stop(); return; }
+      // A story leaves through its one exit, mid-reveal included: nothing
+      // selected, the camera home, the chips back.
+      if (s.storyActive) { leaveStory(); return; }
       // Cancel supernova
       if (s.supernovaPhase !== 'idle' && s.supernovaPhase !== 'complete') {
         s.cancelSupernova();
-        return;
-      }
-      // Cancel roulette (highest priority)
-      if (s.roulettePhase !== 'idle') {
-        if (!s.selectedNode) s.deselect(); // only deselect if no winner selected yet
-        s.stopRoulette();
         return;
       }
       // Exit connections hub view — reset everything at once
@@ -138,8 +136,6 @@ export default function App() {
       if (s.activeMode) { s.setActiveMode(null); return; }
       // Stop spotlight
       if (s.spotlightActive) { s.setSpotlightActive(false); s.setSpotlightCaption(''); return; }
-      // Stop story
-      if (s.storyActive) { s.setStoryActive(null); s.setStoryCaption(''); s.setStoryStep(0); s.setStoryVisible(true); return; }
       // Exit neglect mode
       if (s.neglectMode) { s.setNeglectMode(false); return; }
     };
@@ -203,6 +199,10 @@ export default function App() {
         )}
 
         <Suspense fallback={null}>
+          <AdaptiveDpr />
+          {/* Counts steady frames inside the same Suspense as the scene, so the
+              fly-in never starts behind a frame that is still compiling. */}
+          <SceneReady />
           <StageGround />
           <TimeMachine camDist={camDist} />
           {/* Beat 0's flight driver mounts before DiseaseNodes on purpose: its
@@ -211,6 +211,9 @@ export default function App() {
               very first frame (ADDENDUM 1 section 3, first-frame integrity). */}
           <AssemblyFlight camDist={camDist} />
           <DiseaseNodes />
+          <Rings />
+          <DataParticles />
+          <Sparks />
           <EdgeNetwork />
           <GlowSprites />
           <CameraRig camDist={camDist} />
@@ -228,10 +231,17 @@ export default function App() {
           <GhostShells />
           <IntroSequence />
           <OvertureSequence camDist={camDist} />
-          <AdaptiveDpr />
-          <GalaxyRoulette />
-          <RouletteDust />
+          <MinuteStory camDist={camDist} />
+          {/* "Fly to the edge v2": its effect layers, each reading sceneRefs.cine. */}
+          <WarpStreaks />
+          <ArrivalShock />
+          <OrbitRings />
+          <RouteLine />
+          <WaveFront />
+          <HeroMark />
           <SupernovaReveal />
+          <StoryNearCam />
+          <StoryLift />
           <SupernovaDust />
         </Suspense>
       </Canvas>

@@ -5,17 +5,42 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import useStore from '../store';
 import { sceneRefs } from '../sceneRefs';
+import { useMinute } from '../minuteStore';
+import { introFadeUp, PRESS_SLOP } from '../utils/pickGate';
 import { TIER } from '../utils/tiers';
 import { ASM, assemblySeat } from '../utils/assembly';
 import { cameraBreathe, breatheResumeGain } from '../utils/motion';
-import { REST_ROTATE_SPEED } from './OvertureSequence';
+import { REST_ROTATE_SPEED, SEAT, seatPos } from './OvertureSequence';
+import { elevationDeg, levelNeeded, levelSeconds, levelElevation, setElevation, levelAllowed } from '../utils/idleLevel';
 
 const PARALLAX_STRENGTH = 3.0;
+
+// The height the idle turn is seen from: home's (src/utils/idleLevel.js).
+const REST_EL = SEAT.rest.el;
+
+// Behind the title, once the fly-in has landed and until the click: a slow
+// sway about the fly-in's end seat, azimuth only (radius and elevation fixed).
+export const TITLE_SWAY = { deg: 8, period: 48 };
+const DEG = Math.PI / 180;
 
 // Scratch for the breathing offset — one triple, reused every frame.
 const _br = [0, 0, 0];
 const _base = new THREE.Vector3();
 const _want = new THREE.Vector3();
+
+// A wheel started the controls when its event arrived in the same dispatch
+// (the window's capture listener runs just before the controls' own).
+export function handStartsAt(wheelAt, now) {
+  return now - wheelAt < 50;
+}
+
+// A press becomes the hand taking the camera only once it moves past a slop
+// from where it went down: a tap routinely carries 1 to 3 px of movement. The
+// same slop says a press on a sphere was a drag and not a pick (pickGate.js).
+export const HAND_SLOP = PRESS_SLOP;
+export function handMoved(dx, dy, pointerType) {
+  return Math.hypot(dx, dy) > (pointerType === 'touch' ? HAND_SLOP.touch : HAND_SLOP.mouse);
+}
 
 export default function CameraRig({ camDist }) {
   const controlsRef = useRef();
@@ -38,6 +63,15 @@ export default function CameraRig({ camDist }) {
   // decisions can tell a hand on the mouse from ambient motion. `quiet` counts
   // frames since the gesture ended; the damping tail is over well inside 30.
   const drag = useRef({ active: false, quiet: 999 });
+  // The title sway's clock: null until its first frame.
+  const sway = useRef({ t0: null });
+  // The press OrbitControls is handling: where it went down, whether its first
+  // move is still to come, and when the last wheel event arrived.
+  const press = useRef({ armed: false, x: 0, y: 0, wheelAt: -Infinity });
+  // The glide back to home's viewing height when the idle turn comes on:
+  // whether one is running, whether it could run last frame, its clock, its
+  // length and the height it started from.
+  const level = useRef({ on: false, was: false, t: 0, D: 0, el0: 0 });
   // prefers-reduced-motion, read once on mount (the same pattern OvertureSequence
   // and TimeMachine use). The film's reduced path replaces every camera move
   // with stillness; an ambient drift underneath it would be the one motion that
@@ -65,7 +99,28 @@ export default function CameraRig({ camDist }) {
         controlsRef.current.update();
       }
     };
-    return () => { sceneRefs.cameraJump = null; };
+    // The film's pose, written every frame it drives the camera. It does not
+    // call controls.update(): that would apply the controls' damped deltas on
+    // top of the pose (the handover's lead relies on those deltas building up
+    // underneath). The controls read position and target on their next update.
+    // Any breathing offset is dropped, so the pose is exact.
+    sceneRefs.cameraPose = (px, py, pz, tx, ty, tz) => {
+      if (tweenRef.current.length) {
+        tweenRef.current.forEach(t => t.kill());
+        tweenRef.current = [];
+      }
+      gsap.killTweensOf(camera.position);
+      const b = breathe.current;
+      b.applied.set(0, 0, 0);
+      b.gain = 0;
+      camera.position.set(px, py, pz);
+      if (controlsRef.current) {
+        gsap.killTweensOf(controlsRef.current.target);
+        controlsRef.current.target.set(tx, ty, tz);
+      }
+      camera.lookAt(tx, ty, tz);
+    };
+    return () => { sceneRefs.cameraJump = null; sceneRefs.cameraPose = null; };
   }, [camera]);
 
   // Beat 0, assembly: the galaxy assembles itself. ADDENDUM 1 section 3 moves
@@ -80,6 +135,18 @@ export default function CameraRig({ camDist }) {
   // over a 2.5 degree arc the chord and the arc differ by parts in ten
   // thousand, so playback and seek agree to well under a pixel.
   useEffect(() => {
+    // A returning visitor (the film already seen) starts at home: the rest
+    // seat about the origin, no fly-in drift, and the resting turn running as
+    // it is when a film hands over.
+    if (useStore.getState().overtureDone) {
+      const p = seatPos(camDist, SEAT.rest);
+      camera.position.set(p[0], p[1], p[2]);
+      if (controlsRef.current) controlsRef.current.target.set(0, 0, 0);
+      camera.lookAt(0, 0, 0);
+      idleFrames.current = 301;
+      return undefined;
+    }
+
     const curl = sceneRefs.assembly ? sceneRefs.assembly.curlSign : 1;
     const start = assemblySeat(camDist, curl, 0);
     const end = assemblySeat(camDist, curl, ASM.total);
@@ -118,12 +185,16 @@ export default function CameraRig({ camDist }) {
       (started) => { if (started) runDrift(ASM.total); }
     );
 
-    // Skip during assembly: fast-forward to the beat 1 seat.
+    // The fly-in landed early. The title click (startFilm writes introPhase
+    // and filmStarted together) only stops the drift: the film's beat 1 takes
+    // the camera from where it is, at the speed it had. Anything else that
+    // lands it early fast-forwards to the beat 1 seat.
     const unsub = useStore.subscribe(
       s => s.introPhase,
       (phase) => {
         if (phase >= 5 && !introStarted.current) {
           if (driftTween) driftTween.kill();
+          if (useStore.getState().filmStarted) return;
           // Tracked like every other camera tween: the overture's first beat
           // dispatches a flyTarget within a frame or two of this fast-forward,
           // and the flyTarget subscriber can only kill what is in tweenRef.
@@ -146,6 +217,18 @@ export default function CameraRig({ camDist }) {
       unsub();
     };
   }, [camera, camDist]);
+
+  // The film's end: the resting turn starts at once, as the handover leaves
+  // it, unless a hand is on the controls. Needed where the film's last frame
+  // sets and settles the handover in one go (a clock that jumps past the end,
+  // the reduced film): this rig's frame runs before the film's, so it never
+  // sees that speed, and the turn would otherwise wait 300 idle frames.
+  useEffect(() => useStore.subscribe(
+    s => s.overtureDone,
+    (done) => {
+      if (done && !sceneRefs.handover.cancelled) idleFrames.current = Math.max(idleFrames.current, 301);
+    }
+  ), []);
 
   // Subscribe to flyTarget changes
   useEffect(() => {
@@ -249,8 +332,41 @@ export default function CameraRig({ camDist }) {
   }, []);
 
   useFrame((state, delta) => {
-    const { introPhase, roulettePhase, supernovaPhase, overtureActive, overtureBeat } = useStore.getState();
+    const { introPhase, supernovaPhase, overtureActive, filmStarted, overtureDone } = useStore.getState();
     const handover = sceneRefs.handover;
+    // "One minute" directs the camera like the film: no breathing, no cursor
+    // parallax, no idle turn while its engine writes the pose (its release
+    // glide included). Published by MinuteStory.jsx.
+    const minuteLive = !!sceneRefs.minuteLive;
+
+    // ── Title sway: the fly-in has landed and the film has not started. It
+    // starts once any camera tween (the fly-in's drift, a skip's fast-forward)
+    // has landed, from the end seat itself.
+    {
+      const sw = sway.current;
+      if (!reducedRef.current && introPhase >= 5 && !filmStarted && !overtureDone) {
+        const clock = state.clock.getElapsedTime();
+        if (sw.t0 == null && !gsap.isTweening(camera.position)) {
+          sw.t0 = clock;
+          const curl = sceneRefs.assembly ? sceneRefs.assembly.curlSign : 1;
+          const e = assemblySeat(camDist, curl, ASM.total);
+          const r = Math.hypot(e[0], e[1], e[2]);
+          sw.r = r;
+          sw.el = Math.asin(e[1] / r);
+          sw.az = Math.atan2(e[0], e[2]);
+        }
+        if (sw.t0 != null) {
+          const s = clock - sw.t0;
+          const az = sw.az + TITLE_SWAY.deg * DEG * Math.sin((2 * Math.PI * s) / TITLE_SWAY.period);
+          const c = Math.cos(sw.el);
+          camera.position.set(sw.r * c * Math.sin(az), sw.r * Math.sin(sw.el), sw.r * c * Math.cos(az));
+          if (controlsRef.current) controlsRef.current.target.set(0, 0, 0);
+          camera.lookAt(0, 0, 0);
+        }
+      } else {
+        sw.t0 = null;
+      }
+    }
 
     // Camera owner for this frame (see sceneRefs.cameraOwner).
     {
@@ -276,10 +392,12 @@ export default function CameraRig({ camDist }) {
       // first tour exit in 'tween' for its whole duration.
       const cinematic = overtureActive || introPhase < 5 || s.tmPhase === 'tour' ||
         sceneRefs.tmExitLive ||
-        handoverLive;
+        handoverLive || minuteLive;
       sceneRefs.cameraOwner = d.active || d.quiet < 30 ? 'user' : (tweening || cinematic) ? 'tween' : 'ambient';
     }
 
+    // Whether the idle rule (the last branch below) has the galaxy turning.
+    let idleTurn = false;
     if (controlsRef.current) {
       if (handover.speed != null && !handover.cancelled) {
         // Velocity-matched handover: the overture's final glide is still
@@ -290,17 +408,63 @@ export default function CameraRig({ camDist }) {
         idleFrames.current = 999;
       } else if (introPhase < 5) {
         controlsRef.current.autoRotate = false;
-      } else if (overtureActive) {
+      } else if (overtureActive || minuteLive) {
         controlsRef.current.autoRotate = false;
       } else if (supernovaPhase !== 'idle' && supernovaPhase !== 'complete') {
         controlsRef.current.autoRotate = false;
-      } else if (roulettePhase === 'reveal') {
-        controlsRef.current.autoRotate = true;
       } else {
         if (!introStarted.current) introStarted.current = true;
         idleFrames.current++;
-        controlsRef.current.autoRotate = idleFrames.current > 300;
+        idleTurn = idleFrames.current > 300;
+        controlsRef.current.autoRotate = idleTurn;
       }
+    }
+
+    // ── Idle levelling: the idle turn is always level ───────────────────────
+    // The turn goes round the vertical axis, so it reads as a level, sideways
+    // movement only from near home's viewing height. A hand can leave the
+    // camera at any height, and so can a fly that keeps the viewing direction.
+    // On the frame the idle rule brings the turn back, a camera more than a
+    // degree off home's height starts a glide back to it, about whatever the
+    // controls look at; the controls keep turning it meanwhile, and its
+    // distance is left alone. One glide per return of the turn, never a pull
+    // that holds the camera there. A hand, a fly or a directed piece ends it
+    // where it stands, and it never starts under a held press: the idle clock
+    // starts again when the hand lets go (onEnd). The breathing offset is
+    // taken off first and the breathing block below puts a fresh one on the
+    // new position.
+    {
+      const lv = level.current;
+      const controls = controlsRef.current;
+      const s = useStore.getState();
+      const can = idleTurn && !drag.current.active && !!controls && levelAllowed(s, sceneRefs) && !gsap.isTweening(camera.position);
+      if (!can) {
+        lv.on = false;
+      } else {
+        const b = breathe.current;
+        if (!lv.was) {
+          _base.copy(camera.position).sub(b.applied).sub(controls.target);
+          const el0 = elevationDeg(_base.x, _base.y, _base.z);
+          if (levelNeeded(el0, REST_EL)) {
+            lv.on = true;
+            lv.t = 0;
+            lv.el0 = el0;
+            lv.D = levelSeconds(el0, REST_EL);
+          }
+        }
+        if (lv.on) {
+          // A frame after a hidden tab can be seconds long: no jump.
+          lv.t += Math.min(delta, 0.05);
+          camera.position.sub(b.applied);
+          b.applied.set(0, 0, 0);
+          _base.copy(camera.position).sub(controls.target);
+          setElevation(_base, levelElevation(lv.el0, REST_EL, lv.t, lv.D));
+          camera.position.copy(_base).add(controls.target);
+          if (lv.t >= lv.D) lv.on = false;
+        }
+      }
+      lv.was = can;
+      sceneRefs.idleLevelling = lv.on;
     }
 
     // ── Camera breathing (ADDENDUM 1 section 4 item 1) ──────────────────────
@@ -338,8 +502,9 @@ export default function CameraRig({ camDist }) {
         b.slowResume = true;
       }
 
-      const directed = b.killed || reducedRef.current || introPhase < 5 ||
-        (overtureActive && overtureBeat === 2);
+      // The film (from the fly-in through the title and every beat) is still
+      // where it is not directed: no breathing under any of it.
+      const directed = b.killed || reducedRef.current || introPhase < 5 || overtureActive || minuteLive;
       if (flying) {
         b.applied.set(0, 0, 0);
         b.gain = 0;
@@ -376,7 +541,7 @@ export default function CameraRig({ camDist }) {
     }
 
     // Subtle cursor parallax (desktop only, after intro and after the film)
-    if (TIER !== 'LOW' && introPhase >= 5 && !overtureActive) {
+    if (TIER !== 'LOW' && introPhase >= 5 && !overtureActive && !minuteLive) {
       const targetX = mouseRef.current.x * PARALLAX_STRENGTH;
       const targetY = -mouseRef.current.y * PARALLAX_STRENGTH;
       const prev = parallaxOffset.current;
@@ -396,23 +561,66 @@ export default function CameraRig({ camDist }) {
   // is not permanent — see the useFrame breathing block, which releases it
   // again once idleFrames (reset to 0 right here) crosses the same threshold
   // that brings autoRotate back.
+  // The hand has the camera: on the first pointer move of a press, or at once
+  // for a wheel. A press that never moves (a plain click, which during the
+  // film is a skip) leaves the pull-back and its handover running.
+  // The opening story's fade up (introFadeUp) takes no hand: a wheel or a
+  // drag in the dark the title leaves is ignored (onStart does not arm a
+  // press that starts there either).
+  const takeHand = () => {
+    if (introFadeUp(useMinute.getState(), sceneRefs.cine)) return;
+    press.current.armed = false;
+    sceneRefs.handover.cancelled = true;
+    sceneRefs.handover.speed = null;
+    if (controlsRef.current) controlsRef.current.autoRotateSpeed = 0.3;
+  };
+
+  // OrbitControls' start carries no event, so the window says what started
+  // it: a wheel in the same dispatch, or a press whose moves come next.
+  useEffect(() => {
+    const opts = { capture: true, passive: true };
+    const onDown = (e) => { press.current.x = e.clientX; press.current.y = e.clientY; };
+    const onMove = (e) => {
+      const p = press.current;
+      if (p.armed && handMoved(e.clientX - p.x, e.clientY - p.y, e.pointerType)) takeHand();
+    };
+    const onWheel = () => { press.current.wheelAt = performance.now(); };
+    window.addEventListener('pointerdown', onDown, opts);
+    window.addEventListener('pointermove', onMove, opts);
+    window.addEventListener('wheel', onWheel, opts);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, opts);
+      window.removeEventListener('pointermove', onMove, opts);
+      window.removeEventListener('wheel', onWheel, opts);
+    };
+  }, []);
+
   const onStart = () => {
     drag.current.active = true;
     drag.current.quiet = 0;
     idleFrames.current = 0;
-    sceneRefs.handover.cancelled = true;
-    sceneRefs.handover.speed = null;
+    // The glide back to level stops where it stands: no motion under a hand.
+    level.current.on = false;
+    // A press or a wheel that starts in the opening story's fade up is never
+    // a hand, however long it lasts (introFadeUp).
+    if (introFadeUp(useMinute.getState(), sceneRefs.cine)) press.current.armed = false;
+    else if (handStartsAt(press.current.wheelAt, performance.now())) takeHand();
+    else press.current.armed = true;
     breathe.current.killed = true;
     breathe.current.applied.set(0, 0, 0);
     breathe.current.gain = 0;
     breathe.current.slowResume = false;
     breathe.current.resumeElapsed = 0;
-    if (controlsRef.current) controlsRef.current.autoRotateSpeed = 0.3;
   };
 
   const onEnd = () => {
+    press.current.armed = false;
     drag.current.active = false;
     drag.current.quiet = 0;
+    // The idle clock starts when the hand lets go, not when it went down: the
+    // turn and the glide back to level come 300 frames after the release,
+    // however long the press was held.
+    idleFrames.current = 0;
   };
 
   return (

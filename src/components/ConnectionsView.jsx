@@ -11,10 +11,9 @@ export default function ConnectionsView() {
       (s) => s.connFocusIdx,
       (connFocusIdx) => {
         const {
-          curPos, catPos, diseases, neighbors, sizeMode, activeMode, roulettePhase,
+          curPos, catPos, diseases, neighbors, sizeMode, activeMode,
         } = useStore.getState();
         if (!curPos) return;
-        if (roulettePhase !== 'idle') return;
 
         // Kill any running tweens
         tweensRef.current.forEach((t) => t.kill());

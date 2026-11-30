@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, basename } from 'node:path';
 import diseases from '../data/diseases.json';
 import { buildTimeMachineData } from '../src/utils/timeMachineData';
 import {
@@ -14,11 +16,15 @@ import {
   HIV_FADE_SEAT,
   DETONATION_SEAT,
   layoutRadius,
-  tourPreempted,
-  tourGate,
+  tourSubjectAt,
+  FINALE_SPLIT,
+  tourExtraHolds,
 } from '../src/components/TimeMachine';
+import { READ_PER_CHAR_MS } from '../src/utils/storyTiming';
 import { ACCENT_MAX_RATE } from '../src/utils/timeMachineData';
 import { captionNames } from '../src/utils/captions';
+import { glossOf, plainName } from '../src/content/plainWords';
+import { captionHasGloss } from '../src/utils/labelLayout';
 
 const idMap = Object.fromEntries(diseases.map((d, i) => [d.id, i]));
 const data = buildTimeMachineData(diseases);
@@ -169,10 +175,32 @@ describe('buildTourTimeline', () => {
 // The tour ratchets instead of lerping. Asserted on the built timeline, not
 // observed: "the 1996 to 2019 leg is a 1.30 s sweep followed by six 360 ms
 // stairs" is a property of the data structure or it is nothing.
+describe('the tour as played: the two pauses with a new micro line hold for its reading time', () => {
+  const base = buildTourTimeline(data, data.nYears - 1);
+  const extra = tourExtraHolds(caps);
+  const played = buildTourTimeline(data, data.nYears - 1, false, extra);
+
+  it('adds the reading rate times the micro line length to those two pauses only', () => {
+    expect(Object.keys(extra).sort()).toEqual(['detonation', 'hivSurge']);
+    expect(extra.hivSurge).toBeCloseTo(READ_PER_CHAR_MS * caps.hivSurge.micro.length / 1000, 9);
+    expect(extra.detonation).toBeCloseTo(READ_PER_CHAR_MS * caps.detonation.micro.length / 1000, 9);
+    const want = TOUR_HOLDS.map((h, i) => h + (extra[base.pauses[i].kind] || 0));
+    expect(played.pauses.map((p) => p.hold)).toEqual(want);
+  });
+
+  it('is longer than the boarded tour by exactly those seconds, normal and reduced', () => {
+    const add = extra.hivSurge + extra.detonation;
+    expect(played.end).toBeCloseTo(base.end + add, 6);
+    const rBase = buildTourTimeline(data, data.nYears - 1, true);
+    const rPlayed = buildTourTimeline(data, data.nYears - 1, true, extra);
+    expect(rPlayed.end).toBeCloseTo(rBase.end + add, 6);
+  });
+});
+
 describe('the staircase (addendum 1 section 2.2)', () => {
   const tl = buildTourTimeline(data, data.nYears - 1);
 
-  it('runs the whole tour in 31.0 s or less', () => {
+  it('runs the boarded tour (before the micro lines\' reading time) in 31.0 s or less', () => {
     expect(tl.end).toBeLessThanOrEqual(31.0);
     // The boarded total: 1.30 rewind + 2.16 + 3.46 + 0.65 + 0.65 + 1.08 legs
     // + 21.00 of holds, against the shipped 33.35.
@@ -516,7 +544,30 @@ describe('buildTourTimeline reduced motion', () => {
 
 describe('buildTourCaptions', () => {
   it('derives the rules pause from the span of the file', () => {
-    expect(caps.rules.lines[0]).toBe('35 years of attention, year by year.');
+    expect(caps.rules.lines[0]).toBe(`${data.nYears} years of research, year by year.`);
+  });
+
+  it('says research, as "To the edge" does, where the card is about research in general', () => {
+    expect(caps.peak.lines[0]).toBe('Research can move this fast.');
+    for (const k of ['rules', 'peak']) expect(caps[k].lines.join(' ')).not.toMatch(/attention/i);
+  });
+
+  it('says what a sphere is and "research papers" at the first use in the tour', () => {
+    expect(caps.rules.data).toBe('Sphere size: research papers from that year.');
+    expect(caps.rules.data).not.toMatch(/Node/);
+  });
+
+  it('describes each disease in plain words at the pause that first names it', () => {
+    // The line above already starts with the name, so the micro line is the
+    // description alone, capitalised, with a full stop.
+    const cap = (g) => g[0].toUpperCase() + g.slice(1) + '.';
+    expect(caps.hivSurge.data.startsWith(plainName(hiv))).toBe(true);
+    expect(caps.hivSurge.micro).toBe(cap(glossOf(hiv)));
+    expect(caps.detonation.data.startsWith(plainName(covid))).toBe(true);
+    expect(caps.detonation.micro).toBe(cap(glossOf(covid)));
+    // The later pauses about the same disease do not repeat it.
+    expect(caps.hivFade.micro).toBeUndefined();
+    expect(caps.peak.micro).toBeUndefined();
   });
 
   it('derives the HIV surge from the file first year and 1996', () => {
@@ -564,9 +615,21 @@ describe('buildTourCaptions', () => {
   });
 
   it('derives the detonation and the peak from covid own series', () => {
-    expect(caps.detonation.data).toBe('COVID-19: 289 papers in 2019, 94,604 in 2020.');
-    expect(at(covid, 2021)).toBe(141953);
-    expect(caps.peak.data).toBe('141,953 COVID-19 papers in 2021 alone.');
+    const fmt = (n) => n.toLocaleString('en-US');
+    const best = Math.max(...covid.yearlyPapers);
+    const bestYear = covid.yearStart + covid.yearlyPapers.indexOf(best);
+    expect(caps.detonation.data).toBe(`COVID-19: ${fmt(at(covid, 2019))} papers in 2019, ${fmt(at(covid, 2020))} in 2020.`);
+    expect(caps.peak.data).toBe(`${fmt(best)} COVID-19 papers in ${bestYear} alone.`);
+  });
+
+  it('moves the detonation caption with the data, not with a snapshot', () => {
+    const bumped = diseases.map((d) => d.id === 'covid-19'
+      ? { ...d, yearlyPapers: d.yearlyPapers.map((v, i) => (d.yearStart + i === 2020 ? v + 7 : v)) }
+      : d);
+    const c2 = buildTourCaptions(bumped, idMap, buildTimeMachineData(bumped));
+    const fmt = (n) => n.toLocaleString('en-US');
+    expect(c2.detonation.data).not.toBe(caps.detonation.data);
+    expect(c2.detonation.data).toBe(`COVID-19: ${fmt(at(covid, 2019))} papers in 2019, ${fmt(at(covid, 2020) + 7)} in 2020.`);
   });
 
   it('says the spine once on the peak card, in the file own numbers', () => {
@@ -574,8 +637,10 @@ describe('buildTourCaptions', () => {
     const pkYear = hiv.yearStart + hiv.yearlyPapers.indexOf(pk);
     const years = pkYear - hiv.yearStart;
     const passYear = covid.yearStart + covid.yearlyPapers.findIndex((v) => v > pk);
-    expect(years).toBe(24);
-    expect(passYear).toBe(2020);
+    expect(years).toBeGreaterThan(0);
+    expect(Number.isFinite(passYear)).toBe(true);
+    expect(passYear).toBeGreaterThanOrEqual(covid.yearStart);
+    expect(passYear).toBeLessThanOrEqual(covid.yearStart + covid.yearlyPapers.length - 1);
     expect(caps.peak.lines[1]).toBe(`HIV/AIDS took ${years} years to reach ${pk.toLocaleString('en-US')} papers a year. COVID-19 passed that in ${passYear}.`);
   });
   it('drops the spine line when no year of covid exceeds the HIV peak', () => {
@@ -585,28 +650,33 @@ describe('buildTourCaptions', () => {
   });
 
   it('derives the cooling line from the last year in the file', () => {
-    expect(caps.cooling.lines[0]).toBe('The surge cools: 59,650 papers in 2024.');
+    const lastYear = covid.yearStart + covid.yearlyPapers.length - 1;
+    expect(caps.cooling.lines[0]).toBe(`The surge cools: ${at(covid, lastYear).toLocaleString('en-US')} papers in ${lastYear}.`);
   });
 
   it('derives the flatline from rheumatic heart disease best year and toll', () => {
     expect(caps.flatline.lines[0]).toBe('Rheumatic heart disease never surged at all.');
-    expect(caps.flatline.data).toBe('Its best year: 569 papers. Its toll: 373,000 deaths, every year.');
+    const best = Math.max(...rhd.yearlyPapers);
+    expect(caps.flatline.data).toBe(`Its best year: ${best.toLocaleString('en-US')} papers. Its toll: ${rhd.mortality.toLocaleString('en-US')} deaths, every year.`);
   });
 
   it('sums the flatline micro-line within one disease, at render time', () => {
     const sum = rhd.yearlyPapers.reduce((a, b) => a + b, 0);
-    expect(sum).toBe(9905);
+    const fmt = (n) => n.toLocaleString('en-US');
+    const lastYear = rhd.yearStart + rhd.yearlyPapers.length - 1;
     expect(caps.flatline.micro).toBe(
-      'COVID-19 drew more papers in 2020 than rheumatic heart disease drew across 1990 to 2024 combined (94,604 versus 9,905).'
+      `COVID-19 drew more papers in 2020 than rheumatic heart disease drew across ${rhd.yearStart} to ${lastYear} combined (${fmt(at(covid, 2020))} versus ${fmt(sum)}).`
     );
   });
 
   it('states the HIV fade as the series supports it: a peak, then a decline', () => {
-    expect(caps.hivFade.lines[0]).toBe('Attention peaked in 2014 and has fallen since.');
+    const hivPeakYear = hiv.yearStart + hiv.yearlyPapers.indexOf(Math.max(...hiv.yearlyPapers));
+    expect(caps.hivFade.lines[0]).toBe(`Attention peaked in ${hivPeakYear} and has fallen since.`);
   });
 
   it('gives the finale micro-line its year range beside the summed series', () => {
-    expect(caps.flatline.micro).toContain('across 1990 to 2024');
+    const lastYear = rhd.yearStart + rhd.yearlyPapers.length - 1;
+    expect(caps.flatline.micro).toContain(`across ${rhd.yearStart} to ${lastYear}`);
   });
 
   it('keeps every caption free of em dashes and section signs', () => {
@@ -624,65 +694,48 @@ describe('buildTourCaptions', () => {
   });
 });
 
-// The auto-tour's one-shot slot. The bug this pins (review gate F1b): arming
-// the timer used to be what spent the tour, so a viewer who happened to have a
-// node selected when it came due lost the narrated tour for the whole session
-// without ever seeing a frame of it.
-describe('tourGate: consumed vs preempted', () => {
-  const free = {
-    selectedNode: null, activeMode: null, spotlightActive: false, storyActive: null,
-    tmPhase: 'idle', roulettePhase: 'idle', supernovaPhase: 'idle',
-  };
+// No automatic tour. The Time Machine tour starts only when a visitor asks for
+// it. These read the sources, so a later edit that brings the arming timer or
+// an unprompted startTimeMachine(true) back fails here.
+const SRC = join(__dirname, '..', 'src');
+const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
+function walk(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else if (/\.(jsx?|mjs|ts|tsx)$/.test(name)) out.push(full);
+  }
+  return out;
+}
 
-  it('runs when the field is free', () => {
-    expect(tourPreempted(free)).toBe(false);
-    expect(tourGate(free, false)).toBe('run');
-  });
-
-  it('reads every takeover as a preemption, not a consumption', () => {
-    const busy = [
-      { ...free, selectedNode: { index: 3 } },
-      { ...free, activeMode: 'velocity' },
-      { ...free, spotlightActive: true },
-      { ...free, storyActive: 'mismatch' },
-      { ...free, tmPhase: 'scrub' },
-      { ...free, roulettePhase: 'spinup' },
-      { ...free, supernovaPhase: 'burst' },
-    ];
-    for (const s of busy) {
-      expect(tourPreempted(s)).toBe(true);
-      expect(tourGate(s, false)).toBe('preempted');
+describe('no automatic tour', () => {
+  it('TimeMachine.jsx and sceneRefs.js carry no arming code', () => {
+    for (const file of ['components/TimeMachine.jsx', 'sceneRefs.js']) {
+      const text = read(file);
+      for (const word of ['TOUR_ARM_DELAY', 'tourArmPending', 'tourGate']) {
+        expect(text.includes(word), `${file} still contains ${word}`).toBe(false);
+      }
     }
   });
 
-  it('does not treat a settled supernova as a takeover', () => {
-    expect(tourPreempted({ ...free, supernovaPhase: 'complete' })).toBe(false);
-    expect(tourGate({ ...free, supernovaPhase: 'complete' }, false)).toBe('run');
+  it('only a visitor handler, the dev hook and the store name startTimeMachine(true) or startTimeMachine(!', () => {
+    // TimeRail.jsx is the rail's replay button (a visitor's click, inside the
+    // Time Machine). The top bar and the home band have no button for it.
+    const allowed = new Set(['TimeMachine.jsx', 'TimeRail.jsx', 'store.js']);
+    const found = walk(SRC)
+      .filter((f) => /startTimeMachine\((true|!)/.test(readFileSync(f, 'utf8')))
+      .map((f) => basename(f))
+      .sort();
+    expect(found.filter((f) => !allowed.has(f))).toEqual([]);
   });
 
-  it('leaves the slot unspent after a preemption, so the tour re-arms', () => {
-    // The exact session the fix is about: preempted by a selection, then the
-    // viewer deselects. Nothing has consumed the tour, so it can still run.
-    let consumed = false;
-    const preempted = { ...free, selectedNode: { index: 3 } };
-    const first = tourGate(preempted, consumed);
-    expect(first).toBe('preempted');
-    if (first === 'run') consumed = true;   // the caller's rule: only 'run' spends it
-    expect(consumed).toBe(false);
-
-    const second = tourGate(free, consumed);
-    expect(second).toBe('run');
-    if (second === 'run') consumed = true;
-    expect(consumed).toBe(true);
-
-    // ...and it is a one-shot: once spent, never again, whatever the field says.
-    expect(tourGate(free, consumed)).toBe('consumed');
-  });
-
-  it('is consumed by a Time Machine the viewer opened themselves', () => {
-    // startTimeMachine flips tmPhase, which is what latches `consumed` in the
-    // component; the gate then refuses regardless of the field being free again.
-    expect(tourGate(free, true)).toBe('consumed');
+  it('inside TimeMachine.jsx the call sits in the __tour dev hook', () => {
+    const text = read('components/TimeMachine.jsx');
+    const hook = text.slice(text.indexOf('window.__tour = {'));
+    const calls = text.match(/startTimeMachine\((true|!)/g) || [];
+    const hookCalls = hook.match(/startTimeMachine\((true|!)/g) || [];
+    expect(calls.length).toBe(hookCalls.length);
   });
 });
 
@@ -696,5 +749,86 @@ describe('midSentence', () => {
     expect(midSentence('HIV/AIDS')).toBe('HIV/AIDS');
     expect(midSentence('COVID-19')).toBe('COVID-19');
     expect(midSentence('COPD')).toBe('COPD');
+  });
+});
+
+describe('tourSubjectAt: the pause subject the tour labels always keep', () => {
+  const tl = buildTourTimeline(data, data.nYears - 1);
+  const at = (k, frac = 0.5) => tl.pauseAt[k] + frac * tl.pauses[k].hold;
+  const idx = (kind) => tl.pauses.findIndex((p) => p.kind === kind);
+
+  it('has no subject before the first pause and at the rules card', () => {
+    expect(tourSubjectAt(tl, 0)).toBe(null);
+    expect(tourSubjectAt(tl, at(idx('rules')))).toBe(null);
+  });
+
+  it('names the disease each pause is about', () => {
+    expect(tourSubjectAt(tl, at(idx('hivSurge')))).toBe('hiv-aids');
+    expect(tourSubjectAt(tl, at(idx('hivFade')))).toBe('hiv-aids');
+    expect(tourSubjectAt(tl, at(idx('detonation')))).toBe('covid-19');
+    expect(tourSubjectAt(tl, at(idx('peak')))).toBe('covid-19');
+    const f = idx('finale');
+    expect(tourSubjectAt(tl, tl.pauseAt[f] + 0.1)).toBe('covid-19');
+    expect(tourSubjectAt(tl, tl.pauseAt[f] + FINALE_SPLIT + 0.01)).toBe('rheumatic-heart-disease');
+  });
+
+  it('keeps the last pause subject across the leg that follows it', () => {
+    const k = idx('hivSurge');
+    const legMid = (tl.pauseAt[k] + tl.pauses[k].hold + tl.pauseAt[k + 1]) / 2;
+    expect(tourSubjectAt(tl, legMid)).toBe('hiv-aids');
+  });
+
+  it('every subject it names is a disease in the data', () => {
+    for (let t = 0; t <= tl.end; t += 0.25) {
+      const id = tourSubjectAt(tl, t);
+      if (id) expect(idMap[id]).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
+
+describe('the tour harness and the film\'s names', () => {
+  it('__tour.seek ending the film clears the film\'s own names object', () => {
+    const src = readFileSync(new URL('../src/components/TimeMachine.jsx', import.meta.url), 'utf8');
+    const seek = src.slice(src.indexOf('seek: (pauseIndex'), src.indexOf('resume: () =>', src.indexOf('seek: (pauseIndex')));
+    expect(seek).toMatch(/finishOverture\(\);[\s\S]*filmLabelsOff\(\);/);
+    expect(src).toMatch(/import \{ filmLabelsOff \} from '\.\/OvertureSequence';/);
+  });
+});
+
+describe('the plain description of each pause subject is on screen (whole review I1)', () => {
+  // The card each subject is seen under, and whether the name layer adds the
+  // description under the name: by the rule, when the card does not print it.
+  const tl = buildTourTimeline(data, data.nYears - 1, false, tourExtraHolds(caps));
+  const cardAt = (k, t) => {
+    const kind = tl.pauses[k].kind;
+    if (kind === 'finale') return t >= tl.pauseAt[k] + FINALE_SPLIT ? caps.flatline : caps.cooling;
+    return caps[kind];
+  };
+  it('every pause with a subject: on the card, or drawn under the name', () => {
+    let added = 0, onCard = 0;
+    for (let k = 0; k < tl.pauses.length; k++) {
+      const times = tl.pauses[k].kind === 'finale' ? [tl.pauseAt[k] + 0.1, tl.pauseAt[k] + FINALE_SPLIT + 0.1] : [tl.pauseAt[k] + 0.1];
+      for (const t of times) {
+        const id = tourSubjectAt(tl, t);
+        if (!id) continue;
+        const d = diseases[idMap[id]];
+        const card = cardAt(k, t);
+        if (captionHasGloss(card, glossOf(d))) onCard++; else added++;
+      }
+    }
+    expect(onCard).toBeGreaterThan(0);
+    expect(added).toBeGreaterThan(0);
+  });
+  it('the closing subject\'s card does not print it, so the name layer does', () => {
+    const rhd = diseases[idMap['rheumatic-heart-disease']];
+    expect(captionHasGloss(caps.flatline, glossOf(rhd))).toBe(false);
+    // The two pauses that print it as their small line.
+    expect(captionHasGloss(caps.hivSurge, glossOf(diseases[idMap['hiv-aids']]))).toBe(true);
+    expect(captionHasGloss(caps.detonation, glossOf(diseases[idMap['covid-19']]))).toBe(true);
+  });
+  it('the name layer reads the rule from the card, not from an id', () => {
+    const src = readFileSync(new URL('../src/components/NodeLabels.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/captionHasGloss\(/);
+    expect(src).not.toMatch(/rheumatic-heart-disease/);
   });
 });
