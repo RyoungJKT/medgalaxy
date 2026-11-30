@@ -21,7 +21,7 @@
 - Colours on screen never cross the bloom threshold (luminance 1.0 in `PostFX.jsx`): additive effect colours stay under 1.0 per channel after opacity.
 - The frame loop does not allocate: no new arrays, objects or closures per frame in `useFrame` or in `edge2Cine`.
 - The first built file stays under 921,000 bytes (`npm run build`; today 653,512).
-- Shell: start every command with `cd /Users/darwin/Documents/Claude/medgalaxy-next`. In zsh quote globs. No foreground `sleep`. Never start or stop the server on port 5280 and never run `npm run build` while another task may be checking pictures (use the tools' own dev server: `node tools/with-server.mjs --port <your port> -- <script>`).
+- Shell: start every command with `cd` into this repo's folder. In zsh quote globs. No foreground `sleep`. Never start or stop the server on port 5280 and never run `npm run build` while another task may be checking pictures (use the tools' own dev server: `node tools/with-server.mjs --port <your port> -- <script>`).
 - Commit only the files your task names, by explicit path (`git add <paths>`). If `git commit` reports the index is locked, wait a moment and try again. A failing test in a file your task does not own is not yours to fix: report it.
 
 ## Review Focus
