@@ -11,8 +11,12 @@ import { TIER } from '../utils/tiers';
 import { ASM, assemblySeat } from '../utils/assembly';
 import { cameraBreathe, breatheResumeGain } from '../utils/motion';
 import { REST_ROTATE_SPEED, SEAT, seatPos } from './OvertureSequence';
+import { elevationDeg, levelNeeded, levelSeconds, levelElevation, setElevation, levelAllowed } from '../utils/idleLevel';
 
 const PARALLAX_STRENGTH = 3.0;
+
+// The height the idle turn is seen from: home's (src/utils/idleLevel.js).
+const REST_EL = SEAT.rest.el;
 
 // Behind the title, once the fly-in has landed and until the click: a slow
 // sway about the fly-in's end seat, azimuth only (radius and elevation fixed).
@@ -63,6 +67,10 @@ export default function CameraRig({ camDist }) {
   // The press OrbitControls is handling: where it went down, whether its first
   // move is still to come, and when the last wheel event arrived.
   const press = useRef({ armed: false, x: 0, y: 0, wheelAt: -Infinity });
+  // The glide back to home's viewing height when the idle turn comes on:
+  // whether one is running, whether it could run last frame, its clock, its
+  // length and the height it started from.
+  const level = useRef({ on: false, was: false, t: 0, D: 0, el0: 0 });
   // prefers-reduced-motion, read once on mount (the same pattern OvertureSequence
   // and TimeMachine use). The film's reduced path replaces every camera move
   // with stillness; an ambient drift underneath it would be the one motion that
@@ -387,6 +395,8 @@ export default function CameraRig({ camDist }) {
       sceneRefs.cameraOwner = d.active || d.quiet < 30 ? 'user' : (tweening || cinematic) ? 'tween' : 'ambient';
     }
 
+    // Whether the idle rule (the last branch below) has the galaxy turning.
+    let idleTurn = false;
     if (controlsRef.current) {
       if (handover.speed != null && !handover.cancelled) {
         // Velocity-matched handover: the overture's final glide is still
@@ -404,8 +414,56 @@ export default function CameraRig({ camDist }) {
       } else {
         if (!introStarted.current) introStarted.current = true;
         idleFrames.current++;
-        controlsRef.current.autoRotate = idleFrames.current > 300;
+        idleTurn = idleFrames.current > 300;
+        controlsRef.current.autoRotate = idleTurn;
       }
+    }
+
+    // ── Idle levelling: the idle turn is always level ───────────────────────
+    // The turn goes round the vertical axis, so it reads as a level, sideways
+    // movement only from near home's viewing height. A hand can leave the
+    // camera at any height, and so can a fly that keeps the viewing direction.
+    // On the frame the idle rule brings the turn back, a camera more than a
+    // degree off home's height starts a glide back to it, about whatever the
+    // controls look at; the controls keep turning it meanwhile, and its
+    // distance is left alone. One glide per return of the turn, never a pull
+    // that holds the camera there. A hand, a fly or a directed piece ends it
+    // where it stands, and it never starts under a held press: the idle clock
+    // starts again when the hand lets go (onEnd). The breathing offset is
+    // taken off first and the breathing block below puts a fresh one on the
+    // new position.
+    {
+      const lv = level.current;
+      const controls = controlsRef.current;
+      const s = useStore.getState();
+      const can = idleTurn && !drag.current.active && !!controls && levelAllowed(s, sceneRefs) && !gsap.isTweening(camera.position);
+      if (!can) {
+        lv.on = false;
+      } else {
+        const b = breathe.current;
+        if (!lv.was) {
+          _base.copy(camera.position).sub(b.applied).sub(controls.target);
+          const el0 = elevationDeg(_base.x, _base.y, _base.z);
+          if (levelNeeded(el0, REST_EL)) {
+            lv.on = true;
+            lv.t = 0;
+            lv.el0 = el0;
+            lv.D = levelSeconds(el0, REST_EL);
+          }
+        }
+        if (lv.on) {
+          // A frame after a hidden tab can be seconds long: no jump.
+          lv.t += Math.min(delta, 0.05);
+          camera.position.sub(b.applied);
+          b.applied.set(0, 0, 0);
+          _base.copy(camera.position).sub(controls.target);
+          setElevation(_base, levelElevation(lv.el0, REST_EL, lv.t, lv.D));
+          camera.position.copy(_base).add(controls.target);
+          if (lv.t >= lv.D) lv.on = false;
+        }
+      }
+      lv.was = can;
+      sceneRefs.idleLevelling = lv.on;
     }
 
     // ── Camera breathing (ADDENDUM 1 section 4 item 1) ──────────────────────
@@ -540,6 +598,8 @@ export default function CameraRig({ camDist }) {
     drag.current.active = true;
     drag.current.quiet = 0;
     idleFrames.current = 0;
+    // The glide back to level stops where it stands: no motion under a hand.
+    level.current.on = false;
     // A press or a wheel that starts in the opening story's fade up is never
     // a hand, however long it lasts (introFadeUp).
     if (introFadeUp(useMinute.getState(), sceneRefs.cine)) press.current.armed = false;
@@ -556,6 +616,10 @@ export default function CameraRig({ camDist }) {
     press.current.armed = false;
     drag.current.active = false;
     drag.current.quiet = 0;
+    // The idle clock starts when the hand lets go, not when it went down: the
+    // turn and the glide back to level come 300 frames after the release,
+    // however long the press was held.
+    idleFrames.current = 0;
   };
 
   return (

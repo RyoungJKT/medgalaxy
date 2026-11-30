@@ -71,6 +71,10 @@ export const sceneRefs = {
   // Replaces the old per-frame displacement heuristic, which the addendum's
   // camera breathing tripped on every frame.
   cameraOwner: 'ambient',
+  // Whether the camera is gliding back to home's viewing height under the
+  // idle turn (src/utils/idleLevel.js), published by CameraRig every frame.
+  // Read by the checks.
+  idleLevelling: false,
   // Read by the harness (tools/verify-dpr.mjs, tools/perf-standin.mjs): the
   // pixel ratio AdaptiveDpr applies. Since Task 3 (2026-11-22 plan) there is
   // one ratio in every phase, so `current` and `rest` both hold it; `switches`
