@@ -7,6 +7,20 @@ export function pickBlocked(s, m, cine) {
   return !!s.overtureActive || !!s.storyActive || introFadeUp(m, cine);
 }
 
+// A press on a sphere that moved is a drag of the camera, not a pick. The 3D
+// library calls the sphere click whenever the press and the release both land
+// on spheres, however far apart, so a visitor spinning the galaxy used to
+// select whatever sphere the release ended over. `delta` is the distance in
+// px between the press and the release, as the library hands it to the click;
+// the slop is the one CameraRig uses to say a hand took the camera (a click
+// or a tap routinely carries a few px). An unknown distance never blocks a
+// pick.
+export const PRESS_SLOP = { touch: 10, mouse: 4 };
+export function pressWasDrag(delta, pointerType) {
+  if (!Number.isFinite(delta)) return false;
+  return delta > (pointerType === 'touch' ? PRESS_SLOP.touch : PRESS_SLOP.mouse);
+}
+
 // The opening story (kind 'intro') is fading up from the dark the title
 // leaves: asked for and not yet begun by its engine (`cine.on` false), or
 // begun with its sheet (`cine.dip`) still above 0. `m` is useMinute's state,

@@ -6,7 +6,7 @@ import gsap from 'gsap';
 import useStore from '../store';
 import { sceneRefs } from '../sceneRefs';
 import { useMinute } from '../minuteStore';
-import { introFadeUp } from '../utils/pickGate';
+import { introFadeUp, PRESS_SLOP } from '../utils/pickGate';
 import { TIER } from '../utils/tiers';
 import { ASM, assemblySeat } from '../utils/assembly';
 import { cameraBreathe, breatheResumeGain } from '../utils/motion';
@@ -35,8 +35,9 @@ export function handStartsAt(wheelAt, now) {
 }
 
 // A press becomes the hand taking the camera only once it moves past a slop
-// from where it went down: a tap routinely carries 1 to 3 px of movement.
-export const HAND_SLOP = { touch: 10, mouse: 4 };
+// from where it went down: a tap routinely carries 1 to 3 px of movement. The
+// same slop says a press on a sphere was a drag and not a pick (pickGate.js).
+export const HAND_SLOP = PRESS_SLOP;
 export function handMoved(dx, dy, pointerType) {
   return Math.hypot(dx, dy) > (pointerType === 'touch' ? HAND_SLOP.touch : HAND_SLOP.mouse);
 }

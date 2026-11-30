@@ -24,7 +24,7 @@ import plasmaVert from '../shaders/plasma.vert.glsl?raw';
 import plasmaFrag from '../shaders/plasma.frag.glsl?raw';
 import pulseVert from '../shaders/pulse.vert.glsl?raw';
 import pulseFrag from '../shaders/pulse.frag.glsl?raw';
-import { pickBlocked } from '../utils/pickGate';
+import { pickBlocked, pressWasDrag } from '../utils/pickGate';
 import { useMinute } from '../minuteStore';
 
 const _m4 = new THREE.Matrix4();
@@ -830,8 +830,14 @@ export default function DiseaseNodes() {
     useStore.getState().setHovered(null);
     document.body.style.cursor = 'default';
   };
+  // The kind of press that went down on the spheres (mouse, touch, pen): the
+  // click that follows does not say in every browser.
+  const pressType = useRef('mouse');
+  const onPointerDown = (e) => { pressType.current = e.pointerType || 'mouse'; };
   const onClick = (e) => {
     e.stopPropagation();
+    // A press that moved was a drag of the camera, not a pick (pickGate.js).
+    if (pressWasDrag(e.delta, pressType.current)) return;
     // The film or a self-playing story owns the camera.
     if (pickBlocked(useStore.getState(), useMinute.getState(), sceneRefs.cine)) return;
     if (e.instanceId !== undefined) {
@@ -847,6 +853,7 @@ export default function DiseaseNodes() {
       raycast={raycast}
       onPointerOver={onPointerOver}
       onPointerOut={onPointerOut}
+      onPointerDown={onPointerDown}
       onClick={onClick}
     />
   );
