@@ -20,9 +20,10 @@
 // soon as it is up, so the fly-in is usually still in flight and the click
 // lands it (startFilm). With reduced motion there is no title and the film
 // starts by itself; the clock then starts when filmStarted is set.
-// Every load adds ?film=1, because a lane reuses one browser profile and the
-// film ending writes medgalaxy.opening.seen, which would send the next load
-// straight to home.
+// Every load adds ?film=1. That dates from when the film's end wrote a seen
+// mark that sent the next load straight to home; the site writes none now
+// (every load opens on the title page), and film=1 is kept as a guard against
+// the harness's own home switch.
 //
 // Two assertion groups, because the invariant set contains two kinds of claim:
 //

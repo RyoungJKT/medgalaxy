@@ -429,7 +429,7 @@ describe('Replay the opening link', () => {
     expect(renderToStaticMarkup(React.createElement(Legend))).toContain('Replay the opening');
   });
 
-  it('stands down with Methodology while the rail is up', () => {
+  it('stands down while the rail is up', () => {
     for (const tmPhase of ['tour', 'scrub']) {
       mock.state = legendState({ tmPhase });
       expect(renderToStaticMarkup(React.createElement(Legend)), tmPhase).not.toContain('Replay the opening');

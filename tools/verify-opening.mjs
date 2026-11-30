@@ -8,8 +8,10 @@
 // Runs on the dev server at 1440x900, or with --mobile at 390x844 (scale 2,
 // touch, as tools/verify-edge2.mjs sets a phone). Every check that plays a
 // first visit opens its own browser, so nothing is stored between them (no
-// seen key); a returning visitor has localStorage['medgalaxy.opening.seen']
-// set before load. Nothing the story shows is typed in here: the stops come
+// seen key). Since 2026-12-01 the site remembers nothing between loads: every
+// visitor's load opens on the title page, and the seen key (its string is
+// read from src/utils/filmSeen.js) is this harness's own switch for a load
+// that lands straight on home, set before load. The site never writes it. Nothing the story shows is typed in here: the stops come
 // from src/utils/edgeStory2.js (introStops), the timeline from edge2Timeline
 // over them with the opening's options (the hero from edgeStory.js filmHero,
 // the touch words when helpers.isMob() says a phone, as the engine decides),
@@ -42,12 +44,12 @@
 //      hero's name (plainName) is on screen
 //   d  the end: the story inactive, the home band's one filled button
 //      (minute; home has no edge or edge2 button) on screen, the header
-//      visible, the hints shown, the seen key '1', sceneRefs.cine at
+//      visible, the hints shown, the seen key as it was at load (not written), sceneRefs.cine at
 //      rest, cineData null, the sheet 0, the drawn view and bank at rest, the
 //      bars and the counter block gone. The play's length is reported
 //   e  "skip intro" (the pill's own text) pressed 3 s into the story, and
 //      Escape pressed 0.4 s in: each ends at home as d
-//   f  a returning visitor (the key set): no title, no story, home at once
+//   f  the harness's home switch (the key set): no title, no story, home at once
 //   g  the key set and a replay ("Replay the opening", which loads the page
 //      with film=1): the title, a click, the story; the address has no
 //      film=1 once it plays
@@ -533,6 +535,10 @@ async function openPage({ seen = false, query = '', reduced = false, view = VIEW
   await page.setViewport(view);
   if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   if (seen) await page.evaluateOnNewDocument((k) => { try { localStorage.setItem(k, '1'); } catch (e) { /* blocked */ } }, SEEN_KEY);
+  // What the key holds at load. The site never writes or clears it (every
+  // visitor's load opens on the title page), so it must hold the same at the
+  // end of every play.
+  page.__seenKey = seen ? '1' : null;
   // The click's time on the page clock.
   await page.evaluateOnNewDocument(() => {
     window.__opClickAt = null;
@@ -616,7 +622,7 @@ async function endState(page) {
   if (!s.hintsShown) bad.push('hints not shown');
   if (!s.uiRevealed) bad.push('uiRevealed false');
   if (s.overtureActive) bad.push('overtureActive true');
-  if (s.key !== '1') bad.push(`the seen key is ${JSON.stringify(s.key)}`);
+  if (s.key !== (page.__seenKey ?? null)) bad.push(`the seen key is ${JSON.stringify(s.key)}, it was ${JSON.stringify(page.__seenKey ?? null)} at load (the site must not write it)`);
   if (s.cineDiff.length) bad.push(`cine ${s.cineDiff.join(', ')}`);
   if (!s.data) bad.push('cineData not null');
   if (!(s.sheet === 0)) bad.push(`the sheet ${s.sheet}`);
@@ -1225,7 +1231,7 @@ try {
     if (doneAt == null) bad.push('the film did not end at home within 60 s');
     let key_ = null;
     try { await settleHome(page); key_ = await page.evaluate((k) => localStorage.getItem(k), SEEN_KEY); } catch { /* reported */ }
-    if (key_ !== '1') bad.push(`the seen key ${JSON.stringify(key_)} after the film`);
+    if (key_ !== (page.__seenKey ?? null)) bad.push(`the seen key ${JSON.stringify(key_)} after the film (the site must not write it)`);
     check('i', '?opening=film: the film plays after the click (not the story) and ends at home', !bad.length,
       `${bad.join('; ') || 'ok'}; film on ${f2(filmOn)} s after the click, home ${f2(doneAt)} s after it`);
     await page.browser().close().catch(() => {});

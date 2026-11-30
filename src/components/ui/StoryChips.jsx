@@ -1,7 +1,10 @@
 import React, { useEffect } from 'react';
 import useStore from '../../store';
+import { useMinute } from '../../minuteStore';
+import { sceneRefs } from '../../sceneRefs';
 import { isMob } from '../../utils/helpers';
 import { markStarter } from '../../utils/returnFocus';
+import { resetView } from '../../utils/pickGate';
 
 const chips = [
   { id: 'researched', label: 'Most Researched' },
@@ -38,9 +41,20 @@ const hOut = e => {
   s.borderColor = 'rgba(255,255,255,0.22)';
 };
 
+// "Reset view", the row's last item. Not a story: it puts the view back as
+// home opens on it (pickGate.js resetView). Drawn quieter than the chips, with
+// a turn-back mark before its words.
+export const RESET_LABEL = 'Reset view';
+export const RESET_TITLE = 'Back to the starting view';
+export const onResetView = () => resetView(useStore.getState(), useMinute.getState(), sceneRefs.cine);
+const resetLook = {
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7,
+  background: 'transparent', color: '#cbd5e1', whiteSpace: 'nowrap',
+};
+
 // The story row. HomeBand (src/components/ui/HomeBand.jsx) owns where the row
 // sits and when it is on screen, and hands in `lead`, the filled "One minute"
-// button that heads the row.
+// button that heads the row. "Reset view" ends it.
 export default function StoryChips({ mob = isMob(), lead = null }) {
   const setStoryActive = useStore(s => s.setStoryActive);
 
@@ -70,8 +84,9 @@ export default function StoryChips({ mob = isMob(), lead = null }) {
   }, []);
 
   // A computer's chips take their padding from index.css (.home-band-chip),
-  // where it narrows with the window so the lead button and the six chips fit
-  // on one line from 1040 px up, also after the window is resized. A phone's
+  // where it narrows with the window so the lead button, the six chips and
+  // "Reset view" fit on one line from 1040 px up, also after the window is
+  // resized. A phone's
   // chips keep one height (38 px) whether their label takes one line or two.
   const btn = {
     ...chipBtnStyle, fontSize: mob ? 10 : 12,
@@ -104,6 +119,28 @@ export default function StoryChips({ mob = isMob(), lead = null }) {
           onMouseLeave={hOut}
         >{c.label}</button>
       ))}
+      {/* A computer: its padding comes from .home-band-chip like the chips',
+          and its words are left out where the window is too narrow for them
+          (index.css); the mark stays, named by the title and the label. A
+          phone held upright: a line of its own under the chips. */}
+      <button
+        className="home-band-chip home-band-reset"
+        data-mg-reset=""
+        aria-label={RESET_LABEL}
+        title={RESET_TITLE}
+        onClick={onResetView}
+        style={{ ...btn, ...resetLook, ...(mob ? { padding: '6px 14px', minHeight: 34 } : null) }}
+        // No hover glow on a touch screen: a tap would leave it lit, since
+        // this button, unlike a story chip, stays on screen after it.
+        onMouseEnter={mob ? undefined : hIn}
+        onMouseLeave={mob ? undefined : hOut}
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: '0 0 auto' }}>
+          <polyline points="1 4 1 10 7 10" />
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+        </svg>
+        <span className="home-band-reset-word">{RESET_LABEL}</span>
+      </button>
     </div>
   );
 }

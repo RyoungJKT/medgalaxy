@@ -135,7 +135,7 @@ export default function CameraRig({ camDist }) {
   // over a 2.5 degree arc the chord and the arc differ by parts in ten
   // thousand, so playback and seek agree to well under a pixel.
   useEffect(() => {
-    // A returning visitor (the film already seen) starts at home: the rest
+    // A load that lands straight on home (the harness's switch) starts there: the rest
     // seat about the origin, no fly-in drift, and the resting turn running as
     // it is when a film hands over.
     if (useStore.getState().overtureDone) {
@@ -304,6 +304,10 @@ export default function CameraRig({ camDist }) {
           // Fly back: maintain current viewing direction toward origin
           const dir = camera.position.clone().normalize();
           const targetPos = dir.multiplyScalar(camDist);
+          // "Reset view" (store.homeView): land at home's viewing height as
+          // well, from the side the camera is on. Any breathing offset rides
+          // along and is taken off by the breathing block as it always is.
+          if (flyTarget.level) setElevation(targetPos, REST_EL);
           tweenRef.current.push(
             gsap.to(camera.position, {
               x: targetPos.x,

@@ -12,7 +12,9 @@ import { DUR } from '../../utils/motion';
 // everywhere else. The root still covers the frame, so the whole screen is the
 // click target, and it keeps z-index 200 (the harness finds it by that).
 //
-// A returning visitor (PLAY_FILM false) and reduced motion never see it. Both
+// Every load shows it: nothing is remembered between loads, so a refresh
+// comes back here (src/utils/filmSeen.js). Reduced motion never sees it, nor
+// does a load the test harness asked to land on home (PLAY_FILM false). Both
 // are decided in the first render's state initialiser, not in an effect, so
 // the title cannot paint for one frame and vanish.
 

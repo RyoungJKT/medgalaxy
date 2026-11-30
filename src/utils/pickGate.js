@@ -38,6 +38,13 @@ export function introFadeUp(m, cine) {
 // The opening's fade up ignores it the same way.
 export function doubleClickReset(s, m, cine) {
   if (s.overtureActive || s.storyActive || introFadeUp(m, cine)) return;
+  closeWhatIsOpen(s);
+  // Deselect node and fly back
+  s.deselect();
+}
+
+// What both resets close before the camera moves.
+function closeWhatIsOpen(s) {
   // Stop spotlight
   if (s.spotlightActive) { s.setSpotlightActive(false); s.setSpotlightCaption(''); }
   // Close overlays
@@ -46,6 +53,16 @@ export function doubleClickReset(s, m, cine) {
   if (s.neglectMode) s.setNeglectMode(false);
   // Reset connection focus
   s.setConnFocusIdx(-1);
-  // Deselect node and fly back
-  s.deselect();
+}
+
+// The "Reset view" button at the end of home's story row (StoryChips.jsx).
+// It closes what a double click closes, and the camera goes back to the view
+// home opens on: centred, at home's distance and at home's viewing height
+// (store.homeView; a double click keeps the height the camera has). Ignored
+// where a double click is. Returns whether it ran.
+export function resetView(s, m, cine) {
+  if (s.overtureActive || s.storyActive || introFadeUp(m, cine)) return false;
+  closeWhatIsOpen(s);
+  s.homeView();
+  return true;
 }

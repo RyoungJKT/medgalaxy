@@ -10,7 +10,7 @@ import { TM_EXIT } from './utils/motion';
 import { groundFor } from './utils/stage';
 import { FLAGS } from './utils/urlFlags';
 import { selectionDistance } from './utils/framing';
-import { PLAY_FILM, writeFilmSeen } from './utils/filmSeen';
+import { PLAY_FILM } from './utils/filmSeen';
 import { sheetAtLoad } from './utils/opening';
 
 const TM_EXIT_TOTAL = TM_EXIT.total;
@@ -81,8 +81,9 @@ function settleFilm() {
   };
 }
 
-// A returning visitor (the film seen in this browser, no ?film=1) starts at
-// home: the fly-in landed and the film already handed over.
+// A load the test harness asked to land on home (src/utils/filmSeen.js, no
+// ?film=1) starts there: the fly-in landed and the film already handed over.
+// Every visitor's load starts at the title page.
 const RETURNING_STATE = PLAY_FILM ? null : { ...INTRO_DONE, ...settleFilm() };
 
 // A film visit (not reduced motion) opens under the film's sheet: until the
@@ -243,6 +244,16 @@ const useStore = create(
       });
     },
 
+    // "Reset view" (pickGate.resetView): nothing selected, and the camera
+    // back on the view home opens on. `level` lands the fly at home's viewing
+    // height too (CameraRig.jsx); a plain fly back keeps the camera's own.
+    homeView: () => {
+      set({
+        selectedNode: null,
+        flyTarget: { position: [0, 0, 0], radius: null, level: true },
+      });
+    },
+
     setHovered: (idx) => {
       if (idx == null || idx < 0) {
         set({ hoveredNode: null });
@@ -370,17 +381,16 @@ const useStore = create(
       set({ _overtureSkip: true });
     },
 
-    // Callable directly at any time (tools do). Records the film as seen, so
-    // the next load in this browser goes straight to home.
+    // Callable directly at any time (tools do). Nothing is recorded: the next
+    // load opens on the title page again (src/utils/filmSeen.js).
     finishOverture: () => {
-      writeFilmSeen();
       set(settleFilm());
     },
 
     // The opening story's hand over (src/utils/opening.js): the film's own
     // settle, so nothing of the film blocks the story's start, but home's
-    // chrome and hints stay hidden and the browser is not yet marked.
-    // finishOverture() at the story's end brings them and writes the mark.
+    // chrome and hints stay hidden. finishOverture() at the story's end
+    // brings them.
     settleForOpeningStory: () => {
       set({ ...settleFilm(), uiRevealed: false, hintsShown: false });
     },

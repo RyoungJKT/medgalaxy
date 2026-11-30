@@ -193,10 +193,11 @@ async function breathe() {
   log(`  ${ok(pairs.every((x) => x > 0.1 && x < 1.0))} the isolated channel stays inside (0.1%, 1.0%) of R0 at every phase`);
 
   // The directed stillness: the ignition in the film's hold. The seek freezes
-  // the film's own clock there; the camera must not move at all. The film
-  // ended above, so this browser is now a returning visitor: the seen mark is
-  // cleared before the reload or the page would open at home with no film.
-  await page.evaluate(() => { try { localStorage.removeItem('medgalaxy.opening.seen'); } catch (e) { void e; } });
+  // the film's own clock there; the camera must not move at all. The site
+  // writes no seen mark (every load opens on the title page); the harness's
+  // own home switch is cleared in case an earlier step set it, or the page
+  // would open at home with no film.
+  await page.evaluate((k) => { try { localStorage.removeItem(k); } catch (e) { void e; } }, FILM_SEEN_KEY);
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForFunction('window._store !== undefined', { timeout: 20000 });
   await dismiss();

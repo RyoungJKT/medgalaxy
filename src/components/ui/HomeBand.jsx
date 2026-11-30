@@ -8,7 +8,8 @@ import { markStarter, clearStarter, restoreStarter } from '../../utils/returnFoc
 
 // Home's bottom band: everything a visitor can play, in one row under one
 // heading. "One minute" comes first, as the page's only filled button; the
-// six stories follow as outlined chips (StoryChips.jsx lays the row out). On
+// six stories follow as outlined chips, and "Reset view" ends the row
+// (StoryChips.jsx lays the row out). On
 // screen only on home: not during the title or the opening, a story, the
 // Time Machine, the minute story, or while a disease is selected. The band
 // has no button for the Time Machine's tour and none for "Fly to the edge":
@@ -55,7 +56,7 @@ const primaryStyle = {
 };
 
 // The filled "One minute" button: a play mark, its name and one line on what
-// it shows. On a computer narrower than 1250 px the second line is left out
+// it shows. On a computer narrower than 1280 px the second line is left out
 // (.home-band-line, index.css) so the row still fits on one line; on a touch
 // screen it keeps both lines, and a phone held upright gives it the row's
 // full width.

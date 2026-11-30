@@ -245,17 +245,8 @@ describe('openingStep', () => {
 });
 
 // A fresh store per case with the page flags mocked.
-async function loadStore(writeFilmSeen) {
+async function loadStore() {
   vi.resetModules();
-  if (writeFilmSeen) {
-    vi.doMock('../src/utils/filmSeen', () => ({
-      FILM_SEEN_KEY: 'medgalaxy.opening.seen',
-      readFilmSeen: () => false,
-      writeFilmSeen,
-      shouldPlayFilm: (f, seen) => f || !seen,
-      PLAY_FILM: true,
-    }));
-  }
   const mod = await import('../src/store');
   return mod.default;
 }
@@ -266,9 +257,15 @@ describe('the store hands over to the story', () => {
     vi.doUnmock('../src/utils/filmSeen');
   });
 
-  it('settleForOpeningStory: the film settled, home hidden, nothing written; finishOverture brings home', async () => {
-    const write = vi.fn(() => true);
-    const useStore = await loadStore(write);
+  it('settleForOpeningStory: the film settled, home hidden; finishOverture brings home; nothing is written to storage at either', async () => {
+    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+    const prev = globalThis.window;
+    const write = vi.fn();
+    globalThis.window = { localStorage: { getItem: () => null, setItem: write }, location: { search: '' } };
+    let useStore;
+    try { useStore = await loadStore(); } finally {
+      if (hadWindow) globalThis.window = prev; else delete globalThis.window;
+    }
     const g = () => useStore.getState();
     g().markSceneReady();
     g().startOverture();
@@ -286,7 +283,7 @@ describe('the store hands over to the story', () => {
     g().finishOverture();
     expect(g().uiRevealed).toBe(true);
     expect(g().hintsShown).toBe(true);
-    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it('finishOverture does not throw when storage refuses to write', async () => {
@@ -297,7 +294,7 @@ describe('the store hands over to the story', () => {
       location: { search: '' },
     };
     try {
-      const useStore = await loadStore(null);
+      const useStore = await loadStore();
       const g = () => useStore.getState();
       g().settleForOpeningStory();
       expect(() => g().finishOverture()).not.toThrow();
@@ -318,10 +315,15 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
   });
 
   async function rig({ startReturns = true, becomesActive = true, engineOn = true } = {}) {
-    const write = vi.fn(() => true);
-    const useStore = await loadStore(write);
+    const useStore = await loadStore();
     const os = await import('../src/components/OvertureSequence.jsx');
     const g = () => useStore.getState();
+    // Counts the hand overs to home: finishOverture, wrapped. (It once wrote
+    // a mark to storage and the count was read off that; it writes nothing
+    // now.)
+    const realFinish = g().finishOverture;
+    const finish = vi.fn(() => realFinish());
+    useStore.setState({ finishOverture: finish });
     g().markSceneReady();
     g().startOverture();
     g().startFilm();
@@ -345,7 +347,7 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     const env = { getStore: g, getMinute: () => minute, refs, camDist: 1000 };
     const r = os.newOpeningRef();
     const run = (from, to) => { for (let now = from; now <= to; now += 16) os.openingFrame(r, now, env); };
-    return { os, g, minute, refs, env, r, run, write };
+    return { os, g, minute, refs, env, r, run, finish };
   }
 
   it('(a) a start that returns false: the sheet 0, home whole, finishOverture once', async () => {
@@ -357,9 +359,9 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     expect(t.g().uiRevealed).toBe(true);
     expect(t.g().hintsShown).toBe(true);
     expect(t.g().overtureDone).toBe(true);
-    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.finish).toHaveBeenCalledTimes(1);
     t.run(616, 3000);
-    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.finish).toHaveBeenCalledTimes(1);
     expect(t.refs.filmDip.a).toBe(0);
   });
 
@@ -368,12 +370,12 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     t.run(0, 1700);
     expect(t.refs.filmDip.a).toBe(1);
     expect(t.g().uiRevealed).toBe(false);
-    expect(t.write).not.toHaveBeenCalled();
+    expect(t.finish).not.toHaveBeenCalled();
     t.run(1716, 1900);
     expect(t.refs.filmDip.a).toBe(0);
     expect(t.g().uiRevealed).toBe(true);
     expect(t.g().hintsShown).toBe(true);
-    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.finish).toHaveBeenCalledTimes(1);
   });
 
   it('(c) success: the camera at home seat in the dark, the sheet left to the story, one finish at its end', async () => {
@@ -396,11 +398,11 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     t.refs.filmDip.a = 0.42;
     t.run(272, 20000);
     expect(t.refs.filmDip.a).toBe(0.42);
-    expect(t.write).not.toHaveBeenCalled();
+    expect(t.finish).not.toHaveBeenCalled();
     expect(t.g().uiRevealed).toBe(false);
     t.minute.active = false;
     t.run(20016, 21000);
-    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.finish).toHaveBeenCalledTimes(1);
     expect(t.g().uiRevealed).toBe(true);
     expect(t.g().hintsShown).toBe(true);
     expect(t.refs.filmDip.a).toBe(0.42);
@@ -423,21 +425,21 @@ describe('the seam in OvertureSequence (openingFrame)', () => {
     expect(t.r.op.phase).toBe('playing');
   });
 
-  it('(e) the store says active but the engine never says on: the story stopped, home, the sheet 0, the key once', async () => {
+  it('(e) the store says active but the engine never says on: the story stopped, home, the sheet 0, one finish', async () => {
     const t = await rig({ engineOn: false });
     t.run(0, 1700);
     expect(t.minute.active).toBe(true);
     expect(t.refs.filmDip.a).toBe(1);
-    expect(t.write).not.toHaveBeenCalled();
+    expect(t.finish).not.toHaveBeenCalled();
     t.run(1716, 1900);
     expect(t.minute.stop).toHaveBeenCalledTimes(1);
     expect(t.minute.active).toBe(false);
     expect(t.refs.filmDip.a).toBe(0);
     expect(t.g().uiRevealed).toBe(true);
     expect(t.g().hintsShown).toBe(true);
-    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.finish).toHaveBeenCalledTimes(1);
     t.run(1916, 3000);
-    expect(t.write).toHaveBeenCalledTimes(1);
+    expect(t.finish).toHaveBeenCalledTimes(1);
     expect(t.minute.stop).toHaveBeenCalledTimes(1);
   });
 

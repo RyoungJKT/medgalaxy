@@ -49,35 +49,48 @@ html, body, #root {
 
 /* Home's bottom band (src/components/ui/HomeBand.jsx): it fades in when home
    arrives, and its filled "One minute" button lightens on hover and shows an
-   outline on keyboard focus. On a computer narrower than 1250px that button
+   outline on keyboard focus. On a computer narrower than 1280px that button
    drops its second line (what the story shows; it stays as the button's
-   title), so the button and the six story chips still fit on one line. */
+   title), so the button, the six story chips and "Reset view" still fit on
+   one line. */
 @keyframes homeBandIn {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-@media (max-width: 1249px) {
+@media (max-width: 1279px) {
   .home-band-line { display: none; }
 }
-/* A computer's story chips: their side padding narrows with the window (the
-   row is 1082px wide at 16px, 1022px at 11px and 986px at 8px), so the row is
-   one line from 1040px up. A phone's chips set their own padding. */
+/* A computer's story chips and "Reset view" (StoryChips.jsx): the row is one
+   line from 1040px up, and may be as wide as the window less 32px. As the
+   window narrows the row gives up, in this order: side padding (16px, then
+   11px under 1390px, then 8px under 1320px), the filled button's second line
+   (under 1280px, above), the words of "Reset view" (under 1150px: its mark
+   stays, named by the button's title and label), and 2px more of padding
+   (under 1070px). Measured on 2026-12-01: with the second line the row is
+   1346px wide at 16px, 1276px at 11px and 1234px at 8px; without it 1105px at
+   8px, 1026px without the words too, and 998px at 6px. A phone's chips set
+   their own padding. */
 .home-band-chip { padding: 8px 16px; }
-@media (max-width: 1179px) { .home-band-chip { padding: 8px 11px; } }
-@media (max-width: 1099px) { .home-band-chip { padding: 8px 8px; } }
+@media (max-width: 1389px) { .home-band-chip { padding: 8px 11px; } }
+@media (max-width: 1319px) { .home-band-chip { padding: 8px 8px; } }
+@media (max-width: 1149px) { .home-band-chips:not(.home-band-touch) .home-band-reset-word { display: none; } }
+@media (max-width: 1069px) { .home-band-chip { padding: 8px 6px; } }
 /* A touch screen's row (StoryChips.jsx). A phone upright: the filled button
-   across the full width, then the six chips three to a line. From 600px (a
-   phone held sideways, a small tablet): the button at its own width, centred,
-   then all six chips on one line. From 800px: the button and the six chips on
-   one line. */
+   across the full width, then the six chips three to a line, then "Reset
+   view" on a line of its own, centred. From 600px (a phone held sideways, a
+   small tablet): the button at its own width, centred, then all six chips and
+   "Reset view" on one line. From 800px: the button, the six chips and "Reset
+   view" on one line. */
 .home-band-touch { grid-template-columns: repeat(3, 1fr); }
 .home-band-touch .home-band-primary { grid-column: 1 / -1; }
+.home-band-touch .home-band-reset { grid-column: 1 / -1; justify-self: center; }
 @media (min-width: 600px) {
-  .home-band-touch { grid-template-columns: repeat(6, 1fr); }
+  .home-band-touch { grid-template-columns: repeat(6, 1fr) max-content; }
   .home-band-touch .home-band-primary { justify-self: center; }
+  .home-band-touch .home-band-reset { grid-column: auto; justify-self: stretch; }
 }
 @media (min-width: 800px) {
-  .home-band-touch { grid-template-columns: max-content repeat(6, 1fr); }
+  .home-band-touch { grid-template-columns: max-content repeat(6, 1fr) max-content; }
   .home-band-touch .home-band-primary { grid-column: auto; justify-self: stretch; }
 }
 .home-band-primary:hover { background: #ffffff !important; border-color: #ffffff !important; }

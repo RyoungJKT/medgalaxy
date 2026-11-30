@@ -2,7 +2,8 @@
 //   ?fps=1     show the frame-rate readout (read by a later stage)
 //   ?level=N   pin the load level to N (exactly 0, 1 or 2); the governor is
 //              then not sampled, so a run measures one fixed level
-//   ?film=1    play the opening film even when this browser has seen it
+//   ?film=1    play the opening even when the test harness's home switch is
+//              set (src/utils/filmSeen.js); every visitor's load plays it
 //   ?hold=1    harness only: the fly-in does not start by itself once the
 //              scene is ready; it waits for a click or a tool
 //   ?light=1   light the spheres from the galaxy's centre (exactly 1); without

@@ -49,11 +49,9 @@ describe('readyStep', () => {
 // A fresh store per case, with the seen record and the page flags mocked.
 async function loadStore({ play = true, hold = false } = {}) {
   vi.resetModules();
-  const writeFilmSeen = vi.fn(() => true);
   vi.doMock('../src/utils/filmSeen', () => ({
-    FILM_SEEN_KEY: 'medgalaxy.opening.seen',
+    FILM_SEEN_KEY: 'medgalaxy.harness.home',
     readFilmSeen: () => !play,
-    writeFilmSeen,
     shouldPlayFilm: (f, seen) => f || !seen,
     PLAY_FILM: play,
   }));
@@ -63,7 +61,7 @@ async function loadStore({ play = true, hold = false } = {}) {
   });
   const mod = await import('../src/store');
   const { sceneRefs } = await import('../src/sceneRefs');
-  return { useStore: mod.default, SKIP_GRACE_MS: mod.SKIP_GRACE_MS, sceneRefs, writeFilmSeen };
+  return { useStore: mod.default, SKIP_GRACE_MS: mod.SKIP_GRACE_MS, sceneRefs };
 }
 
 describe('the opening store', () => {
@@ -175,11 +173,19 @@ describe('the opening store', () => {
     expect(g()._overtureSkip).toBe(true);
   });
 
-  it('finishOverture records the film as seen, once', async () => {
-    const { useStore, writeFilmSeen } = await loadStore();
-    useStore.getState().finishOverture();
-    expect(writeFilmSeen).toHaveBeenCalledTimes(1);
-    expect(useStore.getState().overtureDone).toBe(true);
+  it('finishOverture brings home and records nothing: the next load opens on the intro again', async () => {
+    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+    const prev = globalThis.window;
+    const setItem = vi.fn();
+    globalThis.window = { localStorage: { getItem: () => null, setItem }, sessionStorage: { getItem: () => null, setItem }, location: { search: '' } };
+    try {
+      const { useStore } = await loadStore();
+      useStore.getState().finishOverture();
+      expect(useStore.getState().overtureDone).toBe(true);
+      expect(setItem).not.toHaveBeenCalled();
+    } finally {
+      if (hadWindow) globalThis.window = prev; else delete globalThis.window;
+    }
   });
 
   it('finishOverture still works when called directly at any time', async () => {

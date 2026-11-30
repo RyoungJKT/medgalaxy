@@ -24,9 +24,10 @@ const whole = (item) => item.replace(/ /g, NBSP);
 // "latest:"), the date itself, the key's later items, the replay link, the
 // two main controls. The date outlasts the counts: it is the one thing in the
 // bar that changes every week, and the Methodology panel carries the counts
-// at every width. What always stays: the key's first item, the Methodology
-// link, the author credit and "Data: PubMed, weekly". Step k of the list is
-// hidden by the class legend-d<k> on the bar (index.css).
+// at every width. What always stays: the key's first item, the author credit
+// and "Data: PubMed, weekly". Step k of the list is hidden by the class
+// legend-d<k> on the bar (index.css). The bar has no Methodology link (taken
+// out at the owner's request, 2026-12-01).
 export const LEGEND_DROPS = [
   'legend-ctl-more', 'legend-src-more', 'legend-counts', 'legend-date-word',
   'legend-date', 'legend-key-more', 'legend-replay', 'legend-ctl',
@@ -54,7 +55,6 @@ export default function Legend() {
   const uiRevealed = useStore(s => s.uiRevealed);
   const diseases = useStore(s => s.diseases);
   const displayEdges = useStore(s => s.displayEdges);
-  const setMethodologyOpen = useStore(s => s.setMethodologyOpen);
   const tmPhase = useStore(s => s.tmPhase);
   const tmExitAt = useStore(s => s.tmExitAt);
   const storyView = useStore(s => s.storyView);
@@ -74,7 +74,7 @@ export default function Legend() {
   const railUp = tmPhase !== 'idle' || railLeaving;
 
   // The key follows the view: the rail's own meaning while the rail is up
-  // (the same gate as the Methodology link), else the story view when one is
+  // (the same gate as the replay link), else the story view when one is
   // set, else the size toggle. Items after the first hide under 1280px
   // (index.css) so the row keeps the height it was tuned at. The phone tier
   // mounts no particles from load, whatever the window is widened to later,
@@ -138,24 +138,12 @@ export default function Legend() {
       {!mob && (
         <span className="legend-counts">{whole(`${diseases.length} diseases`)} &middot; {whole(`${displayEdges.length} connections`)}</span>
       )}
-      {/* A route into the Methodology panel from the credit line, for
-          readers who look here for the sourcing. The legend root is
-          pointerEvents: none, so the button re-enables it for itself. A real
-          button (reachable by Tab, announced as one), styled as a text link
-          by .mg-textlink. Not shown while the Time Machine's rail is up: the
-          rail owns the bottom of the frame then, and the panel is one click
-          away in the header the whole time. */}
-      {!mob && !railUp && (
-        <button
-          type="button"
-          className="mg-textlink"
-          onClick={() => setMethodologyOpen(true)}
-          style={{ pointerEvents: 'auto', cursor: 'pointer', color: '#94a3b8', textDecoration: 'underline', textUnderlineOffset: 2 }}
-        >Methodology</button>
-      )}
-      {/* Same style and the same gate as Methodology. Left out where the
-          line has no room for it (LEGEND_DROPS); the panel's foot carries the
-          same link at every width. */}
+      {/* The legend root is pointerEvents: none, so the button re-enables it
+          for itself. A real button (reachable by Tab, announced as one),
+          styled as a text link by .mg-textlink. Not shown while the Time
+          Machine's rail is up: the rail owns the bottom of the frame then.
+          Left out where the line has no room for it (LEGEND_DROPS); the
+          Methodology panel's foot carries the same link at every width. */}
       {!mob && !railUp && (
         <button
           type="button"
@@ -175,7 +163,7 @@ export default function Legend() {
           data/meta.json's pubmedLastRefresh, which the refresh script
           rewrites on every run. */}
       <span style={{ marginLeft: 'auto', whiteSpace: mob ? 'nowrap' : undefined }}>
-        Created by <a href="https://www.russellyoung.id/" target="_blank" rel="noopener noreferrer" style={{ pointerEvents: 'auto', color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2 }}>Russell James Young</a>
+        Created by <a href="https://www.russellyoung.id/" target="_blank" rel="noopener noreferrer" style={{ pointerEvents: 'auto', color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2 }}>Russell Young</a>
         {mob ? <br /> : ' · '}
         {mob ? 'Data: PubMed, weekly · sourced' : (
           <>

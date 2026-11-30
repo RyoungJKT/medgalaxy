@@ -9,7 +9,7 @@ import { perParticle } from '../src/utils/lookState';
 // the counts span and above the credit span) that this is why earlier work was
 // scoped out of the narrow widths: at 768-820px an extra item plus its 16px gap
 // takes the row 43px to 57px, which is 8px into the gutter the TimeRail's own
-// bottom offset is tuned against. The Methodology link is therefore gated on
+// bottom offset is tuned against. The replay link is therefore gated on
 // the rail being down rather than measured and accepted: while the rail owns
 // the bottom of the frame, the legend must stay the height the rail was tuned
 // against. There is no resize listener here, so a width read would be stale the
@@ -59,27 +59,21 @@ function keyItemsOf(raw) {
   return [first ? first[1] : '', ...more];
 }
 
-describe('Legend Methodology link (gated on the Time Machine rail)', () => {
-  it('offers the desktop route into the panel while the rail is down', () => {
+describe('Legend links (gated on the Time Machine rail)', () => {
+  it('has no Methodology link, with the rail down or up (taken out at the owner\'s request, 2026-12-01)', () => {
+    for (const tmPhase of ['idle', 'tour', 'scrub']) {
+      expect(renderWith({ tmPhase }), tmPhase).not.toContain('Methodology');
+    }
+  });
+
+  it('the replay link is a real button, reachable by Tab, styled as a text link', () => {
     const html = renderWith({ tmPhase: 'idle' });
-    expect(html).toContain('Methodology');
-  });
-
-  it('stands down while the rail is up on the tour', () => {
-    expect(renderWith({ tmPhase: 'tour' })).not.toContain('Methodology');
-  });
-
-  it('stands down while the rail is up on a manual scrub', () => {
-    expect(renderWith({ tmPhase: 'scrub' })).not.toContain('Methodology');
-  });
-
-  it('is a real button, reachable by Tab, styled as a text link', () => {
-    const html = renderWith({ tmPhase: 'idle' });
-    const tag = html.match(/<(\w+)[^>]*>Methodology<\/\1>/);
+    const tag = html.match(/<(\w+)[^>]*>Replay the opening<\/\1>/);
     expect(tag).not.toBeNull();
     expect(tag[1]).toBe('button');
     expect(tag[0]).toContain('type="button"');
     expect(tag[0]).toContain('mg-textlink');
+    expect(tag[0]).toContain('pointer-events:auto');
     expect(tag[0]).not.toContain('tabindex="-1"');
   });
 
@@ -88,24 +82,25 @@ describe('Legend Methodology link (gated on the Time Machine rail)', () => {
       const html = renderWith({ tmPhase });
       const text = words(html);
       expect(text, tmPhase).toMatch(/Data: PubMed, refreshed weekly \(latest: \d{4}-\d{2}-\d{2}\) · deaths: per-disease sources/);
-      expect(text, tmPhase).toContain('Created by Russell James Young');
+      expect(text, tmPhase).toContain('Created by Russell Young');
+      expect(text, tmPhase).not.toContain('James');
       // The author credit comes first, to the left of the data line.
-      expect(text.indexOf('Created by Russell James Young'), tmPhase).toBeLessThan(text.indexOf('Data: PubMed, refreshed weekly'));
+      expect(text.indexOf('Created by Russell Young'), tmPhase).toBeLessThan(text.indexOf('Data: PubMed, refreshed weekly'));
     }
   });
 
-  it('adds exactly two items while the rail is down: the Methodology button and the Replay the opening button, both gated on the rail', () => {
+  it('adds exactly one item while the rail is down: the Replay the opening button, gated on the rail', () => {
     // The two states that matter: with the rail up the row is exactly what it
-    // was before either link existed, and the two links (Methodology, then
-    // Replay the opening) are the only difference when it is down.
+    // was before the link existed, and the link is the only difference when
+    // it is down.
     const up = renderWith({ tmPhase: 'tour' });
     const down = renderWith({ tmPhase: 'idle' });
     // The key's inner legend-key-more spans depend on the view (the rail's own
     // key has one item, the others two or three), so they are left out of the
     // count; they are not row items.
-    // Both links are <button>s, so buttons count as row items too.
+    // The link is a <button>, so buttons count as row items too.
     const items = (h) => (h.replace(/<span class="legend-key-more"/g, '').match(/<span|<button/g) || []).length;
-    expect(items(down) - items(up)).toBe(2);
+    expect(items(down) - items(up)).toBe(1);
     expect(down).toContain('Replay the opening');
     expect(up).not.toContain('Replay the opening');
   });
@@ -242,7 +237,7 @@ describe('Legend type size', () => {
 describe('the author credit', () => {
   it('underlines the name, which is the link', () => {
     for (const html of [renderWith({ tmPhase: 'idle' }), renderWith({ tmPhase: 'tour' })]) {
-      const m = html.match(/Created by <a href="https:\/\/www\.russellyoung\.id\/"[^>]*style="([^"]*)"[^>]*>Russell James Young<\/a>/);
+      const m = html.match(/Created by <a href="https:\/\/www\.russellyoung\.id\/"[^>]*style="([^"]*)"[^>]*>Russell Young<\/a>/);
       expect(m).not.toBeNull();
       expect(m[1]).toContain('text-decoration:underline');
     }
@@ -271,7 +266,7 @@ describe('the bar on a computer is one line', () => {
     expect(css).not.toMatch(/@media[^{]*\{\s*\.legend-(key-more|ctl-more|replay)/);
   });
 
-  it('what always stays has no step: the first key item, Methodology, the credit and "Data: PubMed, weekly"', () => {
+  it('what always stays has no step: the first key item, the credit and "Data: PubMed, weekly"', () => {
     let html = renderWith({ tmPhase: 'idle' });
     // Take out every piece a step can hide, innermost first.
     for (let pass = 0; pass < 3; pass++) {
@@ -281,8 +276,8 @@ describe('the bar on a computer is one line', () => {
     }
     const text = words(html);
     expect(text).toContain('Sphere = papers on record');
-    expect(text).toContain('Methodology');
-    expect(text).toContain('Created by Russell James Young · Data: PubMed, weekly');
+    expect(text).not.toContain('Methodology');
+    expect(text).toContain('Created by Russell Young · Data: PubMed, weekly');
     expect(text).not.toContain('Drag to rotate');
     expect(text).not.toContain('Replay the opening');
     expect(text).not.toContain('connections');
@@ -326,7 +321,9 @@ describe('the bar on a computer is one line', () => {
     };
   }
   const W = [317, 191, 214, 119, 85, 158, 135, 221];   // each step's width in px at 11 px type, the papers view
-  const BASE = 652;
+  // What always stays, measured on 2026-12-01 after the Methodology link and
+  // the middle name left the bar (652 before).
+  const BASE = 524;
 
   it('leaves nothing out when everything fits', () => {
     const el = fakeBar(2560, W, BASE);
@@ -335,9 +332,9 @@ describe('the bar on a computer is one line', () => {
   });
 
   it('leaves out as few steps as make it fit, in order', () => {
-    // 1440: the counts are out and the whole date line is in. 1280: the date
-    // without its words. 1200: no date.
-    const cases = [[1920, 1], [1600, 2], [1440, 3], [1280, 4], [1200, 5], [1040, 6], [900, 7], [700, 8]];
+    // 1440 and 1280: the counts are out and the whole date line is in. 1200:
+    // the date without its words. 1100: no date.
+    const cases = [[1920, 1], [1600, 2], [1440, 3], [1280, 3], [1200, 4], [1100, 5], [900, 6], [800, 7], [700, 8]];
     for (const [width, steps] of cases) {
       const el = fakeBar(width, W, BASE);
       expect(fitLegend(el), `at ${width}px`).toBe(steps);
@@ -348,7 +345,7 @@ describe('the bar on a computer is one line', () => {
 
   it('puts pieces back when the bar widens again', () => {
     const el = fakeBar(1040, W, BASE);
-    expect(fitLegend(el)).toBe(6);
+    expect(fitLegend(el)).toBe(5);
     el.clientWidth = 2560;
     expect(fitLegend(el)).toBe(0);
     expect([...el.on]).toEqual([]);

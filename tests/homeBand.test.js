@@ -78,13 +78,13 @@ function asPhone(fn) {
 }
 
 describe('HomeBand render', () => {
-  it('renders the heading, then one row: the filled "One minute" button and the six story chips', () => {
+  it('renders the heading, then one row: the filled "One minute" button, the six story chips and "Reset view"', () => {
     const html = renderToStaticMarkup(React.createElement(HomeBand));
     const b = buttons(html);
     expect(b).toEqual([
       'Play one minute Deaths and new research, as they happen',
       'Most Researched', 'Biggest Killers', 'Forgotten Diseases', 'Silent Killers',
-      'Rich vs Poor', 'See the Mismatch',
+      'Rich vs Poor', 'See the Mismatch', 'Reset view',
     ]);
     const starts = [...html.matchAll(/data-mg-start="([a-z0-9]+)"/g)].map((m) => m[1]);
     expect(starts).toEqual(['minute']);
@@ -116,21 +116,26 @@ describe('HomeBand render', () => {
     expect(btn).toContain('title="Deaths and new research, as they happen"');
     // A computer: the second line may be left out by width (index.css).
     expect(html).toContain('<span class="home-band-line"');
-    expect(readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')).toMatch(/@media \(max-width: 1249px\) \{\s*\.home-band-line \{ display: none; \}/);
+    expect(readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')).toMatch(/@media \(max-width: 1279px\) \{\s*\.home-band-line \{ display: none; \}/);
   });
 
-  it('on a phone the filled button takes the full width, keeps both lines, and the six chips go three to a line', () => {
+  it('on a phone the filled button takes the full width, keeps both lines, the six chips go three to a line, and "Reset view" has a line of its own', () => {
     const html = asPhone(() => renderToStaticMarkup(React.createElement(HomeBand)));
     expect(html).not.toContain('home-band-line');
     expect(html).toContain('Deaths and new research, as they happen</span>');
     expect(html).toContain('class="home-band-chips home-band-touch"');
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/\.home-band-touch \{ grid-template-columns: repeat\(3, 1fr\); \}\s*\.home-band-touch \.home-band-primary \{ grid-column: 1 \/ -1; \}/);
-    // A phone held sideways or a small tablet: all six chips on one line.
-    expect(css).toMatch(/@media \(min-width: 600px\) \{\s*\.home-band-touch \{ grid-template-columns: repeat\(6, 1fr\); \}/);
-    // From 800 px: the button and the six chips on one line.
-    expect(css).toMatch(/@media \(min-width: 800px\) \{\s*\.home-band-touch \{ grid-template-columns: max-content repeat\(6, 1fr\); \}\s*\.home-band-touch \.home-band-primary \{ grid-column: auto;/);
-    expect(buttons(html).length).toBe(7);
+    expect(css).toMatch(/\.home-band-touch \{ grid-template-columns: repeat\(3, 1fr\); \}\s*\.home-band-touch \.home-band-primary \{ grid-column: 1 \/ -1; \}\s*\.home-band-touch \.home-band-reset \{ grid-column: 1 \/ -1; justify-self: center; \}/);
+    // A phone held sideways or a small tablet: all six chips and "Reset view" on one line.
+    expect(css).toMatch(/@media \(min-width: 600px\) \{\s*\.home-band-touch \{ grid-template-columns: repeat\(6, 1fr\) max-content; \}/);
+    expect(css).toMatch(/@media \(min-width: 600px\) \{[^}]*\}[^}]*\}\s*\.home-band-touch \.home-band-reset \{ grid-column: auto; justify-self: stretch; \}/);
+    // From 800 px: the button, the six chips and "Reset view" on one line.
+    expect(css).toMatch(/@media \(min-width: 800px\) \{\s*\.home-band-touch \{ grid-template-columns: max-content repeat\(6, 1fr\) max-content; \}\s*\.home-band-touch \.home-band-primary \{ grid-column: auto;/);
+    expect(buttons(html).length).toBe(8);
+    // A phone's "Reset view" always shows its words: the rule that leaves
+    // them out is for a computer's row only.
+    expect(css).toMatch(/\.home-band-chips:not\(\.home-band-touch\) \.home-band-reset-word \{ display: none; \}/);
+    expect(css).not.toMatch(/\{\s*\.home-band-reset-word \{ display: none/);
   });
 
   it("a computer's chips take their padding from width rules, so the row holds one line after a resize too", () => {
@@ -139,10 +144,43 @@ describe('HomeBand render', () => {
     expect(chipTags.length).toBe(6);
     for (const t of chipTags) expect(t).not.toMatch(/padding/);
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/\.home-band-chip \{ padding: 8px 16px; \}\s*@media \(max-width: 1179px\) \{ \.home-band-chip \{ padding: 8px 11px; \} \}\s*@media \(max-width: 1099px\) \{ \.home-band-chip \{ padding: 8px 8px; \} \}/);
+    expect(css).toMatch(/\.home-band-chip \{ padding: 8px 16px; \}\s*@media \(max-width: 1389px\) \{ \.home-band-chip \{ padding: 8px 11px; \} \}\s*@media \(max-width: 1319px\) \{ \.home-band-chip \{ padding: 8px 8px; \} \}\s*@media \(max-width: 1149px\) \{ \.home-band-chips:not\(\.home-band-touch\) \.home-band-reset-word \{ display: none; \} \}\s*@media \(max-width: 1069px\) \{ \.home-band-chip \{ padding: 8px 6px; \} \}/);
+    // "Reset view" takes the same padding rules: none of its own on a computer.
+    const reset = html.match(/<button class="home-band-chip home-band-reset"[^>]*>/)[0];
+    expect(reset).not.toMatch(/padding/);
     // A phone's chips set their own.
     const phone = asPhone(() => renderToStaticMarkup(React.createElement(HomeBand)));
     expect(phone.match(/<button class="home-band-chip"[^>]*>/)[0]).toContain('padding:6px 4px');
+  });
+
+  it('"Reset view" ends the row: a real button with its name, a title, a mark, and no story or number key of its own', () => {
+    for (const html of [renderToStaticMarkup(React.createElement(HomeBand)), asPhone(() => renderToStaticMarkup(React.createElement(HomeBand)))]) {
+      const tags = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0]);
+      const last = tags[tags.length - 1];
+      expect(last).toContain('class="home-band-chip home-band-reset"');
+      expect(last).toContain('aria-label="Reset view"');
+      expect(last).toContain('title="Back to the starting view"');
+      expect(last).not.toContain('data-mg-start');
+      expect(last).not.toContain('Press ');
+      expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>(?:(?!<\/svg>)[\s\S])*<\/svg><span class="home-band-reset-word">Reset view<\/span><\/button>/);
+    }
+    // A touch screen gets no hover glow on it: the button stays on screen
+    // after a tap, so the glow would stay lit.
+    expect(source('StoryChips.jsx')).toMatch(/onMouseEnter=\{mob \? undefined : hIn\}\s*onMouseLeave=\{mob \? undefined : hOut\}/);
+    // The six number keys stay the six stories.
+    expect(source('StoryChips.jsx')).toMatch(/if \(!\(n >= 1 && n <= CHIPS\.length\)\) return;/);
+  });
+
+  it('"Reset view" runs the reset with the live store, the story store and the scene (pickGate.resetView)', async () => {
+    const { onResetView } = await import('../src/components/ui/StoryChips.jsx');
+    const calls = [];
+    mockState = {
+      ...mockState, activeMode: 'explode', neglectMode: true, spotlightActive: false,
+      setActiveMode: (v) => calls.push(['mode', v]), setNeglectMode: (v) => calls.push(['neglect', v]),
+      setConnFocusIdx: (v) => calls.push(['conn', v]), homeView: () => calls.push(['home']), deselect: () => calls.push(['deselect']),
+    };
+    expect(onResetView()).toBe(true);
+    expect(calls).toEqual([['mode', null], ['neglect', false], ['conn', -1], ['home']]);
   });
 
   it('the button starts the minute story, and nothing starts the Time Machine', () => {

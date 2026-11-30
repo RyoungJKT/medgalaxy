@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pickBlocked, doubleClickReset, introFadeUp, pressWasDrag, PRESS_SLOP } from '../src/utils/pickGate';
+import { pickBlocked, doubleClickReset, resetView, introFadeUp, pressWasDrag, PRESS_SLOP } from '../src/utils/pickGate';
 import { HAND_SLOP, handMoved } from '../src/components/CameraRig';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -75,7 +75,7 @@ describe('the fade up of the opening story', () => {
 function state(patch) {
   const s = {
     ...HOME, activeMode: null, selectedNode: null, spotlightActive: false, neglectMode: false,
-    deselect: vi.fn(), setActiveMode: vi.fn(), setSpotlightActive: vi.fn(), setSpotlightCaption: vi.fn(),
+    deselect: vi.fn(), homeView: vi.fn(), setActiveMode: vi.fn(), setSpotlightActive: vi.fn(), setSpotlightCaption: vi.fn(),
     setStoryActive: vi.fn(), setStoryCaption: vi.fn(), setStoryStep: vi.fn(), setStoryVisible: vi.fn(),
     setNeglectMode: vi.fn(), setConnFocusIdx: vi.fn(),
     ...patch,
@@ -156,5 +156,62 @@ describe('a press that moved is a drag of the camera, not a pick', () => {
     expect(drag).toBeLessThan(body.indexOf('selectDisease'));
     expect(src).toContain("pressType.current = e.pointerType || 'mouse';");
     expect(src).toContain('onPointerDown={onPointerDown}');
+  });
+});
+
+// The "Reset view" button at the end of home's story row.
+describe('resetView', () => {
+  const PLAYING = { active: true, kind: 'intro' };
+  it('at home: closes what is open and sends the camera to home\'s own view, not a plain fly back', () => {
+    const s = state({ activeMode: 'explode', spotlightActive: true, neglectMode: true });
+    expect(resetView(s)).toBe(true);
+    expect(s.setActiveMode).toHaveBeenCalledWith(null);
+    expect(s.setSpotlightActive).toHaveBeenCalledWith(false);
+    expect(s.setSpotlightCaption).toHaveBeenCalledWith('');
+    expect(s.setNeglectMode).toHaveBeenCalledWith(false);
+    expect(s.setConnFocusIdx).toHaveBeenCalledWith(-1);
+    expect(s.homeView).toHaveBeenCalledTimes(1);
+    expect(s.deselect).not.toHaveBeenCalled();
+  });
+  it('with nothing open: only the camera moves', () => {
+    const s = state();
+    expect(resetView(s)).toBe(true);
+    expect(s.setActiveMode).not.toHaveBeenCalled();
+    expect(s.setSpotlightActive).not.toHaveBeenCalled();
+    expect(s.setNeglectMode).not.toHaveBeenCalled();
+    expect(s.homeView).toHaveBeenCalledTimes(1);
+  });
+  it('is ignored where a double click is: the film, a story, the opening story\'s fade up', () => {
+    for (const [s, m, c] of [
+      [state({ overtureActive: true })],
+      [state({ storyActive: 'killers' })],
+      [state(), PLAYING, { on: true, dip: 0.4 }],
+    ]) {
+      expect(resetView(s, m, c)).toBe(false);
+      expect(s.homeView).not.toHaveBeenCalled();
+      expect(s.setConnFocusIdx).not.toHaveBeenCalled();
+    }
+  });
+  it('the store\'s homeView: nothing selected, and a fly back to the centre that lands level', async () => {
+    const { default: useStore } = await import('../src/store');
+    const g = () => useStore.getState();
+    g().selectDisease(3);
+    expect(g().selectedNode).not.toBeNull();
+    g().homeView();
+    expect(g().selectedNode).toBeNull();
+    expect(g().flyTarget).toEqual({ position: [0, 0, 0], radius: null, level: true });
+    // A plain fly back keeps the height the camera has.
+    g().deselect();
+    expect(g().flyTarget).toEqual({ position: [0, 0, 0], radius: null });
+  });
+  it('the camera rig lands a level fly back at home\'s viewing height, at home\'s distance, from the side it is on', async () => {
+    const rig = read('src/components/CameraRig.jsx');
+    expect(rig).toMatch(/const targetPos = dir\.multiplyScalar\(camDist\);[\s\S]{0,400}if \(flyTarget\.level\) setElevation\(targetPos, REST_EL\);/);
+    // The arithmetic the rig uses: height set, distance and side kept.
+    const { setElevation, elevationDeg } = await import('../src/utils/idleLevel');
+    const v = setElevation({ x: 300, y: 900, z: -400 }, 12);
+    expect(elevationDeg(v.x, v.y, v.z)).toBeCloseTo(12, 6);
+    expect(Math.hypot(v.x, v.y, v.z)).toBeCloseTo(Math.hypot(300, 900, -400), 6);
+    expect(Math.atan2(v.x, v.z)).toBeCloseTo(Math.atan2(300, -400), 6);
   });
 });
