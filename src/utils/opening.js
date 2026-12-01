@@ -116,6 +116,24 @@ export function sheetAtLoad(playFilm, reduced, kind = OPENING) {
   return !reduced || kind === 'story' ? 1 : 0;
 }
 
+// Whether the fly-in is on the canvas this frame, so the sheet a load opens
+// under may come down. The store's word that the fly-in starts
+// (`introStarted`) is not enough: it is said in the middle of a frame
+// (SceneReady.jsx), after the flight's own frame callback (AssemblyFlight.jsx,
+// priority -1) has already run and left every sphere in its seat. A sheet
+// dropped on that word showed the whole formed galaxy and its labels for one
+// frame, and the flight emptied the stage on the next: a flash at every page
+// load. The flight's `active` is true from the frame it has moved the spheres
+// to their starts.
+// With no flight to wait for (none built, or the fly-in already declared over
+// by a skip or by reduced motion) the word is enough, so the sheet is never
+// left up.
+export function flyInOnCanvas(introStarted, introPhase, asm) {
+  if (!introStarted) return false;
+  if (!asm || introPhase >= 5) return true;
+  return !!asm.active;
+}
+
 // Whether the fly-in "starting" (introStarted) leaves the sheet up rather
 // than dropping it: only for the opening story, and only when no fly-in will
 // show (reduced motion, or the title already pressed: startFilm lands a

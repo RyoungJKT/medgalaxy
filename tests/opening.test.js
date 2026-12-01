@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { readFlags } from '../src/utils/urlFlags';
 import {
   OPENING_DEFAULT, OPENING_STORY, OPENING, openingKind, openingStep, openingDip,
-  OPENING_IDLE, DIP_DOWN_MS, START_WAIT_MS, LAND_WAIT_MS, sheetAtLoad, holdSheet,
+  OPENING_IDLE, DIP_DOWN_MS, START_WAIT_MS, LAND_WAIT_MS, sheetAtLoad, holdSheet, flyInOnCanvas,
 } from '../src/utils/opening';
 
 const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
@@ -488,7 +488,46 @@ describe('the dark a first visit opens under (sheetAtLoad, holdSheet)', () => {
     const st = src('store.js');
     expect(st).toMatch(/sceneRefs\.filmDip\.a = sheetAtLoad\(PLAY_FILM, /);
     const os = src('components/OvertureSequence.jsx');
-    expect((os.match(/holdSheet\(OPENING, /g) || []).length).toBe(3);
+    expect((os.match(/holdSheet\(OPENING, /g) || []).length).toBe(4);
+  });
+
+  // The flash at page load (2026-12-01): the sheet came down on the word that
+  // starts the fly-in, one frame before the flight had moved the spheres out
+  // of their seats, so the whole formed galaxy and its labels showed for a
+  // frame and then vanished.
+  it('the sheet comes down only once the fly-in is on the canvas: the flight active, not just told to start', () => {
+    const flight = (active) => ({ active });
+    // Told to start, the flight has not run its first frame: the sheet stays.
+    expect(flyInOnCanvas(true, 0, flight(false))).toBe(false);
+    // The flight's first frame has moved the spheres to their starts.
+    expect(flyInOnCanvas(true, 0, flight(true))).toBe(true);
+    expect(flyInOnCanvas(true, 3, flight(true))).toBe(true);
+    // Not told to start: never, whatever the flight says.
+    expect(flyInOnCanvas(false, 0, flight(true))).toBe(false);
+    expect(flyInOnCanvas(false, 0, null)).toBe(false);
+  });
+
+  it('with no flight to wait for, the word is enough: the sheet cannot be left up', () => {
+    // No flight was built.
+    expect(flyInOnCanvas(true, 0, null)).toBe(true);
+    expect(flyInOnCanvas(true, 0, undefined)).toBe(true);
+    // The fly-in was declared over (a skip, reduced motion): the flight never
+    // becomes active again.
+    expect(flyInOnCanvas(true, 5, { active: true })).toBe(true);
+    expect(flyInOnCanvas(true, 5, { active: false })).toBe(true);
+  });
+
+  it('both places that drop the sheet at the fly-in\'s start wait for it, and a waiting drop is settled on the next frame', () => {
+    const os = src('components/OvertureSequence.jsx');
+    // No drop on the word alone.
+    expect(os).not.toMatch(/holdSheet\(OPENING, [^)]*\)\) sceneRefs\.filmDip\.a = 0;/);
+    expect((os.match(/if \(flyInOnCanvas\(true, [a-z]+\.introPhase, sceneRefs\.assembly\)\) sceneRefs\.filmDip\.a = 0;\s*else (?:ref\.current|r)\.sheetDue = true;/g) || []).length).toBe(2);
+    // The frame loop settles it: dropped when the flight is active, given up
+    // when another owner has the sheet (the story's seam after a press, home).
+    expect(os).toMatch(/if \(r\.sheetDue\) \{\s*if \(store\.overtureDone \|\| holdSheet\(OPENING, r\.reduced, store\.filmStarted\)\) r\.sheetDue = false;\s*else if \(flyInOnCanvas\(store\.introStarted, store\.introPhase, sceneRefs\.assembly\)\) \{ sceneRefs\.filmDip\.a = 0; r\.sheetDue = false; \}\s*\}/);
+    // The flight runs before the film's frame callback, so the drop and the
+    // flight's first frame are the same frame.
+    expect(src('components/AssemblyFlight.jsx')).toMatch(/\}, -1\);/);
   });
 });
 

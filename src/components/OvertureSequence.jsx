@@ -10,7 +10,7 @@ import {
   FILM, FILM_SKIP, REDUCED_DISSOLVE, beatAt, everyLine, pulseTimes, pulseAt, FILM_HERO_ID,
 } from '../utils/filmTimeline';
 import { heroSeat, travelPath } from '../utils/filmCamera';
-import { OPENING, OPENING_STORY, OPENING_IDLE, openingStep, openingDip, holdSheet } from '../utils/opening';
+import { OPENING, OPENING_STORY, OPENING_IDLE, openingStep, openingDip, holdSheet, flyInOnCanvas } from '../utils/opening';
 import { useMinute } from '../minuteStore';
 
 // ─── The Gap: the opening film ───────────────────────────────────────────────
@@ -978,6 +978,9 @@ export default function OvertureSequence({ camDist }) {
     tail: null,
     glide: null,
     dipFall: null,
+    // The sheet a load opens under is due to come down at the fly-in's first
+    // frame (the frame loop settles it).
+    sheetDue: false,
     seatMs: null,
     reduced: false,
     // Beat 0's last two camera samples ({ c, p, flying }), for the velocity a
@@ -1021,12 +1024,18 @@ export default function OvertureSequence({ camDist }) {
     sceneRefs.handover.speed = null;
     sceneRefs.handover.cancelled = false;
     // The fly-in starting (the scene ready, or the harness's assembly seek)
-    // drops the sheet on that notification.
+    // drops the sheet: on that notification when there is no flight to wait
+    // for, else on the flight's own first frame (flyInOnCanvas; the frame
+    // loop below settles `sheetDue`). The notification alone is a frame early
+    // and showed the formed galaxy for that frame.
     return useStore.subscribe(
       (st) => st.introStarted,
       (started) => {
         const st = useStore.getState();
-        if (started && !st.overtureActive && !holdSheet(OPENING, ref.current.reduced, st.filmStarted)) sceneRefs.filmDip.a = 0;
+        if (started && !st.overtureActive && !holdSheet(OPENING, ref.current.reduced, st.filmStarted)) {
+          if (flyInOnCanvas(true, st.introPhase, sceneRefs.assembly)) sceneRefs.filmDip.a = 0;
+          else ref.current.sheetDue = true;
+        }
       }
     );
   }, []);
@@ -1097,6 +1106,15 @@ export default function OvertureSequence({ camDist }) {
     const store = useStore.getState();
     const clock = state.clock.getElapsedTime();
 
+    // ── A sheet waiting to come down at the fly-in's start: on the frame the
+    // flight has moved the spheres to their starts (it runs before this
+    // callback, at priority -1), and not at all once another owner has the
+    // sheet (the opening story's seam after a press, or home).
+    if (r.sheetDue) {
+      if (store.overtureDone || holdSheet(OPENING, r.reduced, store.filmStarted)) r.sheetDue = false;
+      else if (flyInOnCanvas(store.introStarted, store.introPhase, sceneRefs.assembly)) { sceneRefs.filmDip.a = 0; r.sheetDue = false; }
+    }
+
     // ── After a skip that finished the film during the pull-back: the camera
     // completes its curve and hands over, unless the visitor or anything else
     // takes the camera.
@@ -1157,7 +1175,10 @@ export default function OvertureSequence({ camDist }) {
     if (!store.overtureActive) {
       if (store.introStarted && !store.overtureDone) {
         beginOverture(store);
-        if (!holdSheet(OPENING, r.reduced, store.filmStarted)) sceneRefs.filmDip.a = 0;
+        if (!holdSheet(OPENING, r.reduced, store.filmStarted)) {
+          if (flyInOnCanvas(true, store.introPhase, sceneRefs.assembly)) sceneRefs.filmDip.a = 0;
+          else r.sheetDue = true;
+        }
       } else if (!store.introStarted && !store.overtureDone && !r.reduced) {
         sceneRefs.filmDip.a = 1;
       }
