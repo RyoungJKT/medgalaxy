@@ -3532,37 +3532,37 @@
   {
     "source": "chronic-kidney-disease",
     "target": "cirrhosis",
-    "sharedPapers": 15540
+    "sharedPapers": 3480
   },
   {
     "source": "cirrhosis",
     "target": "hepatitis-c",
-    "sharedPapers": 25265
+    "sharedPapers": 21872
   },
   {
     "source": "cirrhosis",
     "target": "liver-cancer",
-    "sharedPapers": 41810
+    "sharedPapers": 36805
   },
   {
     "source": "cirrhosis",
     "target": "hepatitis-b",
-    "sharedPapers": 20972
+    "sharedPapers": 19374
   },
   {
     "source": "cirrhosis",
     "target": "nafld",
-    "sharedPapers": 18001
+    "sharedPapers": 11924
   },
   {
     "source": "cirrhosis",
     "target": "substance-use-disorder",
-    "sharedPapers": 14198
+    "sharedPapers": 13088
   },
   {
     "source": "cirrhosis",
     "target": "obesity",
-    "sharedPapers": 12981
+    "sharedPapers": 6369
   },
   {
     "source": "preeclampsia",
